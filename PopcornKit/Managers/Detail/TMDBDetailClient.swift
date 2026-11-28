@@ -33,8 +33,9 @@ public final class TMDBDetailClient: @unchecked Sendable {
     static let appearanceGenres: Set<Int> = [10763, 10764, 10767]
 
     let client: TMDBStreamingClient
-    /// "movie:tt0468569" → 155; "person:nm0000288" → 3894.
-    private let found = TMDBGathered<[String: Int]>([:])
+    /// The TMDB ids `/find` gave ("movie:tt0468569" → 155; "person:nm0000288"
+    /// → 3894), and the callers waiting for a `/find` in flight, by key.
+    private let found = TMDBGathered<(ids: [String: Int], waiting: [String: [(Int?) -> Void]])>(([:], [:]))
 
     init(client: TMDBStreamingClient) {
         self.client = client
@@ -56,25 +57,27 @@ public final class TMDBDetailClient: @unchecked Sendable {
 
     // MARK: Related titles
 
-    /// TMDB's recommendations for the title (its « similar » titles when it
-    /// has none), each with its IMDb id, without the title itself.
+    /// TMDB's recommendations for the title (its « similar » titles when
+    /// none of them can be shown: none at all, or only adult titles, titles
+    /// without an IMDb id or the title itself), each with its IMDb id,
+    /// without the title itself.
     public func related(imdbId: String, kind: HomeItem.Kind, completion: @escaping ([Media]?) -> Void) {
         let done = TMDBDetailClient.onMain(completion)
         tmdbId(imdbId: imdbId, kind: kind) { id in
             guard let id else { return done(nil) }
             let base = "/\(TMDBDetailClient.segment(kind))/\(id)"
-            self.results(base + "/recommendations?language=\(TMDBStreamingClient.language)&page=1") { results in
-                guard let results else { return done(nil) }
-                let finish: ([[String: Any]]) -> Void = { results in
+            // The titles of a list a page can show, nil when TMDB did not answer.
+            let shown: (String, @escaping ([Media]?) -> Void) -> Void = { list, completion in
+                self.results(base + "/\(list)?language=\(TMDBStreamingClient.language)&page=1") { results in
+                    guard let results else { return completion(nil) }
                     self.media(results.filter { !TMDBDetailClient.isAdult($0) }, kind: kind) { media in
-                        done(media.map { Array($0.map(\.media).filter { $0.id != imdbId }.prefix(TMDBDetailClient.relatedLimit)) })
+                        completion(media.map { Array($0.map(\.media).filter { $0.id != imdbId }.prefix(TMDBDetailClient.relatedLimit)) })
                     }
                 }
-                guard results.isEmpty else { return finish(results) }
-                self.results(base + "/similar?language=\(TMDBStreamingClient.language)&page=1") { similar in
-                    guard let similar else { return done(nil) }
-                    finish(similar)
-                }
+            }
+            shown("recommendations") { recommended in
+                guard let recommended, recommended.isEmpty else { return done(recommended) }
+                shown("similar") { similar in done(similar ?? recommended) }
             }
         }
     }
@@ -252,12 +255,29 @@ public final class TMDBDetailClient: @unchecked Sendable {
         find(imdbId, field: kind == .movie ? "movie_results" : "tv_results", key: "\(kind):\(imdbId)", completion: completion)
     }
 
+    /// One `/find` in flight per key: a page asks its related titles and its
+    /// cast at the same time, the second waits for the first's answer.
     private func find(_ imdbId: String, field: String, key: String, completion: @escaping (Int?) -> Void) {
-        if let id = found.value[key] { return completion(id) }
+        var known: Int?
+        var first = false
+        found.update { state in
+            if let id = state.ids[key] {
+                known = id
+                return
+            }
+            first = state.waiting[key] == nil
+            state.waiting[key, default: []].append(completion)
+        }
+        if let known { return completion(known) }
+        guard first else { return }
         client.get("/find/\(imdbId)?external_source=imdb_id") { data in
             let id = (TMDBDetailClient.object(data)?[field] as? [[String: Any]])?.first.flatMap { TMDBDetailClient.int($0["id"]) }
-            if let id { self.found.update { $0[key] = id } }
-            completion(id)
+            var waiting: [(Int?) -> Void] = []
+            self.found.update { state in
+                if let id { state.ids[key] = id }
+                waiting = state.waiting.removeValue(forKey: key) ?? []
+            }
+            waiting.forEach { $0(id) }
         }
     }
 
@@ -305,7 +325,11 @@ public final class TMDBDetailClient: @unchecked Sendable {
     }
 
     /// A profile photo's address (TMDB's 632-pixel-high size: the sizes a
-    /// profile is served in are w45, w185, h632 and original).
+    /// profile is served in are w45, w185, h632 and original). Only the
+    /// largest: the views load it through the artwork pipeline, which asks
+    /// TMDB for the smallest width covering the round drawn (`ArtworkURL.sized`:
+    /// w185 for the iPhone's and the Mac's, w342 for the Apple TV's) and
+    /// falls back to this address.
     static func profile(_ value: Any?) -> String? {
         return text(value).map { "https://image.tmdb.org/t/p/h632" + $0 }
     }

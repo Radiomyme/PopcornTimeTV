@@ -11,16 +11,14 @@ public enum DetailExtras {
 
     /// Titles to suggest next to `media`, on the main queue.
     public static func related<T: Media>(_ media: T, completion: @escaping ([T]) -> Void) {
-        related(media, tmdb: .shared, completion: completion)
+        related(media, tmdb: .shared, keyless: keylessRelated, completion: completion)
     }
 
-    static func related<T: Media>(_ media: T, tmdb: TMDBDetailClient, completion: @escaping ([T]) -> Void) {
-        let fallback = {
-            guard TraktManager.shared.isSignedIn(), !TraktManager.anonymousAccessRefused else {
-                return OpenMetadata.related(media) { related in completion(related.compactMap { $0 as? T }) }
-            }
-            TraktManager.shared.getRelated(media) { related, _ in completion(related) }
-        }
+    /// `keyless`: the sources asked without TMDB's answer (the tests' own).
+    static func related<T: Media>(_ media: T, tmdb: TMDBDetailClient,
+                                  keyless: @escaping (T, @escaping ([T]) -> Void) -> Void,
+                                  completion: @escaping ([T]) -> Void) {
+        let fallback = { keyless(media, completion) }
         guard tmdb.isAvailable, let kind = kind(of: media) else { return fallback() }
         tmdb.related(imdbId: media.id, kind: kind) { related in
             let titles = (related ?? []).compactMap { $0 as? T }
@@ -31,17 +29,14 @@ public enum DetailExtras {
     /// Cast and crew of a movie (`.movies`) or a show (`.shows`).
     public static func people(forMediaOfType type: Trakt.MediaType, id: String,
                               completion: @escaping ([Actor], [Crew]) -> Void) {
-        people(forMediaOfType: type, id: id, tmdb: .shared, completion: completion)
+        people(forMediaOfType: type, id: id, tmdb: .shared, keyless: keylessPeople, completion: completion)
     }
 
+    /// `keyless`: the sources asked without TMDB's answer (the tests' own).
     static func people(forMediaOfType type: Trakt.MediaType, id: String, tmdb: TMDBDetailClient,
+                       keyless: @escaping (Trakt.MediaType, String, @escaping ([Actor], [Crew]) -> Void) -> Void,
                        completion: @escaping ([Actor], [Crew]) -> Void) {
-        let fallback = {
-            guard TraktManager.shared.isSignedIn(), !TraktManager.anonymousAccessRefused else {
-                return OpenMetadata.people(forMediaOfType: type, id: id, completion: completion)
-            }
-            TraktManager.shared.getPeople(forMediaOfType: type, id: id) { actors, crew, _ in completion(actors, crew) }
-        }
+        let fallback = { keyless(type, id, completion) }
         let kind: HomeItem.Kind? = type == .movies ? .movie : type == .shows ? .show : nil
         guard tmdb.isAvailable, let kind else { return fallback() }
         tmdb.people(imdbId: id, kind: kind) { people in
@@ -91,6 +86,22 @@ public enum DetailExtras {
         }
         let members = order.compactMap { key in first[key].map { (person: $0, role: (jobs[key] ?? []).joined(separator: ", ")) } }
         return (members, directors)
+    }
+
+    /// Without TMDB's answer: a connected Trakt account (which falls back
+    /// to the keyless sources when it fails), else the keyless sources.
+    private static func keylessRelated<T: Media>(_ media: T, completion: @escaping ([T]) -> Void) {
+        guard TraktManager.shared.isSignedIn(), !TraktManager.anonymousAccessRefused else {
+            return OpenMetadata.related(media) { related in completion(related.compactMap { $0 as? T }) }
+        }
+        TraktManager.shared.getRelated(media) { related, _ in completion(related) }
+    }
+
+    private static func keylessPeople(_ type: Trakt.MediaType, id: String, completion: @escaping ([Actor], [Crew]) -> Void) {
+        guard TraktManager.shared.isSignedIn(), !TraktManager.anonymousAccessRefused else {
+            return OpenMetadata.people(forMediaOfType: type, id: id, completion: completion)
+        }
+        TraktManager.shared.getPeople(forMediaOfType: type, id: id) { actors, crew, _ in completion(actors, crew) }
     }
 
     private static func kind(of media: Media) -> HomeItem.Kind? {
