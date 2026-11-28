@@ -423,7 +423,9 @@ struct DetailCastRow: View {
             .clipShape(Circle())
             .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
             Text(verbatim: person.name).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
-            Text(verbatim: role).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            // Two lines: a crew member's jobs ("Réalisation, Scénario").
+            Text(verbatim: role).font(.caption2).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 84)
         .contentShape(Rectangle())
