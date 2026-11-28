@@ -27,12 +27,12 @@ extension PCTPlayerViewController {
         }
             
         add(center.pauseCommand) { player, _ in
-            player.playandPause()
+            player.remotePlayPause()
             return player.mediaplayer.state == .paused ? .success : .commandFailed
         }
         
         add(center.playCommand) { player, _ in
-            player.playandPause()
+            player.remotePlayPause()
             return player.mediaplayer.state == .playing ? .success : .commandFailed
         }
         
@@ -123,7 +123,7 @@ extension PCTPlayerViewController {
             case .remoteControlPause:
                 fallthrough
             case .remoteControlTogglePlayPause:
-                playandPause()
+                remotePlayPause()
             case .remoteControlStop:
                 mediaplayer.stop()
             default:

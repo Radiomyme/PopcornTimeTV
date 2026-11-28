@@ -181,11 +181,15 @@ extension PCTPlayerViewController: UIViewControllerTransitioningDelegate {
     /// `presses` is the modern UIKit press-handling API. We must call
     /// `super` for unhandled press types so the menu / select buttons
     /// still reach `clickGesture` / `menuPressed`.
+    ///
+    /// This is the ONLY handler of the Play/Pause button: the storyboard's
+    /// tap gesture on it also called `playandPause()` on the press going up,
+    /// so every press paused VLC and resumed it a few milliseconds later.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var unhandled = Set<UIPress>()
         for press in presses {
             if press.type == .playPause {
-                playandPause()
+                remotePlayPause()
             } else if press.type == .downArrow {
                 // Deterministic way to reach Subtitles / Audio / Info. The
                 // storyboard swipe-down gesture is unreliable on the 2nd-gen
@@ -202,6 +206,21 @@ extension PCTPlayerViewController: UIViewControllerTransitioningDelegate {
             }
         }
         if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
+    }
+
+    /// The buttons `pressesBegan` handles. Their whole press stays here: the
+    /// press going up must not travel to the presenter, where an unhandled
+    /// Play/Pause could come back as a remote-control toggle.
+    private static let ownedPresses: Set<UIPress.PressType> = [.playPause, .downArrow, .upArrow]
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = presses.filter { !Self.ownedPresses.contains($0.type) }
+        if !unhandled.isEmpty { super.pressesEnded(unhandled, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = presses.filter { !Self.ownedPresses.contains($0.type) }
+        if !unhandled.isEmpty { super.pressesCancelled(unhandled, with: event) }
     }
 
     func endScrubbing() {

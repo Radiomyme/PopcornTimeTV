@@ -105,6 +105,7 @@
 		1F00FE5E6FC984A38F130467 /* WatchStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EDA54E66839AFFE399EB91 /* WatchStateStore.swift */; };
 		1FD0CEB0770A1725F28D81BA /* HomeCollage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD496D346ADD1AB9B388BE8 /* HomeCollage.swift */; };
 		2053C8BB9572AB713D3B4455 /* ArtworkPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99CF58F63701E7F6F77669A5 /* ArtworkPipelineTests.swift */; };
+		20B7A3BFE3BAA002A75967EB /* VLCPlayPauseGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93BBE6406A4D0F75B451917 /* VLCPlayPauseGateTests.swift */; };
 		20FB767ECC6EBC7E2D06FF95 /* IndexFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE894EFADC40F087D6B87A60 /* IndexFetcher.swift */; };
 		21370B0765B11FA23D968464 /* UpNextCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E7AAC6B822A6A36DD65838 /* UpNextCardView.swift */; };
 		21586CA42867519F1385AA32 /* UpNextDebugHooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BC9ED4486ACB15182D82B39 /* UpNextDebugHooks.swift */; };
@@ -865,6 +866,7 @@
 		DFA4700D7CA88A63325CDD82 /* PirateBayTop100.swift in Sources */ = {isa = PBXBuildFile; fileRef = D79E1E35558514D5FFA86CEF /* PirateBayTop100.swift */; };
 		DFC019E81B72C60313F461A2 /* LanguagesByTypeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19DD98673F093A6F6B9A1E1B /* LanguagesByTypeModel.swift */; };
 		DFD98D4EFCFC282229D9D172 /* TopShelfLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8462350C7812738D1BECF7C /* TopShelfLoaderTests.swift */; };
+		E056FD59D6B6B81E1654FC4E /* VLCPlayPauseGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C2AA7D814E6996A199EBA9 /* VLCPlayPauseGate.swift */; };
 		E0601AC7DCC05B0A9E546699 /* GlassSourcesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA8A09D153BFFF0FABCC6EB5 /* GlassSourcesViews.swift */; };
 		E0D90D3528163D813EE16088 /* UpNextSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83C13ABE4053E18D94881FC6 /* UpNextSessionTests.swift */; };
 		E16B70D2A3FD7384824DB539 /* HomeTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE05BE17BF851732332EC8E /* HomeTransport.swift */; };
@@ -881,6 +883,7 @@
 		E38CD05A70BC7C0017C535ED /* PopcornKit macOS.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 45CDBF4716482AE9CE39BC5C /* PopcornKit macOS.framework */; };
 		E40915524DB2B2DC8CAA92A4 /* HomeServiceTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A55A79A522A197C0D4A925 /* HomeServiceTile.swift */; };
 		E4259C87D86B9273DF1765E8 /* ArtworkPrefetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 333A3D66B0609FF4CFDDDB24 /* ArtworkPrefetcher.swift */; };
+		E440D5BD112AB4878A585F62 /* VLCPlayPauseGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C2AA7D814E6996A199EBA9 /* VLCPlayPauseGate.swift */; };
 		E46A9F5932B4D6C82C64BFCB /* WatchStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EDA54E66839AFFE399EB91 /* WatchStateStore.swift */; };
 		E4880DB73E428297B26C33A2 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FD5F9FAF1BF7803BD37938F5 /* Cocoa.framework */; };
 		E4D3A089FC6BC5790C707375 /* PosterCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE23C29C7331612CD4A38E6B /* PosterCard.swift */; };
@@ -1503,11 +1506,13 @@
 		A2DB4760845DED36CBAD57A4 /* TopShelfLoader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopShelfLoader.swift; path = TopShelf/TopShelfLoader.swift; sourceTree = SOURCE_ROOT; };
 		A3415FA64C1EEF64F3CA1ECE /* BoundedRewindFloorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoundedRewindFloorTests.swift; path = PopcornTimeTests/Playback/BoundedRewindFloorTests.swift; sourceTree = SOURCE_ROOT; };
 		A3ADADC9F10FDF6C0BDD6D1F /* TopShelfModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopShelfModel.swift; path = TopShelf/TopShelfModel.swift; sourceTree = SOURCE_ROOT; };
+		A3C2AA7D814E6996A199EBA9 /* VLCPlayPauseGate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VLCPlayPauseGate.swift; path = PopcornTime/Resources/Playback/VLCPlayPauseGate.swift; sourceTree = SOURCE_ROOT; };
 		A47DF798DBDB5D58E50D53B3 /* WhatsNewTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WhatsNewTests.swift; path = PopcornTimeTests/Startup/WhatsNewTests.swift; sourceTree = SOURCE_ROOT; };
 		A4946DAE7DA202996C21686C /* ArtworkMemoryCache.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArtworkMemoryCache.swift; path = PopcornKit/Managers/Artwork/ArtworkMemoryCache.swift; sourceTree = SOURCE_ROOT; };
 		A56FEEC72DC54798E1ABFF37 /* ArtworkURLTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArtworkURLTests.swift; path = PopcornTimeTests/Artwork/ArtworkURLTests.swift; sourceTree = SOURCE_ROOT; };
 		A8B899A0876BFB4B802EC842 /* Pods-PopcornTimeiOS.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PopcornTimeiOS.debug.xcconfig"; path = "Target Support Files/Pods-PopcornTimeiOS/Pods-PopcornTimeiOS.debug.xcconfig"; sourceTree = "<group>"; };
 		A8D4DEC18AD6159096B680B6 /* NextUpTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NextUpTests.swift; path = PopcornTimeTests/Library/NextUpTests.swift; sourceTree = SOURCE_ROOT; };
+		A93BBE6406A4D0F75B451917 /* VLCPlayPauseGateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VLCPlayPauseGateTests.swift; path = PopcornTimeTests/Playback/VLCPlayPauseGateTests.swift; sourceTree = SOURCE_ROOT; };
 		ABBC31B1BF74E0D49685490B /* RemuxJumpRefusalTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemuxJumpRefusalTests.swift; path = PopcornTimeTests/Remux/RemuxJumpRefusalTests.swift; sourceTree = SOURCE_ROOT; };
 		ACE7601285B6B25366D04FEF /* RemuxCodecs.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemuxCodecs.swift; sourceTree = "<group>"; };
 		ABF4BED35E3893BED109496F /* RemuxDolbyVisionRPU.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemuxDolbyVisionRPU.swift; sourceTree = "<group>"; };
@@ -1800,6 +1805,7 @@
 				65D8F839AAE6E40302EDD5C6 /* PlaybackStartMeasureTests.swift */,
 				0CCD483BBABBAC8309E685AD /* UpNextResumeReleaseTests.swift */,
 				181096EF142A7F1944C146BD /* JumpWaitProgressTests.swift */,
+				A93BBE6406A4D0F75B451917 /* VLCPlayPauseGateTests.swift */,
 			);
 			name = Playback;
 			sourceTree = "<group>";
@@ -2624,6 +2630,7 @@
 				7CB5960CC1703A986D0F0D3A /* UpNextTV.swift */,
 				32664411EB7F60470D4C699F /* UpNextPressGuard.swift */,
 				C67954FB01E96E1514859F96 /* ResumeProgressText.swift */,
+				A3C2AA7D814E6996A199EBA9 /* VLCPlayPauseGate.swift */,
 			);
 			name = Playback;
 			path = Playback;
@@ -3594,6 +3601,8 @@
 				0C9807029D6F4527E5D6852A /* SubtitleAutoSyncTests.swift in Sources */,
 				B10165AD315E9ED0C27345B1 /* LanguagesByTypeModel.swift in Sources */,
 				B8BB7677E2B0F96781000255 /* ContentLanguagesTests.swift in Sources */,
+				20B7A3BFE3BAA002A75967EB /* VLCPlayPauseGateTests.swift in Sources */,
+				E440D5BD112AB4878A585F62 /* VLCPlayPauseGate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3806,6 +3815,7 @@
 				DFC019E81B72C60313F461A2 /* LanguagesByTypeModel.swift in Sources */,
 				875EEE3988D7A34BB35D43CC /* GlassLanguagesView.swift in Sources */,
 				BEA51359824267B95A6FA797 /* SubtitleHashLookup.swift in Sources */,
+				E056FD59D6B6B81E1654FC4E /* VLCPlayPauseGate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

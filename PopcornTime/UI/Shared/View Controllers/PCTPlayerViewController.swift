@@ -121,11 +121,24 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
     
     // MARK: - Button actions
     
-    /// Toggle playback. This is the Siri Remote Play/Pause button (storyboard
-    /// gesture with `allowedPressTypes = playPause`) AND every Now-Playing /
-    /// remote-control play/pause command. It used to fake a Select-click,
-    /// which actually drops into *scrubbing* mode — so the dedicated
-    /// Play/Pause button never toggled playback. Do a clean toggle instead.
+    /// The user's Play/Pause: the Siri Remote button (tvOS: `pressesBegan`,
+    /// its only handler), the cards shown over the player, and every
+    /// Now-Playing / remote-control play/pause command. One press is one
+    /// toggle (`VLCPlayPauseGate`): the same press seen twice used to pause
+    /// VLC and resume it 5 ms later. The app's own toggles (DEBUG scripts)
+    /// call `playandPause()` and are never filtered.
+    func remotePlayPause() {
+        guard playPauseGate.accepts(now: ProcessInfo.processInfo.systemUptime) else {
+            print("[Player] VLC: Play/Pause ignored — the same press, already handled")
+            return
+        }
+        playandPause()
+    }
+
+    /// Toggle playback. It used to fake a Select-click, which actually drops
+    /// into *scrubbing* mode — so the dedicated Play/Pause button never
+    /// toggled playback. Do a clean toggle instead. The user's presses come
+    /// through `remotePlayPause()`.
     @IBAction func playandPause() {
         // A resume on its way: VLC is not paused while it gets there (the
         // press is kept for the arrival, `VLCResumeWait.pausesAtArrival`).
@@ -133,6 +146,7 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
             resumeOverlay?.showsPause = resumeWait?.togglePauseAtArrival() ?? false
             return
         }
+        print("[Player] VLC: Play/Pause → \(mediaplayer.isPlaying ? "pause" : "play") at \(mediaplayer.time.stringValue)")
         if mediaplayer.isPlaying {
             // canPause guards unseekable live streams; always true for a torrent file.
             if mediaplayer.canPause { mediaplayer.pause() }
@@ -146,6 +160,9 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
 #endif
     }
     
+    /// One toggle per Play/Pause press (`remotePlayPause`).
+    private var playPauseGate = VLCPlayPauseGate()
+
     @IBAction func fastForward() {
         guard resumeWait == nil else { return } // nothing to jump from before the resume point plays
         playheadWatch.noteOwnSeek()
@@ -336,6 +353,14 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
             // (applyPendingSubtitle): OpenSubtitles serves the original code
             // page (CP1251, CP1252…) and formats such as MicroDVD that VLC
             // would otherwise mis-decode or mis-time.
+            #if DEBUG
+            // `-PTDebugExternalSubtitle`: a file on disk, read as it is.
+            if let link = URL(string: subtitle.link), link.isFileURL {
+                pendingSubtitle = (subtitle, link)
+                applyPendingSubtitle()
+                return
+            }
+            #endif
             ExternalSubtitleLoader.download(subtitle, into: directory) { [weak self] file in
                 // The user may have picked another one (or none) meanwhile.
                 guard let self = self, !self.isClosing, self.currentSubtitle == subtitle else { return }
@@ -594,6 +619,13 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
         // without a codec — libavformat's demuxer — is left out).
         let listed = mediaplayer.textTracks.filter { !ExternalSubtitleLoader.isVLCSlaveTrackId($0.trackId) }
         print("[Player] text tracks: \(listed.count) listed, \(embeddedTextTracks().count) shown \(listed.map { "'\($0.trackName)'" })")
+        #if DEBUG
+        if let injected = RemuxPlayback.debugExternalSubtitle, let subtitle = subtitles.first(where: { $0.link == injected.link }) {
+            print("[Player] auto-selecting OpenSubtitles '\(subtitle.language)' (DEBUG: -PTDebugExternalSubtitle)")
+            currentSubtitle = subtitle
+            return
+        }
+        #endif
         guard let code = PlaybackLanguagePreferences.preferredSubtitleLanguageCode(whileHearing: heardLanguage) else { return }
         let embedded = embeddedTextTracks().filter {
             (PlaybackLanguagePreferences.matches($0.language, code: code)
@@ -772,6 +804,14 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
         // handing over (`SubtitleHashLookup.pick`). VLC loads one slave: no
         // lookup here, no switch of a slave already shown.
         if !media.subtitles.isEmpty { self.media.subtitles = SubtitleHashLookup.pick(media.subtitles, forFile: local) }
+        #if DEBUG
+        // `-PTDebugExternalSubtitle "<file>@<language>"`: that file is this
+        // language's OpenSubtitles entry, selected once VLC plays
+        // (`autoSelectSubtitleIfNeeded`), as in the remux.
+        if let injected = RemuxPlayback.debugExternalSubtitle {
+            self.media.subtitles = [injected] + self.media.subtitles.filter { $0.ISO639 != injected.ISO639 }
+        }
+        #endif
         self.startPosition = fromPosition
         // A switch to a lighter release whose first player is VLC: the user
         // chose where to resume — no question (taken once per stream).
@@ -1515,7 +1555,7 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
                                                     onLighter: { [weak monitor] in monitor?.acceptLighter() },
                                                     onContinue: { [weak monitor] in monitor?.continueWatching() },
                                                     // Play/Pause still reaches VLC under the toast.
-                                                    onPlayPause: { [weak self] in self?.playandPause() })
+                                                    onPlayPause: { [weak self] in self?.remotePlayPause() })
         deficitToast = toast
         present(toast, animated: true)
     }
@@ -1647,7 +1687,7 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
         let offer = VLCResumeOfferController(onKeepWaiting: { [weak self] in self?.keepWaitingForResume() },
                                              onFromStart: fromStart,
                                              // Play/Pause still reaches the player under the card.
-                                             onPlayPause: { [weak self] in self?.playandPause() })
+                                             onPlayPause: { [weak self] in self?.remotePlayPause() })
         resumeOffer = offer
         present(offer, animated: true)
         #if DEBUG

@@ -2253,7 +2253,6 @@
                             <constraint firstItem="suM-rg-3BK" firstAttribute="leading" secondItem="LkF-xE-nSc" secondAttribute="leading" id="wWa-Ne-ul0"/>
                         </constraints>
                         <connections>
-                            <outletCollection property="gestureRecognizers" destination="qtg-HJ-sha" appends="YES" id="s1E-tR-zPH"/>
                             <outletCollection property="gestureRecognizers" destination="HVS-0Q-6dX" appends="YES" id="RGK-jt-Yw6"/>
                             <outletCollection property="gestureRecognizers" destination="C1v-f6-vHy" appends="YES" id="Uub-4o-92q"/>
                             <outletCollection property="gestureRecognizers" destination="ouP-ar-fg3" appends="YES" id="upC-cp-2yM"/>
@@ -2271,13 +2270,6 @@
                     </connections>
                 </viewController>
                 <placeholder placeholderIdentifier="IBFirstResponder" id="Xdl-bT-0Ip" userLabel="First Responder" sceneMemberID="firstResponder"/>
-                <tapGestureRecognizer id="qtg-HJ-sha" userLabel="Play and Pause Gesture">
-                    <pressTypeMask key="allowedPressTypes" playPause="YES"/>
-                    <connections>
-                        <action selector="playandPause" destination="gny-k5-PMV" id="86u-vT-m5L"/>
-                        <outlet property="delegate" destination="gny-k5-PMV" id="UkZ-Am-mO2"/>
-                    </connections>
-                </tapGestureRecognizer>
                 <panGestureRecognizer minimumNumberOfTouches="1" id="HVS-0Q-6dX">
                     <connections>
                         <action selector="handlePositionSliderGesture:" destination="gny-k5-PMV" id="oFm-5X-mKq"/>
