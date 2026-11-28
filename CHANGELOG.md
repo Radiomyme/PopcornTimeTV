@@ -5,6 +5,25 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.5.1
+
+Fixes from a session on a real Apple TV. Its short form is shown once after the update
+(`WhatsNewRelease.v5_5_1`). Checked with unit tests and on the Apple TV simulator; not yet seen
+again on a real Apple TV.
+
+- **Resume stays in Apple's player**: a file whose keyframe index stops before the end (it
+  stopped 3 min early on a 4K release) sent every resume to VLC, even at 0:23. The index now
+  serves up to its last keyframe; a position past it but near is reached by reading ahead, and
+  only a far one goes to VLC.
+- **Subtitles**: an OpenSubtitles file made for a cinema camera copy (TELESYNC, CAM…) now comes
+  last, unless the played file is one; that was why the French subtitles came early. The
+  automatic sync uses every embedded subtitle track as its reference, tries a frame-rate change
+  only with good reason, and re-estimates as the film plays (measured on 38 real subtitle files).
+- **Languages by type**: the original language decides what is anime, not the production country
+  (an American-Japanese animated film is a cartoon); 3-letter language codes are understood.
+- **VLC on Apple TV**: one Play/Pause press paused and resumed at once, which made the picture
+  jump and the subtitles race; a press is now one toggle.
+
 ## 5.5.0
 
 Its short form is shown once in the app after the update (`WhatsNewRelease.v5_5_0`).

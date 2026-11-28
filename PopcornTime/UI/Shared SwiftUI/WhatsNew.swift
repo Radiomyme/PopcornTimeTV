@@ -59,7 +59,23 @@ struct WhatsNewRelease {
 
     /// The notes shown at launch and from Settings: the latest release's
     /// (keep CHANGELOG.md's section of that version in step).
-    static let current = v5_5_0
+    static let current = v5_5_1
+
+    /// What is new since 5.5.0 (CHANGELOG.md's "5.5.1").
+    static let v5_5_1 = WhatsNewRelease(version: "5.5.1", items: [
+        WhatsNewItem(id: "resume", symbol: "play.circle",
+                     titleFR: "Reprise plus fiable",
+                     bodyFR: "Plus de films reprennent dans le lecteur d'Apple, au bon endroit.",
+                     titleEN: "Better resume",
+                     bodyEN: "More movies resume in Apple's player, right where you left off.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "subtitles", symbol: "captions.bubble",
+                     titleFR: "Sous-titres mieux choisis",
+                     bodyFR: "Les sous-titres faits pour une copie filmée en salle passent en dernier.",
+                     titleEN: "Better subtitle picks",
+                     bodyEN: "Subtitles made for cinema camera copies now come last.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+    ])
 
     /// What is new since 5.4.1 (CHANGELOG.md's "5.5.0").
     static let v5_5_0 = WhatsNewRelease(version: "5.5.0", items: [
