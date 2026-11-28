@@ -75,6 +75,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// `keptLink`: a link that came while « Who's Watching? » asked.
     private func installInterface(in window: UIWindow, launchURL: URL?,
                                   keptLink: ProfilesPresenter.KeptLink? = nil, animated: Bool) {
+        // The profile picker as it is now: the opening titles come in over
+        // it (the cross-dissolve to the tab bar then happens under them).
+        let screenBefore = animated && !UIAccessibility.isReduceMotionEnabled
+            ? window.snapshotView(afterScreenUpdates: false) : nil
         let root = UIStoryboard(name: "tvOS", bundle: nil).instantiateInitialViewController()
         if animated {
             let duration = UIAccessibility.isReduceMotionEnabled ? 0 : 0.35
@@ -148,7 +152,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // The opening titles, over the app being built under them
         // (`LaunchIntroPolicy`): never over what the launch asks first (the
         // Terms of Service, What's New, « Vos langues »), never for a link;
-        // after « Qui regarde ? » (`animated`), they come in over it.
+        // after « Qui regarde ? » (`animated`), they come in over a still
+        // of it: the tab bar fading in under them never shows.
         var launch = LaunchIntroPolicy.Launch()
         launch.isEnabled = LaunchIntroPolicy.isEnabled()
         #if DEBUG
@@ -160,7 +165,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         launch.asksSomething = !UserDefaults.standard.bool(forKey: "tosAccepted")
             || WhatsNewPresenter.presentsAtLaunch || LanguagesLaunchPresenter.isScheduled
         if LaunchIntroPolicy.shouldPlay(launch) {
-            LaunchIntro.play(over: window, fadesIn: animated)
+            LaunchIntro.play(over: window, screenBefore: screenBefore)
         }
     }
 

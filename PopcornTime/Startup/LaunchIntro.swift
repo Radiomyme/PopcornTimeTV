@@ -18,16 +18,18 @@ final class LaunchIntro {
     private static var current: LaunchIntro?
 
     /// Plays the titles over `mainWindow`, which gets the focus back when
-    /// they end. `fadesIn`: the window comes over a screen already shown
-    /// (« Qui regarde ? »), not over the launch screen.
-    static func play(over mainWindow: UIWindow, fadesIn: Bool = false) {
+    /// they end. `screenBefore`: a still of the screen shown before them
+    /// (« Qui regarde ? »), which fades into the black: the app being
+    /// built under them never shows through.
+    static func play(over mainWindow: UIWindow, screenBefore: UIView? = nil) {
         guard current == nil, let scene = mainWindow.windowScene else { return }
         let intro = LaunchIntro(scene: scene, mainWindow: mainWindow)
         current = intro
         #if DEBUG
         intro.controller.freezeTime = LaunchIntroPolicy.freezeTime(arguments: ProcessInfo.processInfo.arguments)
         #endif
-        intro.start(fadesIn: fadesIn)
+        intro.controller.screenBefore = screenBefore
+        intro.start()
     }
 
     private let window: UIWindow
@@ -42,16 +44,11 @@ final class LaunchIntro {
         window.rootViewController = controller
     }
 
-    private func start(fadesIn: Bool) {
+    private func start() {
         controller.willReveal = { [weak self] in self?.handFocusBack() }
         controller.didFinish = { [weak self] in self?.finish() }
-        if fadesIn && !UIAccessibility.isReduceMotionEnabled {
-            window.alpha = 0
-            window.makeKeyAndVisible()
-            UIView.animate(withDuration: 0.3) { self.window.alpha = 1 }
-        } else {
-            window.makeKeyAndVisible()
-        }
+        // Opaque at once: nothing of the app shows before the titles.
+        window.makeKeyAndVisible()
     }
 
     /// The app takes the remote as soon as it shows through.
@@ -85,6 +82,8 @@ final class LaunchIntroViewController: UIViewController {
     var willReveal: (() -> Void)?
     /// The titles are over.
     var didFinish: (() -> Void)?
+    /// The screen shown before the titles (a still): it fades into them.
+    var screenBefore: UIView?
 
     private let backdrop = UIView()
     /// Everything that dives at the end.
@@ -189,6 +188,14 @@ final class LaunchIntroViewController: UIViewController {
             wordmark.addArrangedSubview(label)
         }
         stage.addSubview(wordmark)
+
+        // On top of everything, in the stage (a button that skips the
+        // titles takes it away with them).
+        if let screenBefore {
+            screenBefore.frame = view.bounds
+            screenBefore.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            stage.addSubview(screenBefore)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -218,6 +225,13 @@ final class LaunchIntroViewController: UIViewController {
         super.viewDidAppear(animated)
         guard !hasStarted else { return }
         hasStarted = true
+        if let screenBefore {
+            UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseOut) {
+                screenBefore.alpha = 0
+            } completion: { _ in
+                screenBefore.removeFromSuperview()
+            }
+        }
         if UIAccessibility.isReduceMotionEnabled {
             playCalm()
         } else {
