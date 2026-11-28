@@ -58,9 +58,39 @@ public enum DetailExtras {
     }
 
     /// The titles of `person`'s page, on the main queue; nil when TMDB did
-    /// not answer (the page says it found nothing).
+    /// not answer (the page says so and offers Try Again: `unansweredError`).
     public static func titles(of person: Person, completion: @escaping ([Media]?) -> Void) {
         TMDBDetailClient.shared.credits(of: person, completion: completion)
+    }
+
+    /// The error domain of a person's page TMDB did not answer for.
+    public static let errorDomain = "PopcornTime.PersonPage"
+
+    /// A person's page TMDB did not answer for (no key any more, refused,
+    /// offline, TMDB down): the grids' error view says « TMDB isn't
+    /// answering », not that the person has no titles.
+    public static let unansweredError = NSError(domain: errorDomain, code: 1)
+
+    /// The crew members of a cast row whose page can open (`hasPage`), once
+    /// each (their first entry), in their order, with every job of theirs
+    /// ("Director, Writer"); then the other directors' names, once each
+    /// (the keyless sources' crew: a line under the row on the iPhone).
+    public static func crewRow(_ crew: [Crew], hasPage: (Person) -> Bool) -> (members: [(person: Crew, role: String)], otherDirectors: [String]) {
+        var order: [String] = []
+        var first: [String: Crew] = [:]
+        var jobs: [String: [String]] = [:]
+        var directors: [String] = []
+        for member in crew {
+            guard hasPage(member) else {
+                if member.roleType == .director, !directors.contains(member.name) { directors.append(member.name) }
+                continue
+            }
+            let key = member.imdbId
+            if first[key] == nil { order.append(key); first[key] = member }
+            if !member.job.isEmpty, !(jobs[key]?.contains(member.job) ?? false) { jobs[key, default: []].append(member.job) }
+        }
+        let members = order.compactMap { key in first[key].map { (person: $0, role: (jobs[key] ?? []).joined(separator: ", ")) } }
+        return (members, directors)
     }
 
     private static func kind(of media: Media) -> HomeItem.Kind? {

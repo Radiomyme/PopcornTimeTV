@@ -8,12 +8,23 @@ struct PersonGridView: View {
     let person: Actor
 
     @State private var titles: [Media]?
+    /// TMDB did not answer: « TMDB isn't answering » and Try Again.
+    @State private var failed = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         PosterGridReader { metrics in
             ScrollView {
-                if let titles {
+                if failed {
+                    ContentUnavailableView {
+                        Text("Person.Unanswered")
+                    } description: {
+                        Text("Person.Unanswered.Detail")
+                    } actions: {
+                        Button("Try Again", action: load)
+                    }
+                    .padding(.top, 60)
+                } else if let titles {
                     if titles.isEmpty {
                         ContentUnavailableView {
                             Text("No results")
@@ -46,8 +57,18 @@ struct PersonGridView: View {
         .navigationBarTitleDisplayMode(horizontalSizeClass == .regular ? .inline : .large)
         .accessibilityIdentifier("Person.\(person.imdbId)")
         .task(id: person.imdbId) {
-            guard titles == nil else { return }
-            DetailExtras.titles(of: person) { titles = $0 ?? [] }
+            guard titles == nil, !failed else { return }
+            load()
+        }
+    }
+
+    /// The person's titles from TMDB; nil (no answer): `failed`.
+    private func load() {
+        failed = false
+        titles = nil
+        DetailExtras.titles(of: person) { answer in
+            titles = answer
+            failed = answer == nil
         }
     }
 }

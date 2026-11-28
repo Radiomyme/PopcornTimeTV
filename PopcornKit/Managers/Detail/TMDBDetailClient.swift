@@ -66,7 +66,7 @@ public final class TMDBDetailClient: @unchecked Sendable {
             self.results(base + "/recommendations?language=\(TMDBStreamingClient.language)&page=1") { results in
                 guard let results else { return done(nil) }
                 let finish: ([[String: Any]]) -> Void = { results in
-                    self.media(results, kind: kind) { media in
+                    self.media(results.filter { !TMDBDetailClient.isAdult($0) }, kind: kind) { media in
                         done(media.map { Array($0.map(\.media).filter { $0.id != imdbId }.prefix(TMDBDetailClient.relatedLimit)) })
                     }
                 }
@@ -145,8 +145,8 @@ public final class TMDBDetailClient: @unchecked Sendable {
 
     /// The titles a person played in, directed or wrote, the most watched
     /// first (TMDB's vote count): movies and shows together, without talk
-    /// shows, news, reality TV and the titles they only appear in as
-    /// themselves, nor the ones not dated yet.
+    /// shows, news, reality TV, adult titles and the titles they only appear
+    /// in as themselves, nor the ones not dated yet.
     public func credits(of person: Person, completion: @escaping ([Media]?) -> Void) {
         let done = TMDBDetailClient.onMain(completion)
         personId(of: person) { id in
@@ -204,7 +204,7 @@ public final class TMDBDetailClient: @unchecked Sendable {
             default: continue
             }
             let genres = Set((entry["genre_ids"] as? [Any] ?? []).compactMap(int))
-            guard let id = int(entry["id"]), genres.isDisjoint(with: appearanceGenres),
+            guard let id = int(entry["id"]), genres.isDisjoint(with: appearanceGenres), !isAdult(entry),
                   text(entry[kind == .movie ? "release_date" : "first_air_date"]) != nil,
                   seen.insert("\(kind):\(id)").inserted else { continue }
             entries.append((kind, entry))
@@ -214,6 +214,13 @@ public final class TMDBDetailClient: @unchecked Sendable {
             votes($0.element.result) != votes($1.element.result) ? votes($0.element.result) > votes($1.element.result) : $0.offset < $1.offset
         }.map(\.element)
         return Array(ranked.prefix(filmographyLimit))
+    }
+
+    /// TMDB's adult titles: its discover lists leave them out
+    /// (`include_adult=false`), its recommendations, similar titles and
+    /// credits do not; the pages leave them out too.
+    static func isAdult(_ entry: [String: Any]) -> Bool {
+        return (entry["adult"] as? NSNumber)?.boolValue == true
     }
 
     /// « Self », « Himself », « Herself - Host »…: an appearance, not a role.

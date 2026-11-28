@@ -2,6 +2,7 @@
 
 import UIKit
 import class PopcornKit.PirateBayTop100
+import enum PopcornKit.DetailExtras
 
 class ErrorBackgroundView: UIView {
     @IBOutlet var titleLabel: UILabel?
@@ -24,6 +25,10 @@ class ErrorBackgroundView: UIView {
         // some networks) or the titles couldn't be loaded, and no list is cached.
         if error.domain == PirateBayTop100.errorDomain {
             return ("Top 100 Unavailable".localized, PirateBayTop100.message(for: error))
+        }
+        // A person's page: TMDB did not answer for their titles.
+        if error.domain == DetailExtras.errorDomain {
+            return ("Person.Unanswered".localized, "Person.Unanswered.Detail".localized)
         }
         switch error.code {
         case -1200:

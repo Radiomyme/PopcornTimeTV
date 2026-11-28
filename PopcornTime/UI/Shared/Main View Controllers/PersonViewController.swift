@@ -28,12 +28,16 @@ class PersonViewController: MainViewController {
         guard !collectionViewController.isLoading else { return }
         collectionViewController.isLoading = true
         // Their movies and shows from TMDB (Trakt, which gave them, refuses
-        // the app's key): nothing without a TMDB key, and the page says so.
+        // the app's key). No answer: the page says TMDB isn't answering and
+        // offers Try Again (`retryLoading`), not « No results ».
         DetailExtras.titles(of: currentItem) { [weak self] titles in
             guard let self else { return }
-            self.collectionViewController.dataSources[0] += (titles ?? []).compactMap { $0 as? AnyHashable }
-            self.collectionViewController.dataSources[0].unique()
             self.collectionViewController.isLoading = false
+            guard let titles else {
+                return self.collectionViewController.loadFailed(DetailExtras.unansweredError)
+            }
+            self.collectionViewController.dataSources[0] += titles.compactMap { $0 as? AnyHashable }
+            self.collectionViewController.dataSources[0].unique()
             self.collectionView?.reloadData()
         }
     }

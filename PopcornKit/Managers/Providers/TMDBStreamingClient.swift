@@ -655,7 +655,8 @@ final class TMDBIdCache: @unchecked Sendable {
 /// The genre and the service of a discover request are not looked at. A
 /// page that was not recorded is an empty last page; an external id is
 /// read off the recorded pages ({"imdb_id": null} for an id none has).
-/// Nothing else is answered.
+/// A title's or a person's page (`TMDBDetailClient`) is answered from the
+/// sibling folder TMDBDetail (`detailAnswer`). Nothing else is answered.
 public enum TMDBRecorded {
 
     /// The service the recorded answers list nothing for (Apple TV):
@@ -685,9 +686,14 @@ public enum TMDBRecorded {
             return try? JSONSerialization.data(withJSONObject: ["page": discover.page, "total_pages": discover.page - 1,
                                                                 "total_results": 0, "results": [Any]()])
         }
+        // A title's or a person's page (TMDBDetailClient): the files of the
+        // sibling folder TMDBDetail.
+        let detail = folder.deletingLastPathComponent().appendingPathComponent("TMDBDetail")
         // "/movie/9100004/external_ids"
-        let parts = path.split(separator: "/")
-        guard parts.count == 3, parts[2] == "external_ids", parts[0] == "movie" || parts[0] == "tv", let id = Int(parts[1]) else { return nil }
+        let parts = path.split(separator: "?").first.map { $0.split(separator: "/") } ?? []
+        guard parts.count == 3, parts[2] == "external_ids", parts[0] == "movie" || parts[0] == "tv", let id = Int(parts[1]) else {
+            return detailAnswer(to: path, in: detail)
+        }
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
             .filter { $0.hasPrefix("tmdb_\(parts[0])_") && $0.hasSuffix(".json") }.sorted()
         for name in names {
@@ -696,7 +702,24 @@ public enum TMDBRecorded {
                   let hit = results.first(where: { ($0["id"] as? NSNumber)?.intValue == id }) else { continue }
             return externalIds(id, kind: String(parts[0]), imdb: hit["imdb_id"] ?? NSNull())
         }
-        return externalIds(id, kind: String(parts[0]), imdb: NSNull())
+        return detailAnswer(to: path, in: detail) ?? externalIds(id, kind: String(parts[0]), imdb: NSNull())
+    }
+
+    /// The answer of a title's or a person's page request (`TMDBDetailClient`)
+    /// from `folder` (PopcornTimeTests/Fixtures/TMDBDetail): the file named
+    /// after the path ("/movie/9100002/credits?language=en-US" →
+    /// movie_9100002_credits.json), an external id from external_ids.json
+    /// ({"movie/9100004": "tt…"}, null for an id it does not list). nil
+    /// when there is no such file: TMDB "fails".
+    public static func detailAnswer(to path: String, in folder: URL) -> Data? {
+        let parts = (path.split(separator: "?").first ?? "").split(separator: "/").map(String.init)
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.hasPrefix(".") }) else { return nil }
+        if parts.count == 3, parts[2] == "external_ids", let id = Int(parts[1]) {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("external_ids.json")),
+                  let ids = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else { return nil }
+            return externalIds(id, kind: parts[0], imdb: ids["\(parts[0])/\(parts[1])"] ?? NSNull())
+        }
+        return try? Data(contentsOf: folder.appendingPathComponent(parts.joined(separator: "_") + ".json"))
     }
 
     /// An external_ids answer in TMDB's shape: every field, null when TMDB

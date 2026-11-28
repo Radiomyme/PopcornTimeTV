@@ -31,18 +31,11 @@ final class TMDBDetailClientTests: CheckedTestCase {
         return TMDBDetailClient(client: streaming)
     }
 
-    /// "/movie/9100002/credits?language=en-US" → movie_9100002_credits.json; an external_ids
-    /// path from external_ids.json; nil when there is no file (TMDB "fails").
+    /// The fixture of a path (`TMDBRecorded.detailAnswer`, as the app's DEBUG fixture runs read
+    /// it): "/movie/9100002/credits?language=en-US" → movie_9100002_credits.json; nil when there
+    /// is no file (TMDB "fails").
     private static func answer(to path: String, in folder: URL) -> Data? {
-        let bare = String(path.split(separator: "?").first ?? "")
-        let parts = bare.split(separator: "/").map(String.init)
-        if parts.count == 3, parts[2] == "external_ids" {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent("external_ids.json")),
-                  let ids = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else { return nil }
-            let imdb: Any = ids["\(parts[0])/\(parts[1])"] ?? NSNull()
-            return try? JSONSerialization.data(withJSONObject: ["id": Int(parts[1]) ?? 0, "imdb_id": imdb])
-        }
-        return try? Data(contentsOf: folder.appendingPathComponent(parts.joined(separator: "_") + ".json"))
+        return TMDBRecorded.detailAnswer(to: path, in: folder)
     }
 
     /// The IMDb ids of the Home fixtures' top movies / shows, in their order (the fixtures'
@@ -210,5 +203,85 @@ final class TMDBDetailClientTests: CheckedTestCase {
         }
         eq(people?.0.first?.name, "Ada Fictional", "the page's cast is TMDB's")
         eq(people?.1.first?.roleType, .director, "and its crew")
+    }
+
+    // MARK: Adult titles
+
+    /// TMDB's recommendations and credits carry its adult titles (its discover lists do not,
+    /// `include_adult=false`): a page leaves them out.
+    func testAdultTitlesAreLeftOut() {
+        check(TMDBDetailClient.isAdult(["adult": true]), "adult: true")
+        check(!TMDBDetailClient.isAdult(["adult": false]) && !TMDBDetailClient.isAdult([:]), "not adult, or not said")
+        let entry: (Int, Bool) -> [String: Any] = { id, adult in
+            ["id": id, "media_type": "movie", "adult": adult, "release_date": "2001-01-01", "vote_count": 10, "character": "Ann"]
+        }
+        let picked = TMDBDetailClient.filmography(["cast": [entry(1, true), entry(2, false)]])
+        eq(picked.compactMap { TMDBDetailClient.int($0.result["id"]) }, [2], "a person's adult title left out")
+    }
+
+    // MARK: The app's fixture runs
+
+    /// The DEBUG fixture runs (-PTDebugHomeFixtures <Home folder>) answer a title's and a
+    /// person's page from the sibling folder TMDBDetail: the screenshots and UI tests of the
+    /// person pages need no TMDB.
+    func testTheAppsFixtureRunAnswersThePagesFromTheSiblingFolder() {
+        let client = TMDBDetailClient(client: TMDBStreamingClient(recordedIn: Fixtures.url("Home")))
+        check(client.isAvailable, "a fixture run: TMDB is asked")
+        let titles = wait { client.credits(of: Actor(name: "Ada Fictional", imdbId: "nm9300001"), completion: $0) } ?? nil
+        eq(titles?.map(\.id) ?? [], [movieIds[6], showIds[2], movieIds[9], movieIds[5]], "the person's titles")
+        let people = wait { client.people(imdbId: self.movieIds[2], kind: .movie, completion: $0) } ?? nil
+        eq(people?.actors.first?.name, "Ada Fictional", "a title's cast")
+        let related = wait { client.related(imdbId: self.movieIds[2], kind: .movie, completion: $0) } ?? nil
+        eq(related?.map(\.id) ?? [], Array(movieIds[4...8]), "its related titles")
+        check(wait { client.related(imdbId: "tt0000404", kind: .movie, completion: $0) }! == nil, "a title with no file: no answer")
+
+        let detail = Fixtures.url("TMDBDetail")
+        check(TMDBRecorded.detailAnswer(to: "/movie/9100002/credits?language=en-US", in: detail) != nil, "a recorded path")
+        check(TMDBRecorded.detailAnswer(to: "/person/123/combined_credits", in: detail) == nil, "no file: no answer")
+        check(TMDBRecorded.detailAnswer(to: "/../Home/tmdb_regions", in: detail) == nil, "nothing outside the folder")
+        let unknown = TMDBRecorded.detailAnswer(to: "/movie/9199999/external_ids", in: detail)
+        check(TMDBDetailClient.object(unknown)?["imdb_id"] is NSNull, "an id the file does not list: no IMDb id")
+    }
+
+    // MARK: The iPhone's cast row
+
+    /// The crew of the iPhone's « Cast & Crew » row: TMDB's people as rounds, once each with
+    /// all their jobs; the keyless sources' directors stay a line of names.
+    func testTheCastRowsCrew() {
+        let crew = [
+            Crew(name: "Dee Director", job: "Director", roleType: .director, imdbId: "tmdb:1", tmdbId: 1),
+            Crew(name: "Ed Writer", job: "Writer", roleType: .writer, imdbId: "tmdb:2", tmdbId: 2),
+            Crew(name: "Dee Director", job: "Writer", roleType: .writer, imdbId: "tmdb:1", tmdbId: 1),
+            Crew(name: "Dee Director", job: "Director", roleType: .director, imdbId: "tmdb:1", tmdbId: 1),
+            Crew(name: "Old Name", job: "Director", roleType: .director, imdbId: "cinemeta:Old Name"),
+            Crew(name: "Old Name", job: "Director", roleType: .director, imdbId: "cinemeta:Old Name"),
+        ]
+        let row = DetailExtras.crewRow(crew) { $0.imdbId.hasPrefix("tmdb:") }
+        eq(row.members.map(\.person.name), ["Dee Director", "Ed Writer"], "a person once, in their order")
+        eq(row.members.map(\.role), ["Director, Writer", "Writer"], "with every job")
+        eq(row.otherDirectors, ["Old Name"], "the other directors as names, once")
+        let none = DetailExtras.crewRow(crew) { _ in false }
+        check(none.members.isEmpty, "no page: no round")
+        eq(none.otherDirectors, ["Dee Director", "Old Name"], "every director a name, as before")
+    }
+
+    // MARK: Texts
+
+    /// « TMDB isn't answering » on a person's page, and the TMDB key's description naming the
+    /// cast pages, in the seven tables: a short title and one sentence.
+    func testThePersonPageTextsAreInTheSevenTables() {
+        let folder = URL(fileURLWithPath: "\(#filePath)").deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("PopcornTime")
+        for table in ["Base", "en", "fr", "es", "it", "pt-BR", "ar"] {
+            guard let strings = NSDictionary(contentsOf: folder.appendingPathComponent("\(table).lproj/Localizable.strings")) as? [String: String] else {
+                XCTFail("no \(table) table"); continue
+            }
+            let title = strings["Person.Unanswered"] ?? "", body = strings["Person.Unanswered.Detail"] ?? ""
+            check(!title.isEmpty && title.count <= 32 && !title.contains("."), "\(table): a short title", title)
+            check(!body.isEmpty && body.filter { $0 == "." }.count == 1, "\(table): one sentence", body)
+            check(strings["Settings.TMDBKey.Detail"]?.isEmpty == false && strings["Settings.TMDBKey.Detail.HomeOnly"]?.isEmpty == false,
+                  "\(table): the key's description")
+        }
+        eq(DetailExtras.unansweredError.domain, DetailExtras.errorDomain, "the person page's error")
     }
 }
