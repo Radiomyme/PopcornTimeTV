@@ -440,8 +440,8 @@ final class HomeUITests: XCTestCase {
     // MARK: - Menu
 
     /// Menu from the shelves goes back to the top of the page, on Play;
-    /// Menu there leaves the app (from the tab bar Menu goes to Home, and
-    /// from Home leaves the app).
+    /// Menu there moves the focus to Home's tab (`HomeView`'s
+    /// `focusTabBar`), and Menu on Home's tab leaves the app.
     func testMenuFromAShelfReturnsToTheTopThenLeavesTheApp() throws {
         launch()
         try focusPlay()
@@ -461,11 +461,12 @@ final class HomeUITests: XCTestCase {
         XCTAssertTrue(tabBarIsOnScreen, "the tab bar did not come back at the top of the page")
 
         press(.menu)
-        if !waitUntilLeft() {
-            XCTAssertTrue(tabBarHasFocus, "Menu at the top neither left the app nor moved the focus to the tab bar")
-            press(.menu)
-            XCTAssertTrue(waitUntilLeft(), "Menu on the tab bar must go to the Home screen")
-        }
+        pause(1.5)
+        XCTAssertEqual(app.state, .runningForeground, "Menu at the top of Home left the app instead of going to Home's tab")
+        XCTAssertEqual(selectedTab, "home", "the tab changed")
+        XCTAssertTrue(tabBarHasFocus, "Menu at the top of Home did not move the focus to Home's tab: \(focusedLabel)")
+        press(.menu)
+        XCTAssertTrue(waitUntilLeft(), "Menu on Home's tab must go to the Home screen")
     }
 
     // MARK: - The tab bar
@@ -540,6 +541,62 @@ final class HomeUITests: XCTestCase {
         press(.down)
         pause(1.5)
         XCTAssertEqual(focusedIdentifier, "Home.Play", "the app did not take the remote after the titles: \(focusedLabel)")
+    }
+
+    // MARK: - The opening titles at a real launch
+
+    /// `-PTDebugLaunchIntro launch`: the titles follow a real launch's rule,
+    /// from what `SceneDelegate` sees (What's New coming, « Your Languages »
+    /// scheduled, « Who's Watching? »), not from a hand-made launch. Stopped
+    /// at 1.2 s: titles shown by mistake would stay on the screen.
+    private static let realLaunch = ["-PTDebugLaunchIntro", "launch", "-PTDebugLaunchIntroAt", "1.2"]
+
+    /// Nothing to ask: the titles play (the other tests' control).
+    func testTheOpeningTitlesPlayWhenTheLaunchAsksNothing() throws {
+        launch(Self.realLaunch)
+        XCTAssertTrue(element("LaunchIntro").waitForExistence(timeout: 10), "the opening titles never showed")
+        snap("titles")
+    }
+
+    /// What's New comes: no titles, before or after it.
+    func testTheOpeningTitlesNeverCoverWhatsNew() throws {
+        launch(Self.realLaunch + ["-WhatsNewForce", "YES"])
+        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 10), "What's New never showed")
+        pause(3)
+        snap("whats-new")
+        XCTAssertFalse(element("LaunchIntro").exists, "the opening titles came over What's New")
+    }
+
+    /// « Your Languages » comes: no titles, before or after it.
+    func testTheOpeningTitlesNeverCoverYourLanguages() throws {
+        launch(Self.realLaunch + ["-PTDebugLanguagesScreen", "YES"])
+        XCTAssertTrue(element("Languages.Screen").waitForExistence(timeout: 30), "« Your Languages » never showed")
+        pause(2)
+        snap("your-languages")
+        XCTAssertFalse(element("LaunchIntro").exists, "the opening titles came over « Your Languages »")
+    }
+
+    /// « Who's Watching? » first, without titles; they come once a profile
+    /// is picked, over a still of the picker (stopped at 0.15 s: the picker
+    /// fading into the black, never the Home). A button then ends them, the
+    /// focus on Home's tab.
+    func testTheOpeningTitlesComeAfterWhoIsWatching() throws {
+        launch(["-PTDebugLaunchIntro", "launch", "-PTDebugLaunchIntroAt", "0.15", "-PTDebugProfiles", "Alex"])
+        XCTAssertTrue(element("Profiles.Title").waitForExistence(timeout: 20), "« Who's Watching? » never showed")
+        pause(2)
+        XCTAssertFalse(element("LaunchIntro").exists, "the opening titles came over « Who's Watching? »")
+        XCTAssertEqual(focusedIdentifier, "Profiles.Profile.Me", "the focus does not start on the profile in use")
+        press(.select)
+        XCTAssertTrue(element("LaunchIntro").waitForExistence(timeout: 10), "the opening titles did not follow the pick")
+        pause(1)
+        snap("titles-over-the-picker")
+        XCTAssertEqual(focusedIdentifier, "LaunchIntro", "the titles do not hold the focus: \(focusedLabel)")
+        press(.select)
+        pause(2)
+        XCTAssertFalse(element("LaunchIntro").exists, "a button did not skip the titles")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertEqual(selectedTab, "home")
+        XCTAssertTrue(tabBarHasFocus, "the focus is not on Home's tab after the titles: \(focusedLabel)")
     }
 
     // MARK: - Helpers

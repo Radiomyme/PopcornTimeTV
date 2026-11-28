@@ -66,6 +66,19 @@ final class LaunchIntroPolicyTests: CheckedTestCase {
         eq(Policy.freezeTime(arguments: ["app"]), nil, "none")
     }
 
+    /// `-PTDebugLaunchIntro launch`: the UI tests see the rule of a real launch.
+    func testALaunchLikeARealOneForTheUITests() {
+        let real = ["app", "-tosAccepted", "YES", "-PTDebugTab", "home", "-PTDebugLaunchIntro", "launch"]
+        check(Policy.followsTheLaunch(arguments: real), "the argument")
+        check(!Policy.isHarness(arguments: real), "the UI tests' arguments are no harness then")
+        check(!Policy.isForced(arguments: real), "nothing forces the titles")
+        let still = real + ["-PTDebugLaunchIntroAt", "0.5"]
+        check(!Policy.isForced(arguments: still), "a still forces nothing either")
+        eq(Policy.freezeTime(arguments: still), 0.5, "the still's moment is kept")
+        check(!Policy.followsTheLaunch(arguments: ["app", "-PTDebugLaunchIntro", "YES"]), "YES forces them")
+        check(!Policy.followsTheLaunch(arguments: ["app", "-PTDebugLaunchIntro"]), "no value")
+    }
+
     func testTheSettingIsOnByDefault() {
         let name = "LaunchIntroPolicyTests"
         guard let defaults = UserDefaults(suiteName: name) else { return XCTFail("no defaults") }

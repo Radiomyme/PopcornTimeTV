@@ -16,12 +16,16 @@ enum LaunchIntroPolicy {
     /// DEBUG launch arguments that ask for the titles (screenshots, UI
     /// tests): `-PTDebugLaunchIntro YES` plays them, `-PTDebugLaunchIntroAt
     /// <seconds>` stops them at that moment until a button is pressed.
+    /// `-PTDebugLaunchIntro launch`: they follow a real launch's rule (the
+    /// UI tests' arguments are no harness then, and nothing forces them):
+    /// never over what the launch asks, never for a link.
     static let forceArgument = "-PTDebugLaunchIntro"
     static let freezeArgument = "-PTDebugLaunchIntroAt"
 
     /// A UI test or a debug-hook run (`-tosAccepted`, any other
     /// `-PTDebug…` argument): no titles, unless asked for.
     static func isHarness(arguments: [String]) -> Bool {
+        if followsTheLaunch(arguments: arguments) { return false }
         return arguments.contains { argument in
             argument == "-tosAccepted"
                 || (argument.hasPrefix("-PTDebug") && argument != forceArgument && argument != freezeArgument)
@@ -31,10 +35,18 @@ enum LaunchIntroPolicy {
     /// The titles are asked for (`-PTDebugLaunchIntro YES`,
     /// `-PTDebugLaunchIntroAt <seconds>`).
     static func isForced(arguments: [String]) -> Bool {
+        if followsTheLaunch(arguments: arguments) { return false }
         if let index = arguments.firstIndex(of: forceArgument), index + 1 < arguments.count {
             return ["YES", "1", "true"].contains(arguments[index + 1])
         }
         return freezeTime(arguments: arguments) != nil
+    }
+
+    /// `-PTDebugLaunchIntro launch`: the rule of a real launch (a still,
+    /// `-PTDebugLaunchIntroAt`, then forces nothing).
+    static func followsTheLaunch(arguments: [String]) -> Bool {
+        guard let index = arguments.firstIndex(of: forceArgument), index + 1 < arguments.count else { return false }
+        return arguments[index + 1] == "launch"
     }
 
     /// `-PTDebugLaunchIntroAt <seconds>`: the moment the titles stop at.
