@@ -1529,9 +1529,9 @@ struct MediaDetailView: View {
     @ViewBuilder
     private func castSection(inset: CGFloat) -> some View {
         if let movie = viewModel.enrichedMovie {
-            DetailCastRow(directors: directorNames(movie.crew), actors: movie.actors, inset: inset)
+            DetailCastRow(actors: movie.actors, crew: movie.crew, inset: inset)
         } else if let show = viewModel.enrichedShow {
-            DetailCastRow(directors: directorNames(show.crew), actors: show.actors, inset: inset)
+            DetailCastRow(actors: show.actors, crew: show.crew, inset: inset)
         }
     }
 
@@ -1542,11 +1542,6 @@ struct MediaDetailView: View {
         } else if let show = viewModel.enrichedShow, !show.related.isEmpty {
             DetailRelatedRow(items: show.related, inset: inset)
         }
-    }
-
-    private func directorNames(_ crew: [Crew]) -> [String] {
-        var seen = Set<String>()
-        return crew.filter { $0.roleType == .director }.map(\.name).filter { seen.insert($0).inserted }
     }
 
     /// "2026 · 2 h 25 min · -12": the durations as the Home writes them,
