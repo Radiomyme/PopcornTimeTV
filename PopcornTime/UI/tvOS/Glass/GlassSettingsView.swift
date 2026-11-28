@@ -104,6 +104,10 @@ struct GlassSettingsActions {
     /// default): written, and re-read by `refresh()`. nil: never re-read.
     var setAutoPlayNext: (Bool) -> Void = { _ in }
     var readAutoPlayNext: (() -> Bool)? = nil
+    /// « Opening Animation » (`LaunchIntroPolicy`, on by default): written,
+    /// and re-read by `refresh()`. nil: never re-read.
+    var setLaunchIntro: (Bool) -> Void = { _ in }
+    var readLaunchIntro: (() -> Bool)? = nil
     /// « Next Episode Card »: seconds before the end of an episode its card
     /// comes (`UpNextPreferences.cardLead`, 60 by default), one of
     /// `upNextCardLeadChoices`: written, and re-read by `refresh()`.
@@ -200,6 +204,8 @@ final class GlassSettingsModel: ObservableObject {
     /// Episode chaining: the next episode starts on its own at the end of
     /// a countdown (off: the card stays, nothing starts by itself).
     @Published private(set) var autoPlayNext: Bool
+    /// The opening titles at launch.
+    @Published private(set) var launchIntro: Bool
     /// Seconds before the end the next episode's card comes.
     @Published private(set) var upNextCardLead: Int
     /// In lines; 0: no limit.
@@ -240,6 +246,7 @@ final class GlassSettingsModel: ObservableObject {
         self.subtitleLanguage = subtitleLanguage
         self.themeSongs = themeSongs
         self.autoPlayNext = actions.readAutoPlayNext?() ?? true
+        self.launchIntro = actions.readLaunchIntro?() ?? true
         self.upNextCardLead = actions.readUpNextCardLead?() ?? 60
         self.maximumResolution = actions.readMaximumResolution?() ?? 0
         self.languageFirst = actions.readLanguageFirst?() ?? true
@@ -428,6 +435,11 @@ final class GlassSettingsModel: ObservableObject {
         actions.setAutoPlayNext(autoPlayNext)
     }
 
+    func toggleLaunchIntro() {
+        launchIntro.toggle()
+        actions.setLaunchIntro(launchIntro)
+    }
+
     func select(maximumResolution lines: Int) {
         maximumResolution = lines
         actions.setMaximumResolution(lines)
@@ -479,6 +491,7 @@ final class GlassSettingsModel: ObservableObject {
         isTraktSignedIn = actions.isTraktSignedIn()
         if let stored = actions.readThemeSongs?(), stored != themeSongs { themeSongs = stored }
         if let stored = actions.readAutoPlayNext?(), stored != autoPlayNext { autoPlayNext = stored }
+        if let stored = actions.readLaunchIntro?(), stored != launchIntro { launchIntro = stored }
         if let stored = actions.readUpNextCardLead?(), stored != upNextCardLead { upNextCardLead = stored }
         if let stored = actions.readMaximumResolution?(), stored != maximumResolution { maximumResolution = stored }
         if DolbyVisionPlaybackMode.stored() != dolbyVisionMode { dolbyVisionMode = DolbyVisionPlaybackMode.stored() }
@@ -594,7 +607,7 @@ enum GlassSettingsPicker: String, Identifiable {
 
 /// Rows that can hold the focus (default focus, screenshots).
 enum GlassSettingsRowID: Hashable {
-    case quality, autoPlayNext, upNextCard, audio, subtitles, themeSongs, clearCache, trakt, version
+    case quality, autoPlayNext, upNextCard, audio, subtitles, themeSongs, launchIntro, clearCache, trakt, version
     case homeLanguages, homeShelves, homeLookup
     case tmdbKey, streamingRegion, streamingServices
     case switchProfile, profilePreferences, contentLanguages
@@ -723,6 +736,7 @@ struct GlassSettingsView: View {
                 VStack(alignment: .leading, spacing: 44) {
                     playbackSection
                     detailPagesSection
+                    startupSection
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 44) {
@@ -806,6 +820,17 @@ struct GlassSettingsView: View {
                              value: glassSettingsLocalized(model.themeSongs ? "On" : "Off"),
                              showsChevron: false) { model.toggleThemeSongs() }
                 .focused($focusedRow, equals: .themeSongs)
+        }
+    }
+
+    /// The opening titles at launch (`LaunchIntro`).
+    private var startupSection: some View {
+        GlassSettingsSection(title: "Settings.Startup", footer: "Settings.LaunchIntro.Footer") {
+            GlassSettingsRow(symbol: "sparkles", tint: .orange, title: "Settings.LaunchIntro",
+                             value: glassSettingsLocalized(model.launchIntro ? "On" : "Off"),
+                             showsChevron: false) { model.toggleLaunchIntro() }
+                .focused($focusedRow, equals: .launchIntro)
+                .accessibilityIdentifier("Settings.Row.launchIntro")
         }
     }
 

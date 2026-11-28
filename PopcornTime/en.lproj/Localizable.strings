@@ -551,6 +551,9 @@
 "UpNext.StillWatching.Stop" = "Stop";
 "Settings.AutoPlayNext" = "Autoplay Next Episode";
 "Settings.AutoPlayNext.Footer" = "Near the end of an episode, the next one is offered with a countdown, then starts on its own, in the same version when possible.";
+"Settings.Startup" = "Startup";
+"Settings.LaunchIntro" = "Opening Animation";
+"Settings.LaunchIntro.Footer" = "The animated Popcorn Time logo when the app opens. Any button skips it.";
 "Settings.SubtitleSync" = "Automatic Subtitle Sync";
 "Settings.SubtitleSync.Footer" = "Lines up downloaded subtitles with the dialogue (MKV files).";
 "Settings.UpNextCard" = "Next Episode Card";

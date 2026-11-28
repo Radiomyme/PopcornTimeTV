@@ -21,6 +21,8 @@ final class GlassSettingsHostingController: UIHostingController<GlassSettingsVie
             readThemeSongs: { GlassSettingsStore.themeSongs },
             setAutoPlayNext: { UpNextPreferences.autoPlayNext = $0 },
             readAutoPlayNext: { UpNextPreferences.autoPlayNext },
+            setLaunchIntro: { UserDefaults.standard.set($0, forKey: LaunchIntroPolicy.enabledKey) },
+            readLaunchIntro: { LaunchIntroPolicy.isEnabled() },
             setUpNextCardLead: { UpNextPreferences.cardLeadSeconds = $0 },
             readUpNextCardLead: { UpNextPreferences.cardLeadSeconds },
             upNextCardLeadChoices: UpNextCountdown.cardLeadChoices,
@@ -92,6 +94,7 @@ final class GlassSettingsHostingController: UIHostingController<GlassSettingsVie
         case "homeShelves": row = .homeShelves
         case "homeLookup": row = .homeLookup
         case "autoPlayNext": row = .autoPlayNext
+        case "launchIntro": row = .launchIntro
         case "upNextCard": row = .upNextCard
         case "maximumResolution": row = .maximumResolution
         case "languageFirst": row = .languageFirst

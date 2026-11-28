@@ -551,6 +551,9 @@
 "UpNext.StillWatching.Stop" = "Arrêter";
 "Settings.AutoPlayNext" = "Enchaîner les épisodes";
 "Settings.AutoPlayNext.Footer" = "Vers la fin d'un épisode, le suivant est proposé avec un compte à rebours, puis démarre seul, dans la même version quand c'est possible.";
+"Settings.Startup" = "Démarrage";
+"Settings.LaunchIntro" = "Animation d’ouverture";
+"Settings.LaunchIntro.Footer" = "Le logo animé de Popcorn Time à l’ouverture. N’importe quel bouton le passe.";
 "Settings.SubtitleSync" = "Synchro auto des sous-titres";
 "Settings.SubtitleSync.Footer" = "Recale les sous-titres téléchargés sur les dialogues (fichiers MKV).";
 "Settings.UpNextCard" = "Carte Épisode suivant";
