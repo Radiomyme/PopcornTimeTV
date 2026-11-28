@@ -282,7 +282,7 @@ final class RememberedReleaseTests: CheckedTestCase {
         check(!library.forgetRelease(e3, sourceKey: hashKey), "nothing left to forget")
     }
 
-    // MARK: « Choose Source » (5.5.2)
+    // MARK: « Choose Source » (5.6.0)
 
     /// The device report of 2026-11-28: once a release was played, « Resume » relaunched it
     /// ("[UpNext] resume … rule=sameRelease") and nothing led to another one (the user wanted a

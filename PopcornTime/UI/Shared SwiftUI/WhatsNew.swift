@@ -59,7 +59,60 @@ struct WhatsNewRelease {
 
     /// The notes shown at launch and from Settings: the latest release's
     /// (keep CHANGELOG.md's section of that version in step).
-    static let current = v5_5_1
+    static let current = v5_6_0
+
+    /// What is new since 5.5.1 (CHANGELOG.md's "5.6.0"): at most eight
+    /// items per platform.
+    static let v5_6_0 = WhatsNewRelease(version: "5.6.0", items: [
+        WhatsNewItem(id: "skip-intro", symbol: "forward.end",
+                     titleFR: "Passer l'intro",
+                     bodyFR: "Un bouton saute l'intro, le résumé ou le générique quand le fichier les indique.",
+                     titleEN: "Skip the intro",
+                     bodyEN: "A button skips the intro, recap or credits when the file marks them.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "kids", symbol: "figure.and.child.holdinghands",
+                     titleFR: "Profils Enfants",
+                     bodyFR: "Un profil Enfant ne voit que les titres de son âge.",
+                     titleEN: "Kids profiles",
+                     bodyEN: "A Kids profile sees only titles for its age.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "pin", symbol: "lock",
+                     titleFR: "Un code par profil",
+                     bodyFR: "Protégez un profil avec un code à quatre chiffres.",
+                     titleEN: "A PIN for each profile",
+                     bodyEN: "Protect a profile with a four-digit PIN.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "previews-tv", symbol: "photo.on.rectangle",
+                     titleFR: "Aperçus en avance rapide",
+                     bodyFR: "Des images du film s'affichent quand vous avancez ou reculez.",
+                     titleEN: "Previews while scrubbing",
+                     bodyEN: "Pictures of the movie show as you move forward or back.",
+                     platforms: [.tvOS]),
+        WhatsNewItem(id: "cast", symbol: "person.crop.rectangle.stack",
+                     titleFR: "Acteurs et suggestions",
+                     bodyFR: "Avec votre clé TMDB, ouvrez la page d'un acteur et découvrez des titres proches.",
+                     titleEN: "Cast and suggestions",
+                     bodyEN: "With your TMDB key, open an actor's page and find similar titles.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "choose-source", symbol: "list.bullet.rectangle",
+                     titleFR: "Choisir la source",
+                     bodyFR: "Prenez une autre version d'un titre commencé, elle reprend au même endroit.",
+                     titleEN: "Choose the source",
+                     bodyEN: "Pick another version of a title you started; it resumes at the same spot.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "original-audio", symbol: "speaker.wave.2",
+                     titleFR: "Version originale",
+                     bodyFR: "Si votre langue manque, l'audio passe en version originale.",
+                     titleEN: "Original version",
+                     bodyEN: "If your language is missing, the audio plays in the original version.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "hdr10plus-steady", symbol: "sparkles.tv",
+                     titleFR: "HDR10+ plus stable",
+                     bodyFR: "L'image HDR10+ ne scintille plus sur certains films.",
+                     titleEN: "Steadier HDR10+",
+                     bodyEN: "HDR10+ pictures no longer flicker on some movies.",
+                     platforms: [.tvOS]),
+    ])
 
     /// What is new since 5.5.0 (CHANGELOG.md's "5.5.1").
     static let v5_5_1 = WhatsNewRelease(version: "5.5.1", items: [

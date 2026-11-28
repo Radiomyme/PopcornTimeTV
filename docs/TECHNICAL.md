@@ -165,7 +165,7 @@ PopcornTorrent's rule (it does not publish it).
 
 **⌘U**: pick the **PopcornTimeTests** scheme (or PopcornTimeMac), destination *My Mac*. The
 macOS unit-test target runs in about 15 seconds, offline, in English whatever the Mac's
-language: 1,040 tests, 26,449 checks of the extra sources (apibay, Knaben, Cinemeta, TVMaze, the
+language: 1,265 tests, 29,452 checks of the extra sources (apibay, Knaben, Cinemeta, TVMaze, the
 Top 100), the catalogs (each source's sorts and genres, the mirror races, the first pages kept
 on disk), the Home feed (`PopcornTimeTests/Home`: its parsers, shelves, cache and loader on
 the answers recorded on 2026-11-14, its transport on hosts played by a `URLProtocol`, and the
@@ -174,7 +174,7 @@ library (`PopcornTimeTests/Library`: the watch state, Continue Watching and the 
 episodes), the links the app opens, the grids' paging (and when the Mac grid asks for its
 next page), the live search and the recent searches, the profiles (`ProfileManagerTests`: the
 migration, separation, switching and deletion on real defaults) and their taste and « For You »
-(`ProfileTasteTests`), the release languages (`ReleaseLanguageTests`), the season-pack file choice, episode chaining (the next episode, the release in continuity, the card's countdown and
+(`ProfileTasteTests`), Kids profiles and profile PINs (`KidsProfileTests`), the release languages (`ReleaseLanguageTests`), the season-pack file choice, episode chaining (the next episode, the release in continuity, the card's countdown and
 its setting, the press guard, the release kept on Resume), the
 bandwidth estimate and the lighter-release offer, the loading phases, bounded storage, the
 remux eviction and `FarTargetWatch` rules, a jump wait's share on screen and its requests to
@@ -183,7 +183,10 @@ GCDWebServer log filter, the play path (the subtitles search alongside the strea
 episode's sources behind one deadline, the `[Start]` lines, the cache purge, where the Mac
 resumes) and the remux engine on synthetic Matroska streams made in memory
 (`PopcornTimeTests/Remux`: the keyframe grid, a video with a single keyframe, a cluster
-timestamp no movie has, the fMP4 segment layout). The
+timestamp no movie has, the fMP4 segment layout, the I-frame stream of trick play), Skip Intro
+from the file's chapters (`IntroMarkersTests`, `SkipMarkerWatchTests`, `MatroskaChaptersTests`)
+and a title's related titles, cast and person pages from TMDB, a Kids profile's included
+(`TMDBDetailClientTests`). The
 recorded API answers are in `PopcornTimeTests/Fixtures` (slimmed to the fields the parsers
 read); the tests never call an API. The playback files under test are compiled into the test
 bundle: a new file they come to depend on must be added to the PopcornTimeTests target too.
@@ -239,7 +242,8 @@ DEBUG fixture), and Siri Remote presses replayed on the player over a loopback t
 is set), and the streaming services with and without a TMDB key, the key sheet's QR code and
 Check Again included, accepted and refused (`StreamingServicesUITests`, on recorded TMDB answers
 and a made-up key), and the profiles: « Who's Watching? », switching, the editor, « For You »
-and Your Preferences (`ProfilesUITests`), and the Downloads page (`DownloadsUITests`). 98 tests.
+and Your Preferences, a profile's PIN (`ProfilesUITests`), « Choose Source » on a title's page
+and a Continue Watching card, a cast member's page from TMDB, and the Downloads page (`DownloadsUITests`). 107 tests.
 They read the public catalog APIs, never press Play, and set the app up with DEBUG launch arguments, so they are built with the DEBUG
 condition (the app for x86_64, the test runner for arm64). The second command names its own
 DerivedData and result bundle: without them the results go to a `PopcornTime-…` folder of

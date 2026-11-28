@@ -285,7 +285,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// « Choose Source » (5.5.2): a movie whose release « Resume » replays without asking (a
+    /// « Choose Source » (5.6.0): a movie whose release « Resume » replays without asking (a
     /// made-up one, `-PTDebugRememberedRelease`, the library in memory) has the button beside
     /// Play; Right reaches it, Select opens the chooser of every release with the remembered one
     /// checked, Menu closes it and the page stays. Nothing is picked: nothing plays.

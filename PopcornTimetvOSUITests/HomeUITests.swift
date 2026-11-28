@@ -309,7 +309,7 @@ final class HomeUITests: XCTestCase {
         XCTAssertEqual("Home.Card." + played.label, leftIdentifier, "Select resumed another title")
     }
 
-    /// « Choose Source » on a resume card (5.5.2): Select there replays the release the title was
+    /// « Choose Source » on a resume card (5.6.0): Select there replays the release the title was
     /// played from; the card's menu offers the chooser instead — the title's page opens (nothing
     /// plays), then the chooser of its releases. Menu closes it and the page stays.
     func testAResumeCardsMenuChoosesTheSource() throws {

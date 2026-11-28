@@ -664,7 +664,7 @@ final class UpNextSession: ObservableObject {
 
 // MARK: - « Choisir la source »
 
-/// « Choose Source » (5.5.2): « Resume » replays the release a title was
+/// « Choose Source » (5.6.0): « Resume » replays the release a title was
 /// played from without asking (`UpNextResume`, decision D2), and nothing else
 /// led to another release once one was remembered. This is the way to one,
 /// the same on the three platforms:

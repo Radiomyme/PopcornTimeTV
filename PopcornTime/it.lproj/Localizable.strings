@@ -720,7 +720,7 @@
 "Sources.Peers" = "%lld peer";
 "Sources.ShowAll" = "Tutte le fonti (%lld)";
 "Sources.ShowFewer" = "Meno fonti";
-/* 5.5.2: « Choose Source » beside Play on a detail page (every platform) when Resume replays a remembered release: the chooser of the releases; its line under the title; the badge of the release Resume replays. */
+/* 5.6.0: « Choose Source » beside Play on a detail page (every platform) when Resume replays a remembered release: the chooser of the releases; its line under the title; the badge of the release Resume replays. */
 "Sources.Choose" = "Scegli la fonte";
 "Sources.Choose.Hint" = "La riproduzione riprende dallo stesso punto.";
 "Sources.Current" = "Fonte attuale";

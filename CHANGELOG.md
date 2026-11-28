@@ -5,62 +5,111 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
-## Unreleased
+## 5.6.0
+
+Its short form is shown once in the app after the update (`WhatsNewRelease.v5_6_0`). Four
+features come from the pull requests of [RougeCiel](https://github.com/RougeCiel),
+[#15](https://github.com/Radiomyme/PopcornTimeTV/pull/15) to
+[#18](https://github.com/Radiomyme/PopcornTimeTV/pull/18), reviewed, merged and fixed on every
+platform; three fixes come with them. Checked with the unit tests, builds for the three
+platforms and the Apple TV UI tests on the simulator, with local test files and recorded TMDB
+answers. Not yet seen on a real Apple TV, iPhone, iPad or Mac.
 
 **Skip Intro / Recap / Credits (Apple TV, iPhone / iPad, Mac)**
+([#15](https://github.com/Radiomyme/PopcornTimeTV/pull/15))
 - Files with chapters named for their intro, recap, credits or preview (« Intro », « Opening »,
   « OP », « Previously On », « Recap », « End Credits », « ED », « Preview »…, and their French,
-  Spanish, Italian, German and Portuguese names) offer « Skip Intro », « Skip Recap », « Skip
-  Credits » or « Skip Preview » while that part plays; the button jumps to its end. Matroska
-  chapters are read from the file (also when they sit after the clusters, as the torrent
-  downloads them), MP4 / MOV chapter tracks through AVFoundation. On the Apple TV the native
-  player shows AVKit's contextual action, the VLC player a focused button (Menu puts it away);
-  iPhone / iPad and Mac show it over the player, native and VLC alike.
+  Spanish, Italian, German, Portuguese and Arabic names) offer « Skip Intro », « Skip Recap »,
+  « Skip Credits » or « Skip Preview » while that part plays; the button jumps to its end.
+  Matroska chapters are read from the file (also when they sit after the clusters, as the
+  torrent downloads them), MP4 / MOV chapter tracks through AVFoundation. On the Apple TV the
+  native player shows AVKit's contextual action, the VLC player a focused button that goes by
+  itself after 10 s (Menu puts it away sooner); iPhone / iPad and Mac show it over the player,
+  native and VLC alike.
+- No button while a resume or a jump is waited for, during a fast-forward or rewind scan, nor
+  with the « next episode » card (they share a place).
 - Bounds keep a mislabelled chapter from skipping the story: an intro or recap within the first
   half and at most 5 min long, credits within the second half and at most 15 min long; a
   « Post-Credits Scene » is never skipped, and credits followed by one stay skippable instead of
-  ending the episode.
+  ending the episode. « Ending » alone is credits; « The Ending » or « Alternate Ending » is
+  the story.
 - When credits end an episode, the « next episode » card comes as they start (instead of the
-  fixed « Next Episode Card » time), and its countdown runs that setting's length from there:
-  the next episode starts during the credits.
+  fixed « Next Episode Card » time), and its countdown runs that setting's length from there.
+  Credits read before the file's length is known are taken back once it shows that something
+  plays after them.
 - External sources of intro times (a community base) can be plugged in behind a protocol
   (`SkipMarkerProvider`); none is enabled, the file's chapters work alone.
 
 **Kids profiles and profile PINs (Apple TV, iPhone / iPad, Mac)**
+([#16](https://github.com/Radiomyme/PopcornTimeTV/pull/16))
 - A profile can be a **Kids profile**, with a maximum rating: All Ages (G, TV-Y, TV-G), up to
   PG (TV-Y7, TV-PG) or up to PG-13 (TV-14). It sees only the titles rated up to it on the Home
-  (every shelf, the hero, Continue Watching, the watchlist), in Movies and Shows (the services'
-  catalogues too), in Search and in « More Like This ». A title without a rating is hidden.
-  Ratings are read in the US, UK, French, German, Canadian, Brazilian and Australian systems
-  and as plain ages (« 12 », « 16+ »).
+  (every shelf, the hero, Continue Watching), in Movies and Shows (the services' catalogues
+  too), in Search, in « More Like This » (TMDB's related titles included), on a person's page,
+  in the Watchlist and the Apple TV's Downloads; a title opened from a link (the Top Shelf, a
+  `popcorntime://` link) opens only when it is rated for the profile, and says so otherwise. A
+  title without a rating is hidden. Ratings are read in the US, UK, French, German, Canadian,
+  Brazilian and Australian systems and as plain ages (« 12 », « 16+ »).
 - Where the ratings come from: the title's source when it gives one (YTS, the Popcorn API), else
   TMDB with the user's TMDB key (`/find`, then the film's release dates or the show's content
   ratings: the US rating first, else the device's country's). They are kept in the Caches folder
   for every profile; a title TMDB has no rating for is asked again after 14 days. Without a TMDB
   key few titles are rated, and a Kids profile shows few titles (its editor says so). A list
-  waits 4 s at most for the ratings it lacks; the Home is made again as they come.
+  waits 4 s at most for the ratings it lacks; the Home, the related titles and the person pages
+  are made again as they come.
 - A profile can have a **4-digit PIN**: « Who's Watching? » asks it before opening the profile,
-  and Manage Profiles before editing or deleting it (the Mac's Settings › Profiles too, for Use
-  and ⓘ). The PIN pad is buttons, so the Apple TV's remote works it; the Mac also takes the
-  keyboard. Only a salted PBKDF2-SHA256 hash of the PIN is stored, in the profiles' list. A
-  padlock marks a protected profile. In a Kids profile, the picker offers no Manage Profiles
-  nor Add Profile.
-- Profiles saved by 5.5.0 and earlier are read as profiles for everyone, without a PIN: nothing
+  and Manage Profiles before editing or deleting it (the Mac's Settings › Profiles too). Once a
+  profile for everyone has a PIN, editing a Kids profile, adding a profile or giving a PIN to a
+  profile without one asks a parent's PIN; a parent's PIN also opens the editor of any protected
+  grown-up profile (a forgotten PIN). Deleting the profile in use never opens a protected one
+  without its PIN. The PIN pad is buttons, so the Apple TV's remote works it; the Mac also takes
+  the keyboard. Only a salted PBKDF2-SHA256 hash of the PIN is stored, in the profiles' list; a
+  damaged hash opens nothing. A padlock marks a protected profile.
+- Profiles saved by 5.5.1 and earlier are read as profiles for everyone, without a PIN: nothing
   to migrate. DEBUG: `-PTDebugProfilePINs "Alex:1234"` and `-PTDebugKidProfiles "Sam"`.
-- Not done: the legacy UIKit title pages' related titles (Trakt, unused by the glass pages) are
-  not filtered, and a title opened from a link is not blocked.
 
-**Preview thumbnails while scrubbing (Apple TV, iPhone / iPad, Mac)**
+**Preview thumbnails while scrubbing (Apple TV)**
+([#17](https://github.com/Radiomyme/PopcornTimeTV/pull/17))
 - MKV files (the remux route) now have an HLS I-frame stream: the Apple TV transport bar shows
   a picture of the film while you scrub, fast-forward or rewind, as streaming apps do. Each
   thumbnail is the keyframe that opens a segment (one every ~6 s), copied from the converted
   video, so Dolby Vision, HDR10+, HDR10 and HLG keep their own codecs and range
   (`#EXT-X-I-FRAME-STREAM-INF` with the video's CODECS, SUPPLEMENTAL-CODECS and VIDEO-RANGE).
+  iPhone / iPad and Mac get the same stream for their fast-forward and rewind.
 - The thumbnails never read the torrent nor move the conversion: a part of the film that is not
   converted yet (not downloaded, skipped by a jump, deleted to save space) shows the nearest
-  picture that is, so playback and the start are unchanged. Files without a known length
-  (EVENT playlists), MP4 files played directly and VLC have no thumbnails. The user default
-  `PTTrickPlayDisabled` (`YES`) turns them off.
+  picture that is, so playback and the start are unchanged. A scan is no seek for the
+  conversion until it stops, and a scan run to the end before the film's end is converted does
+  not end the episode. Files without a known length (EVENT playlists), MP4 files played
+  directly and VLC have no thumbnails. The user default `PTTrickPlayDisabled` (`YES`) turns
+  them off.
+
+**Related titles, cast and person pages from TMDB (Apple TV, iPhone / iPad, Mac)**
+([#18](https://github.com/Radiomyme/PopcornTimeTV/pull/18))
+- With a TMDB key (the one of the streaming services, Settings), a title's page takes from TMDB
+  what Trakt gave until it refused the app's key: « More Like This » (TMDB's recommendations,
+  its similar titles when none of them can be shown), the cast in billing order with photos and
+  characters, a movie's directors and writers, a show's creators. A cast or crew member opens
+  their page again on the Apple TV, and now on the iPhone, iPad and Mac too: their movies and
+  shows, the most watched first, without talk shows, news, reality TV, adult titles or
+  appearances as themselves. When TMDB does not answer, the page says so and offers Try Again.
+  The IMDb ↔ TMDB ids come from TMDB (`/find`, once per title; external ids kept on disk).
+- Without a key, or when TMDB does not answer, the page shows what the keyless sources (YTS,
+  Cinemeta, TVMaze) give, as before; the people from these sources open no page, and a section
+  with nothing stays hidden. A connected Trakt account is no longer asked first.
+
+**Fixes (Apple TV, iPhone / iPad, Mac)**
+- **HDR10+ without flicker**: in a file whose HDR10+ is written on some pictures only, each
+  picture without it now carries the last one (until the next keyframe), so the TV no longer
+  switches between HDR10+ and HDR10 from picture to picture. HDR10+ made from Dolby Vision is
+  held for a whole shot instead of following each picture's levels: on the test file, 20 changes
+  became none.
+- **Choose the source**: « Choose Source » sits next to Play, in Play's long-press menu (Apple
+  TV) and in a Continue Watching card's menu, also when Resume replays a remembered release. The
+  release picked starts at the saved position without asking and becomes the one Resume replays.
+- **Audio in the original version**: when the language chosen for the audio is not in the file,
+  every player (Apple's, the remux, VLC) takes the title's original language, then the file's
+  own default. A Matroska track without a language is no longer taken for English.
 
 ## 5.5.1
 
@@ -137,18 +186,6 @@ independent decoder re-read all 719 frames of that file. Not yet seen on an HDR1
 **HDR10+ signalling (Apple TV, iPhone / iPad, Mac)**
 - A stream whose frames carry HDR10+, its own or converted, is announced as HDR10+ to the player
   (`SUPPLEMENTAL-CODECS` with the `cdm4` brand, as Apple asks since 2024).
-
-**Related titles, cast and people from TMDB (Apple TV, iPhone / iPad, Mac)**
-- With a TMDB key (the one of the streaming services, Settings), a title's page takes from TMDB
-  what Trakt gave until it refused the app's key: « Viewers Also Watched » (TMDB's
-  recommendations, its similar titles when it has none), the cast in billing order with photos
-  and characters, a movie's directors and writers, a show's creators. A cast or crew member opens
-  their page again on the Apple TV, and now on the iPhone, iPad and Mac too: their movies and
-  shows, the most watched first, without talk shows, news, reality TV or appearances as
-  themselves. The IMDb ↔ TMDB ids come from TMDB (`/find`, external ids kept on disk).
-- Without a key, or when TMDB does not answer, the page shows what the keyless sources (YTS,
-  Cinemeta, TVMaze) give, as before; the people from these sources open no page, and a section
-  with nothing stays hidden. A connected Trakt account is no longer asked first.
 
 ## 5.4.1
 

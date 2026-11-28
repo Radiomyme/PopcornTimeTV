@@ -727,7 +727,7 @@
 "Sources.Peers" = "%lld pares";
 "Sources.ShowAll" = "Todas as fontes (%lld)";
 "Sources.ShowFewer" = "Menos fontes";
-/* 5.5.2: « Choose Source » beside Play on a detail page (every platform) when Resume replays a remembered release: the chooser of the releases; its line under the title; the badge of the release Resume replays. */
+/* 5.6.0: « Choose Source » beside Play on a detail page (every platform) when Resume replays a remembered release: the chooser of the releases; its line under the title; the badge of the release Resume replays. */
 "Sources.Choose" = "Escolher a fonte";
 "Sources.Choose.Hint" = "A reprodução continua de onde parou.";
 "Sources.Current" = "Fonte atual";
