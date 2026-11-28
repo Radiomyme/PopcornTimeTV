@@ -1,6 +1,6 @@
 import Foundation
 
-// Trick play (5.5.1): the I-frame rendition that gives AVPlayer its preview
+// Trick play: the I-frame rendition that gives AVPlayer its preview
 // thumbnails while the viewer scrubs, fast-forwards or rewinds — on Apple TV
 // the pictures above the transport bar.
 //
@@ -42,7 +42,7 @@ enum RemuxIFrames {
 
     /// The user default that turns the I-frame stream off (`YES`): no
     /// `#EXT-X-I-FRAME-STREAM-INF` in the master, AVPlayer scrubs without
-    /// thumbnails, as before 5.5.1.
+    /// thumbnails, as before.
     static let disabledDefaultsKey = "PTTrickPlayDisabled"
 
     static var isDisabled: Bool { UserDefaults.standard.bool(forKey: disabledDefaultsKey) }
