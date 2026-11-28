@@ -769,13 +769,33 @@ struct VideoPlayerWrapper: UIViewControllerRepresentable {
         /// episode » card — the 1 Hz observer, the user's play / pause. Not
         /// once VLC took over (it reports itself).
         private func tickUpNext() {
-            guard didStart, !didFallBack, let player = player, let session = UpNextSession.current else { return }
+            guard didStart, !didFallBack, let player = player else { return }
             let time = starvation.isRecovering ? (starvation.resumeTime ?? .nan) : player.currentTime().seconds
             guard time.isFinite, time >= 0 else { return }
             var duration = player.currentItem?.duration.seconds ?? .nan
             if !duration.isFinite || duration <= 0 { duration = lastKnownDuration ?? .nan }
+            // « Skip Intro »: the same clock. The screen's watch of this file
+            // (`PlaybackScreen`) may come after `start`: it is told at each
+            // tick which player jumps (as VLC's players do). No button while
+            // a starvation recovery puts the picture back.
+            if let skip = SkipMarkerWatch.current {
+                skip.attach { [weak self] target in self?.skipMarkerSeek(to: target) }
+                if starvation.isRecovering {
+                    skip.hold()
+                } else {
+                    skip.tick(position: time, duration: duration.isFinite && duration > 0 ? duration : nil)
+                }
+            }
+            guard let session = UpNextSession.current else { return }
             session.tick(position: time, duration: duration.isFinite && duration > 0 ? duration : nil,
                          isPlaying: playIntent.wantsPlayback)
+        }
+
+        /// The skip button: this player jumps to the end of the part (not
+        /// once VLC took over: it jumps itself).
+        private func skipMarkerSeek(to target: Double) {
+            guard !didFallBack, !starvation.isRecovering, let player = player else { return }
+            player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
 
         /// The player as the deficit watch sees it (nil once VLC took over).

@@ -531,6 +531,11 @@ private struct PlaybackScreen: View {
                     BandwidthDeficitBanner(monitor: monitor)
                 }
             }
+            // « Skip Intro / Recap / Credits » (the file's chapters): where
+            // the card comes, which never shows at the same time.
+            .overlay(alignment: .bottomTrailing) {
+                SkipMarkerOverlay(file: playback.localFile, media: playback.media)
+            }
             // « Next episode »: bottom trailing, inside the safe area, above
             // AVKit's transport bar.
             .overlay(alignment: .bottomTrailing) {
@@ -538,6 +543,8 @@ private struct PlaybackScreen: View {
                     UpNextCardOverlay(session: upNext)
                 }
             }
+            // This file's watch only: the next episode's may already be up.
+            .onDisappear { SkipMarkerWatch.stop(file: playback.localFile) }
             .sheet(item: upNextChooser, onDismiss: onUpNextChooserDismissed) { request in
                 QualityPickerSheet(title: request.title, torrents: request.torrents, onSelect: onUpNextPicked)
             }
@@ -603,6 +610,24 @@ private struct UpNextCardOverlay: View {
         }
         .animation(.easeInOut(duration: 0.3), value: session.card?.kind)
         .animation(.easeInOut(duration: 0.3), value: session.card == nil)
+    }
+}
+
+/// « Skip Intro » over the player, above AVKit's transport bar. The watch
+/// is taken once for the screen (not at each update of the view: one that
+/// comes as the screen goes would start reading the file again).
+private struct SkipMarkerOverlay: View {
+    @StateObject private var watch: SkipMarkerWatch
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    init(file: URL, media: Media) {
+        _watch = StateObject(wrappedValue: SkipMarkerWatch.watch(for: file, media: media))
+    }
+
+    var body: some View {
+        SkipMarkerButton(watch: watch)
+            .padding(.trailing, 16)
+            .padding(.bottom, verticalSizeClass == .compact ? 64 : 96)
     }
 }
 

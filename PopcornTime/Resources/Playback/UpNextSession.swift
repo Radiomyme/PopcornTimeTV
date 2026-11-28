@@ -352,6 +352,26 @@ final class UpNextSession: ObservableObject {
         handle(countdown.tick(now: environment.now(), position: position, duration: duration, isPlaying: isPlaying))
     }
 
+    /// The credits that end the file start at `start` (seconds; nil: none,
+    /// or taken back): the card comes there (`UpNextCountdown.useCredits`).
+    /// `SkipMarkerWatch` calls it at each tick; calling again is free.
+    func useCredits(at start: Double?) {
+        guard !isOver, countdown.creditsStart != start else { return }
+        let previous = countdown.creditsStart
+        countdown.useCredits(at: start)
+        if start == nil, previous != nil, countdown.creditsStart == nil {
+            environment.log("[UpNext] credits taken back: the card comes before the end of the file")
+        }
+        if countdown.creditsStart == start, let start = start {
+            // The file's length not known yet: the card's times come with `armed`.
+            if let card = countdown.cardAt, let end = countdown.countdownEnd {
+                environment.log("[UpNext] credits at \(Int(start)) s: card at \(Int(card)) s, next episode at \(Int(end)) s")
+            } else {
+                environment.log("[UpNext] credits at \(Int(start)) s: the card comes there (length not known yet)")
+            }
+        }
+    }
+
     /// The file ended. True: the session handles the end (after-play card,
     /// start, or the player's close through `Host.closePlayer`) — the player
     /// must not close or loop by itself; false: do as before.
