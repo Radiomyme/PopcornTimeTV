@@ -979,10 +979,10 @@
 "Profiles.Kid.Footer" = "Mostra só títulos classificados até este limite; coloque um PIN nos perfis dos adultos.";
 "Profiles.Kid.Footer.NoKey" = "Sem chave do TMDB, poucos títulos têm classificação; coloque também um PIN nos perfis dos adultos.";
 "Profiles.MaxRating" = "Classificação máxima";
-"Profiles.MaxRating.G" = "Livre (G, TV-Y, TV-G)";
+"Profiles.MaxRating.G" = "Livre";
 "Profiles.MaxRating.G.Short" = "Livre";
-"Profiles.MaxRating.PG" = "Até PG (TV-Y7, TV-PG)";
-"Profiles.MaxRating.PG13" = "Até PG-13 (TV-14)";
+"Profiles.MaxRating.PG" = "Até PG";
+"Profiles.MaxRating.PG13" = "Até PG-13";
 "Profiles.On" = "Sim";
 "Profiles.Off" = "Não";
 "Profiles.PIN" = "PIN do perfil";
