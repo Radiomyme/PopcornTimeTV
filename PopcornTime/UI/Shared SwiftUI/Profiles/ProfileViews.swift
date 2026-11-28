@@ -554,8 +554,13 @@ struct ProfilePickerView: View {
             #if DEBUG
             .task {
                 try? await Task.sleep(for: .milliseconds(600))
-                switch ProfilesDebugScreen.take(["manage", "editor", "new"]) {
+                switch ProfilesDebugScreen.take(["manage", "editor", "new", "pin", "parentpin"]) {
                 case "manage": managing = true
+                // The PIN of the first protected profile; a parent's PIN.
+                case "pin":
+                    pinRequest = model.profiles.first(where: \.hasPIN)
+                        .map { ProfilePINRequest(profile: $0, purpose: .open, asksParent: false) }
+                case "parentpin": pinRequest = ProfilePINRequest(profile: nil, purpose: .add, asksParent: true)
                 case "editor": draft = (model.profiles.dropFirst().first ?? model.profiles.first).map(ProfileDraft.editing)
                 case "new": draft = ProfileDraft(id: nil, name: "", avatar: ProfileAvatar.firstUnused(by: model.profiles))
                 default: break
@@ -773,7 +778,13 @@ struct ProfilePickerView: View {
             .accessibilityIdentifier("Profiles.Profile.\(profile.name)")
         case .add:
             SwiftUI.Button {
-                draft = ProfileDraft(id: nil, name: "", avatar: ProfileAvatar.firstUnused(by: model.profiles))
+                // A parent's PIN first, once there is one: else a child
+                // would make itself a profile for everyone.
+                if model.manager.editGate(for: nil, unlockedByParent: unlockedByParent) == .parentPIN {
+                    pinRequest = ProfilePINRequest(profile: nil, purpose: .add, asksParent: true)
+                } else {
+                    draft = ProfileDraft(id: nil, name: "", avatar: ProfileAvatar.firstUnused(by: model.profiles))
+                }
             } label: {
                 ProfileTileLabel(name: profilesLocalized("Profiles.Add"), metrics: metrics) {
                     ProfileAddAvatar(size: metrics.tile)
@@ -808,32 +819,42 @@ struct ProfilePickerView: View {
 
     private func press(_ profile: Profile) {
         if managing {
-            // Editing or deleting a protected profile: its PIN first.
-            if profile.hasPIN {
-                pinRequest = ProfilePINRequest(profile: profile, purpose: .edit)
-            } else {
-                draft = .editing(profile)
+            // Editing or deleting a protected profile: its PIN first; a
+            // kids profile: a parent's, once there is one.
+            switch model.manager.editGate(for: profile, unlockedByParent: unlockedByParent) {
+            case .none: draft = .editing(profile)
+            case .ownPIN: pinRequest = ProfilePINRequest(profile: profile, purpose: .edit, asksParent: false)
+            case .parentPIN: pinRequest = ProfilePINRequest(profile: profile, purpose: .edit, asksParent: true)
             }
         } else if profile.hasPIN && (!marksCurrent || profile.id != model.activeID) {
             // Opening it: its PIN first — not when the picker opened to
             // switch is closed on the profile already in use.
-            pinRequest = ProfilePINRequest(profile: profile, purpose: .open)
+            pinRequest = ProfilePINRequest(profile: profile, purpose: .open, asksParent: false)
         } else {
             onPick(profile)
         }
     }
 
+    /// Opened from inside the app (Settings) on a parent's profile, which
+    /// was opened with its PIN: Manage asks no parent's PIN again.
+    private var unlockedByParent: Bool {
+        marksCurrent && model.manager.activeIsParent
+    }
+
     private func pinView(_ request: ProfilePINRequest) -> some View {
-        ProfilePINView(mode: .verify(request.profile),
-                       check: { model.manager.checkPIN($0, for: request.profile.id) }) { pin in
+        ProfilePINView(request: request, manager: model.manager) { pin in
             pinRequest = nil
             guard pin != nil else { return }
             switch request.purpose {
-            case .open: onPick(request.profile)
-            case .edit:
+            case .open: request.profile.map(onPick)
+            case .edit, .add:
                 // After the PIN's cover has gone: one presentation at a time.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    draft = model.profiles.first { $0.id == request.profile.id }.map(ProfileDraft.editing)
+                    if let id = request.profile?.id {
+                        draft = model.profiles.first { $0.id == id }.map(ProfileDraft.editing)
+                    } else {
+                        draft = ProfileDraft(id: nil, name: "", avatar: ProfileAvatar.firstUnused(by: model.profiles))
+                    }
                 }
             }
         }
@@ -859,11 +880,26 @@ struct ProfilePINRequest: Identifiable {
     enum Purpose {
         case open
         case edit
+        /// A new profile (`profile` nil).
+        case add
     }
 
-    let profile: Profile
+    let profile: Profile?
     let purpose: Purpose
-    var id: String { profile.id }
+    /// A parent's PIN (`ProfileManager.parentProfiles`), not the profile's.
+    let asksParent: Bool
+    var id: String { "\(profile?.id ?? "new")|\(asksParent)" }
+}
+
+extension ProfilePINView {
+    /// The PIN a request asks: a parent's, else the profile's own.
+    init(request: ProfilePINRequest, manager: ProfileManager, onDone: @escaping (String?) -> Void) {
+        if !request.asksParent, let profile = request.profile {
+            self.init(mode: .verify(profile), check: { manager.checkPIN($0, for: profile.id) }, onDone: onDone)
+        } else {
+            self.init(mode: .parent, check: { manager.checkParentPIN($0) }, onDone: onDone)
+        }
+    }
 }
 
 /// A padlock on a protected profile's circle.
@@ -891,6 +927,8 @@ private struct ProfileLockMark: View {
 struct ProfilePINView: View {
     enum Mode {
         case verify(Profile)
+        /// A parent's PIN: any of `ProfileManager.parentProfiles`.
+        case parent
         case choose
     }
 
@@ -911,6 +949,7 @@ struct ProfilePINView: View {
     private var title: String {
         switch mode {
         case .verify(let profile): return String(format: profilesLocalized("Profiles.PIN.Enter"), profile.name)
+        case .parent: return profilesLocalized("Profiles.PIN.Parent")
         case .choose: return profilesLocalized(firstEntry == nil ? "Profiles.PIN.New" : "Profiles.PIN.Confirm")
         }
     }
@@ -1049,7 +1088,7 @@ struct ProfilePINView: View {
 
     private func complete(_ typed: String) {
         switch mode {
-        case .verify:
+        case .verify, .parent:
             if check(typed) { return onDone(typed) }
             fail(profilesLocalized("Profiles.PIN.Wrong"))
         case .choose:
@@ -1235,6 +1274,11 @@ struct ProfileEditorView: View {
         }
     }
 
+    /// Without a TMDB key few titles have a rating: the footer says so.
+    private var kidsFooterKey: String {
+        HomeSettings().tmdbAPIKey == nil ? "Profiles.Kid.Footer.NoKey" : "Profiles.Kid.Footer"
+    }
+
     private var ratingBinding: Binding<ContentRating> {
         Binding(get: { draft.maxRating }, set: { draft.maxRating = $0 })
     }
@@ -1259,7 +1303,7 @@ struct ProfileEditorView: View {
                 .accessibilityIdentifier("Profiles.Editor.MaxRating")
             }
         } footer: {
-            Text(verbatim: profilesLocalized("Profiles.Kid.Footer"))
+            Text(verbatim: profilesLocalized(kidsFooterKey))
         }
         Section {
             if draft.hasPIN {
@@ -1322,7 +1366,7 @@ struct ProfileEditorView: View {
                     .focusSection()
                     .padding(.top, 32)
                 if draft.isKid {
-                    Text(verbatim: profilesLocalized("Profiles.Kid.Footer"))
+                    Text(verbatim: profilesLocalized(kidsFooterKey))
                         .font(.system(size: 22))
                         .foregroundStyle(GlassSettingsPalette.tertiaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1921,7 +1965,11 @@ struct MacProfilesSettingsPane: View {
                 // A kids profile only switches (as in « Who's Watching? »).
                 if model.canAdd && !(model.active?.isKid ?? false) {
                     Button {
-                        editing = ProfileDraft(id: nil, name: "", avatar: ProfileAvatar.firstUnused(by: model.profiles))
+                        if model.manager.editGate(for: nil, unlockedByParent: unlockedByParent) == .parentPIN {
+                            pinRequest = ProfilePINRequest(profile: nil, purpose: .add, asksParent: true)
+                        } else {
+                            editing = ProfileDraft(id: nil, name: "", avatar: ProfileAvatar.firstUnused(by: model.profiles))
+                        }
                     } label: {
                         Label(profilesLocalized("Profiles.Add") + "…", systemImage: "plus.circle.fill")
                     }
@@ -1949,15 +1997,18 @@ struct MacProfilesSettingsPane: View {
         }
         .background {
             Color.clear.sheet(item: $pinRequest) { request in
-                ProfilePINView(mode: .verify(request.profile),
-                               check: { model.manager.checkPIN($0, for: request.profile.id) }) { pin in
+                ProfilePINView(request: request, manager: model.manager) { pin in
                     pinRequest = nil
                     guard pin != nil else { return }
                     switch request.purpose {
-                    case .open: use(request.profile)
-                    case .edit:
+                    case .open: request.profile.map(use)
+                    case .edit, .add:
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            editing = model.profiles.first { $0.id == request.profile.id }.map(ProfileDraft.editing)
+                            if let id = request.profile?.id {
+                                editing = model.profiles.first { $0.id == id }.map(ProfileDraft.editing)
+                            } else {
+                                editing = ProfileDraft(id: nil, name: "", avatar: ProfileAvatar.firstUnused(by: model.profiles))
+                            }
                         }
                     }
                 }
@@ -2003,7 +2054,7 @@ struct MacProfilesSettingsPane: View {
             if !isCurrent {
                 Button(profilesLocalized("Profiles.Use")) {
                     if profile.hasPIN {
-                        pinRequest = ProfilePINRequest(profile: profile, purpose: .open)
+                        pinRequest = ProfilePINRequest(profile: profile, purpose: .open, asksParent: false)
                     } else {
                         use(profile)
                     }
@@ -2015,10 +2066,10 @@ struct MacProfilesSettingsPane: View {
             }
             if !(model.active?.isKid ?? false) {
             Button {
-                if profile.hasPIN {
-                    pinRequest = ProfilePINRequest(profile: profile, purpose: .edit)
-                } else {
-                    editing = .editing(profile)
+                switch model.manager.editGate(for: profile, unlockedByParent: unlockedByParent) {
+                case .none: editing = .editing(profile)
+                case .ownPIN: pinRequest = ProfilePINRequest(profile: profile, purpose: .edit, asksParent: false)
+                case .parentPIN: pinRequest = ProfilePINRequest(profile: profile, purpose: .edit, asksParent: true)
                 }
             } label: {
                 Image(systemName: "info.circle")
@@ -2029,6 +2080,12 @@ struct MacProfilesSettingsPane: View {
             .accessibilityIdentifier("Settings.EditProfile.\(profile.name)")
             }
         }
+    }
+
+    /// A parent's profile in use, the launch's question answered (with its
+    /// PIN): a kids profile's ⓘ and Add ask no parent's PIN again.
+    private var unlockedByParent: Bool {
+        !question.isAsking && model.manager.activeIsParent
     }
 
     private func use(_ profile: Profile) {

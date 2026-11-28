@@ -976,7 +976,8 @@
 /* The profile editor: the profile was deleted meanwhile (another window). */
 "Profiles.Error.Gone" = "Este perfil não existe mais.";
 "Profiles.Kid" = "Perfil infantil";
-"Profiles.Kid.Footer" = "Só são mostrados os títulos classificados até a classificação máxima: no Início, em Filmes e Séries, na Busca e em Títulos semelhantes. Um título sem classificação fica oculto. As classificações vêm das fontes e do TMDB com sua chave do TMDB; sem chave, poucos títulos são classificados. Gerenciar perfis não é oferecido em um perfil infantil.";
+"Profiles.Kid.Footer" = "Mostra só títulos classificados até este limite; coloque um PIN nos perfis dos adultos.";
+"Profiles.Kid.Footer.NoKey" = "Sem chave do TMDB, poucos títulos têm classificação; coloque também um PIN nos perfis dos adultos.";
 "Profiles.MaxRating" = "Classificação máxima";
 "Profiles.MaxRating.G" = "Livre (G, TV-Y, TV-G)";
 "Profiles.MaxRating.G.Short" = "Livre";
@@ -989,6 +990,7 @@
 "Profiles.PIN.Change" = "Alterar PIN…";
 "Profiles.PIN.Remove" = "Remover PIN";
 "Profiles.PIN.Footer" = "Um PIN de 4 dígitos é pedido antes de abrir, editar ou apagar este perfil.";
+"Profiles.PIN.Parent" = "Digite o PIN de um adulto";
 "Profiles.PIN.Enter" = "Digite o PIN de %@";
 "Profiles.PIN.New" = "Escolha um PIN de 4 dígitos";
 "Profiles.PIN.Confirm" = "Digite o PIN novamente";

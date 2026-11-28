@@ -414,6 +414,53 @@ final class ProfilesUITests: XCTestCase {
         snap("pin-3-home")
     }
 
+    /// Once a parent's profile has a PIN, « Who's Watching? » asks it before
+    /// a kids profile's editor opens, and before Add Profile: a child cannot
+    /// turn its own profile into one for everyone, nor make a new one.
+    func testAKidsProfileAndAddProfileAskAParentsPIN() throws {
+        launch(["-PTDebugProfiles", "Alex,Sam", "-PTDebugProfilePINs", "Alex:2580", "-PTDebugKidProfiles", "Sam"])
+        XCTAssertTrue(element("Profiles.Title").waitForExistence(timeout: 20), "« Who's Watching? » never showed")
+        pause(1.5)
+        for _ in 0..<5 where focusedIdentifier != "Profiles.Add" {
+            remote.press(.right)
+            pause(0.8)
+        }
+        XCTAssertEqual(focusedIdentifier, "Profiles.Add", "Add Profile never got the focus")
+        remote.press(.select)
+        XCTAssertTrue(element("Profiles.PIN.Title").waitForExistence(timeout: 10), "Add Profile asked no PIN")
+        XCTAssertEqual(element("Profiles.PIN.Title").label, "Enter a Parent’s PIN", "not a parent's PIN")
+        pause(1)
+        snap("pin-4-parent")
+        remote.press(.menu)
+        XCTAssertTrue(element("Profiles.PIN.Title").waitForNonExistence(timeout: 5), "Menu does not close the PIN")
+        XCTAssertFalse(element("Profiles.Editor.Name").exists, "the editor opened without the PIN")
+        pause(1)
+
+        // Manage Profiles › Sam: a parent's PIN, then the editor.
+        remote.press(.down)
+        pause(0.8)
+        XCTAssertEqual(focusedIdentifier, "Profiles.Manage", "Down did not reach Manage Profiles")
+        remote.press(.select)
+        pause(1)
+        for _ in 0..<6 where focusedIdentifier != "Profiles.Profile.Sam" {
+            switch focusedIdentifier {
+            case "Profiles.Manage": remote.press(.up)
+            case "Profiles.Add": remote.press(.left)
+            default: remote.press(.right)
+            }
+            pause(0.8)
+        }
+        XCTAssertEqual(focusedIdentifier, "Profiles.Profile.Sam", "Sam never got the focus")
+        remote.press(.select)
+        XCTAssertTrue(element("Profiles.PIN.Title").waitForExistence(timeout: 10), "Sam's editor asked no PIN")
+        XCTAssertEqual(element("Profiles.PIN.Title").label, "Enter a Parent’s PIN", "not a parent's PIN")
+        pause(1)
+        typePIN("2580")
+        XCTAssertTrue(element("Profiles.Editor.Name").waitForExistence(timeout: 10), "the parent's PIN did not open the editor")
+        pause(1)
+        XCTAssertEqual(element("Profiles.Editor.Kid").label, "Kids Profile: On", "Sam is not shown a kids profile")
+    }
+
     /// Types `pin` on the keypad with the remote, from the key in focus.
     private func typePIN(_ pin: String) {
         func place(_ digit: Int) -> (row: Int, column: Int) {

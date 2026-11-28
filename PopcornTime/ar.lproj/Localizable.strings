@@ -972,7 +972,8 @@
 /* The profile editor: the profile was deleted meanwhile (another window). */
 "Profiles.Error.Gone" = "لم يعد هذا الملف الشخصي موجودًا.";
 "Profiles.Kid" = "ملف شخصي للأطفال";
-"Profiles.Kid.Footer" = "تُعرض فقط العناوين المصنّفة حتى التصنيف الأقصى: في الصفحة الرئيسية وفي الأفلام والمسلسلات وفي البحث وفي العناوين المشابهة. يُخفى العنوان غير المصنّف. تأتي التصنيفات من المصادر ومن TMDB بمفتاحك؛ من دون مفتاح، تُصنَّف عناوين قليلة. لا تتوفر إدارة الملفات الشخصية في ملف الأطفال.";
+"Profiles.Kid.Footer" = "يعرض فقط العناوين المصنّفة حتى هذا الحد؛ ضع رمز PIN لملفات البالغين.";
+"Profiles.Kid.Footer.NoKey" = "بدون مفتاح TMDB قلّما تكون للعناوين تصنيفات؛ ضع أيضًا رمز PIN لملفات البالغين.";
 "Profiles.MaxRating" = "التصنيف الأقصى";
 "Profiles.MaxRating.G" = "لجميع الأعمار (G وTV-Y وTV-G)";
 "Profiles.MaxRating.G.Short" = "لجميع الأعمار";
@@ -985,6 +986,7 @@
 "Profiles.PIN.Change" = "تغيير رمز PIN…";
 "Profiles.PIN.Remove" = "إزالة رمز PIN";
 "Profiles.PIN.Footer" = "يُطلب رمز PIN من 4 أرقام قبل فتح هذا الملف الشخصي أو تعديله أو حذفه.";
+"Profiles.PIN.Parent" = "أدخل رمز PIN لأحد الوالدين";
 "Profiles.PIN.Enter" = "أدخل رمز PIN الخاص بـ %@";
 "Profiles.PIN.New" = "اختر رمز PIN من 4 أرقام";
 "Profiles.PIN.Confirm" = "أدخل رمز PIN مرة أخرى";

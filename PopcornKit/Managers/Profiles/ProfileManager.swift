@@ -461,6 +461,54 @@ public final class ProfileManager {
         return ProfilePIN.matches(pin, hash: hash, profileID: id)
     }
 
+    // MARK: Parents
+
+    /// A parent's profiles: not kids ones, with a PIN. Once there is one, a
+    /// kids profile cannot be changed, nor a profile added, without one of
+    /// their PINs — else a child could do it from « Who's Watching? ».
+    public var parentProfiles: [Profile] {
+        return profiles.filter { !$0.isKid && $0.hasPIN }
+    }
+
+    /// Whether `pin` is the PIN of one of the parent's profiles.
+    public func checkParentPIN(_ pin: String) -> Bool {
+        return parentProfiles.contains { profile in
+            profile.pinHash.map { ProfilePIN.matches(pin, hash: $0, profileID: profile.id) } ?? false
+        }
+    }
+
+    /// What Manage Profiles asks before it opens a profile's editor.
+    public enum EditGate: Equatable, Sendable {
+        /// Nothing.
+        case none
+        /// The profile's own PIN.
+        case ownPIN
+        /// A parent's PIN (`parentProfiles`).
+        case parentPIN
+    }
+
+    /// What must be typed before `profile` is edited (or deleted), or a new
+    /// profile added (`profile` nil). `unlockedByParent`: a parent's
+    /// profile is in use and was opened with its PIN (Settings, not the
+    /// launch's question) — a kids profile then opens without one more.
+    public func editGate(for profile: Profile?, unlockedByParent: Bool) -> EditGate {
+        let parentsExist = !parentProfiles.isEmpty
+        guard let profile else { return parentsExist && !unlockedByParent ? .parentPIN : .none }
+        if profile.isKid {
+            if parentsExist { return unlockedByParent ? .none : .parentPIN }
+            return profile.hasPIN ? .ownPIN : .none
+        }
+        return profile.hasPIN ? .ownPIN : .none
+    }
+
+    /// Whether the profile in use is a parent's: then a picker opened from
+    /// inside the app (Settings, the Mac's pane once the launch's question
+    /// was answered) needs no parent's PIN again.
+    public var activeIsParent: Bool {
+        let active = self.active
+        return !active.isKid && active.hasPIN
+    }
+
     /// Deletes a profile and every piece of its data. Deleting the active
     /// profile makes the primary one active.
     public func delete(_ id: String) throws {
