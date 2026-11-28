@@ -585,7 +585,21 @@ final class RemuxPlayback {
             case .steering:
                 lockedResumePhase = .committed
                 lockedReleaseFloor = floor
-                if let seconds = lockedResumeSeconds { pinStartLocked(at: seconds, now: now) }
+                if let seconds = lockedResumeSeconds {
+                    pinStartLocked(at: seconds, now: now)
+                    if lockedResumePumps {
+                        lockedPumpWatch = PumpWatch(target: seconds, startedAt: now, jumpSegment: lockedResumePumpJump)
+                    }
+                }
+                return nil
+            case .pumping:
+                // No jump: the position wanted is the resume point, which the
+                // pump writes toward.
+                lockedResumePhase = .jumped
+                if let seconds = lockedResumeSeconds {
+                    pinStartLocked(at: seconds, now: now, explicit: false)
+                    lockedPumpWatch = PumpWatch(target: seconds, startedAt: now)
+                }
                 return nil
             case .prepared:
                 lockedCommitRequested = true
@@ -618,6 +632,9 @@ final class RemuxPlayback {
             lockedResumePhase = .cancelled
             lockedSteeringOffset = nil
             lockedStartPin = nil
+            lockedResumePumps = false
+            lockedResumePumpJump = nil
+            lockedPumpWatch = nil
             lockedExplicitJump = nil
             lockedCommitRequested = false
             lockedReleaseFloor = nil
@@ -662,9 +679,19 @@ final class RemuxPlayback {
         if session.playerTimelineDurations() != nil {
             let durations = Self.playerTimeline(session)
             let target = session.targetDuration
-            let segment = Self.jumpableSegment(Self.segmentIndex(coveringPlayerSeconds: seconds, durations: durations,
-                                                                  targetDuration: target), session)
+            let exact = Self.segmentIndex(coveringPlayerSeconds: seconds, durations: durations, targetDuration: target)
+            let segment = Self.jumpableSegment(exact, session)
             guard !isPruned(segment) else { return false }
+            // Past a partial index's last keyframe: the jump goes to its last
+            // segment and the pass converts the rest in file order — refused
+            // (VLC there) when that is too far.
+            // The pass already at or past that segment: a « jump » would do
+            // nothing — it pumps toward the target as it is, at the pace that
+            // made the caller ask (VLC there).
+            if session.isJumpPlanPartial, exact > segment,
+               session.nextSegmentIndex >= segment || !pumpReach(session, targetSeconds: seconds, fromSegment: segment).isNear {
+                return false
+            }
             let pruned = prunedIndexes
             let limit = Self.lookaheadLimit(anchor: segment, durations: durations, targetDuration: target)
             let highWater = session.progress.segmentsWritten
@@ -773,7 +800,7 @@ final class RemuxPlayback {
         waitProgressEnd(keyframeAfterNext: session.jumpTarget(forSegment: segment + 2)?.keyframeOffset,
                         keyframeOfNext: session.jumpTarget(forSegment: segment + 1)?.keyframeOffset,
                         fileSize: fileSize,
-                        isFilmEnd: session.lastJumpableSegment.map { segment + 2 > $0 } ?? false)
+                        isFilmEnd: !session.isJumpPlanPartial && (session.lastJumpableSegment.map { segment + 2 > $0 } ?? false))
     }
 
     /// Pump queue, timer ticks: `waitProgress` afresh, and the `[Resume] jump wait +N s` lines
@@ -1121,6 +1148,10 @@ final class RemuxPlayback {
         case prepared
         /// Native: the torrent is turned to the resume point (the question is up).
         case steering
+        /// Native without a jump (the question is up): no keyframe index to
+        /// jump by, and the pass reaches the resume point soon in file order
+        /// (`RemuxRunPlanner.resumeRoute`). The answer pins the start there.
+        case pumping
         /// « Resume at … »: the jump is due at the next tick.
         case committed
         /// The pass was sent there (`lockedJumpWait` has the rest).
@@ -1146,6 +1177,28 @@ final class RemuxPlayback {
     /// `wanted` is held at until the player reports it or playback has run
     /// (`updatePlaybackPositions`).
     private var lockedStartPin: Double?
+    /// The prepared resume is reached, all or in part, by pumping in file
+    /// order: no jump at all (`.pumping`), or past a partial keyframe
+    /// index's last keyframe, from the jump to its last segment on.
+    private var lockedResumePumps = false
+    /// With `lockedResumePumps`: the segment the resume's jump goes to first
+    /// (a partial index's last real segment); nil when nothing is jumped.
+    private var lockedResumePumpJump: Int?
+    /// A pumped resume the user accepted, watched until its media is on disk
+    /// (`checkPumpedResume`).
+    private struct PumpWatch {
+        var target: Double
+        /// When the measure starts: the answer, or, after a jump, the tick the
+        /// pass got to the jump's destination.
+        var startedAt: TimeInterval
+        /// The jump the pass makes first (its destination segment), nil once
+        /// it is made or without one: until then nothing is measured — the
+        /// jump itself is no progress toward the target.
+        var jumpSegment: Int?
+        /// Film (s) from the conversion's frontier to the target at the first look.
+        var remainingAtStart: Double?
+    }
+    private var lockedPumpWatch: PumpWatch?
     /// An explicit decision the next tick takes (`commitResume`, `requestJump`).
     private struct ExplicitJump {
         var playerSeconds: Double
@@ -2864,6 +2917,7 @@ final class RemuxPlayback {
         retireHolesIfJumpsAreOver(session)
         logJumpCapability(session)
         applyResumePreparation(session)
+        checkPumpedResume(session)
         if haltIfJumpFailed(session) { return }
         resolveProvisionalJump(session)
         if stateLock.withLock({ lockedExplicitJump != nil }), session.playerTimelineDurations() == nil, canJump(session) {
@@ -3215,11 +3269,11 @@ final class RemuxPlayback {
     }
 
     /// The start lock and the jump it goes with. `stateLock` held.
-    private func pinStartLocked(at seconds: Double, now: TimeInterval) {
+    private func pinStartLocked(at seconds: Double, now: TimeInterval, explicit: Bool = true) {
         lockedStartPin = seconds
         lockedWantedSeconds = seconds
         lockedPositionsReportedAt = now
-        lockedExplicitJump = ExplicitJump(playerSeconds: seconds, reason: .resume)
+        if explicit { lockedExplicitJump = ExplicitJump(playerSeconds: seconds, reason: .resume) }
     }
 
     /// Bounded storage: the lowest offset a pass sent back to the cursor
@@ -3295,9 +3349,13 @@ final class RemuxPlayback {
         case .pending:
             return
         case .available:
-            logResume("capability: native (\(session.indexedKeyframeCount) cue points, plan \(session.expectedSegmentCount) segments)")
+            logResume("capability: native (\(session.indexedKeyframeCount) cue points, plan \(session.expectedSegmentCount) segments"
+                      + (session.partialIndexGapSeconds.map {
+                          String(format: "; the index stops %.1f s before the end: past it, the conversion runs on in file order", $0)
+                      } ?? "") + ")")
         case .unavailable(let reason):
-            logNotNative(reason)
+            // A resume near the start is still native (`resumeWithoutJumpOrVLC`).
+            logResume("capability: no jumps (\(reason)) — a resume is native only where the conversion gets soon in file order")
         }
         loggedCapability = true
     }
@@ -3337,8 +3395,8 @@ final class RemuxPlayback {
                 // to come (a seed slower than the film): a slow head, as below — no reason for
                 // VLC. The plan, or its refusal, decides at a later tick.
                 break
-            case .pending: resumeIsVLCOnly("index not on disk (the keyframe index is not read \(after))")
-            case .unavailable(let reason): resumeIsVLCOnly(reason)
+            case .pending: resumeWithoutJumpOrVLC(session, reason: "index not on disk (the keyframe index is not read \(after))")
+            case .unavailable(let reason): resumeWithoutJumpOrVLC(session, reason: reason)
             case .available:
                 // The index is read and the plan made: only segment 1 is still
                 // to come (a slow head). Native as soon as it is written.
@@ -3378,7 +3436,7 @@ final class RemuxPlayback {
             guard allowsNativeJumps, hasTorrent else { return }
             switch session.jumpCapability {
             case .pending: return
-            case .unavailable(let reason): resumeIsVLCOnly(reason); return
+            case .unavailable(let reason): resumeWithoutJumpOrVLC(session, reason: reason); return
             case .available: break
             }
             // Segments 0 and 1 first: a rebuilt player item reads them again,
@@ -3399,8 +3457,24 @@ final class RemuxPlayback {
             // one the player's seek will load: no boundary tolerance for a
             // position that is chosen, not reported — unless the head pass has
             // written it already.
-            let segment = Self.segmentIndex(coveringPlayerSeconds: seconds, durations: Self.playerTimeline(session),
+            var segment = Self.segmentIndex(coveringPlayerSeconds: seconds, durations: Self.playerTimeline(session),
                                             targetDuration: session.targetDuration)
+            // Past a partial index's last keyframe: a jump to the plan's last
+            // real segment, then the pass pumps on in file order — when that
+            // is near enough (`RemuxRunPlanner.resumeRoute`).
+            var pumps = false
+            if session.isJumpPlanPartial, let last = session.lastJumpableSegment, segment > last {
+                let reach = pumpReach(session, targetSeconds: seconds, fromSegment: last)
+                if case .vlc(let reason)? = RemuxRunPlanner.resumeRoute(capability: .available, notReadReason: nil, isVOD: true,
+                                                                          isBeyondPlan: true, reach: reach) {
+                    resumeIsVLCOnly(reason)
+                    return
+                }
+                logResume("\(Self.tenths(seconds)) s is past the keyframe index's last keyframe (segment \(last)): "
+                          + "a jump there, then the conversion runs on in file order (\(reach.description))")
+                segment = last
+                pumps = true
+            }
             let target = session.jumpTarget(forSegment: segment)
                 .flatMap { $0.segment >= session.progress.segmentsWritten ? $0 : nil }
             let now = Self.uptime
@@ -3409,11 +3483,14 @@ final class RemuxPlayback {
             stateLock.withLock {
                 lockedResumeSeconds = seconds
                 lockedSteeringOffset = target?.readOffset
+                lockedResumePumps = pumps
+                lockedResumePumpJump = pumps ? segment : nil
                 if commitRequested {
                     lockedResumePhase = .committed
                     lockedCommitRequested = false
                     lockedReleaseFloor = floor
                     pinStartLocked(at: seconds, now: now)
+                    if pumps { lockedPumpWatch = PumpWatch(target: seconds, startedAt: now, jumpSegment: segment) }
                 } else {
                     lockedResumePhase = .steering
                 }
@@ -3452,9 +3529,117 @@ final class RemuxPlayback {
             var reason = session.jumpFailure ?? "the conversion can't jump any more"
             if case .unavailable(let why) = session.jumpCapability { reason = why }
             failJump(session, reason: reason, playerSeconds: seconds)
-        case .none, .jumped, .cancelled, .vlcOnly:
+        case .none, .jumped, .cancelled, .vlcOnly, .pumping:
             return
         }
+    }
+
+    /// Where the pass would start toward `targetSeconds` in file order — the
+    /// cursor, or segment `fromSegment` when a jump goes there first — and
+    /// how far the target is from it (`RemuxRunPlanner.pumpReach`). Any thread.
+    private func pumpReach(_ session: MKVToHLSRemuxSession, targetSeconds: Double,
+                           fromSegment: Int?) -> RemuxRunPlanner.PumpReach {
+        let durations = Self.playerTimeline(session)
+        let cursor = session.nextSegmentIndex
+        var fromSeconds = Self.segmentStart(index: cursor, durations: durations, targetDuration: session.targetDuration)
+        var fromOffset = session.consumedInputOffset
+        if let segment = fromSegment, segment > cursor, let jump = session.jumpTarget(forSegment: segment) {
+            fromSeconds = jump.playerStartSeconds
+            fromOffset = jump.readOffset
+        }
+        let size = torrent?.fileSize() ?? 0
+        return RemuxRunPlanner.pumpReach(targetSeconds: targetSeconds, fromSeconds: fromSeconds, fromOffset: fromOffset,
+                                         endSeconds: session.playlistDurationSeconds, fileSize: size,
+                                         firstMissingOffset: torrent?.firstMissingOffset(fromOffset) ?? size)
+    }
+
+    /// The prepared resume can't jump (`reason`): native all the same when the
+    /// pass reaches the resume point soon in file order — the start of the
+    /// film, a few minutes in (`RemuxRunPlanner.resumeRoute`) —, VLC
+    /// otherwise. Native: the readiness says so, the torrent is left to its
+    /// download in order, and the answer pins the start there (the pump
+    /// writes toward the position wanted, `checkPumpedResume` watches it).
+    private func resumeWithoutJumpOrVLC(_ session: MKVToHLSRemuxSession, reason: String) {
+        let (fraction, commitRequested) = stateLock.withLock { (lockedResumeFraction, lockedCommitRequested) }
+        let length = session.playlistDurationSeconds
+        let seconds = Double(fraction) * length
+        let healthy = session.jumpFailure == nil && session.writeFailure == nil
+        let reach = pumpReach(session, targetSeconds: seconds, fromSegment: nil)
+        let route = RemuxRunPlanner.resumeRoute(capability: .unavailable(reason), notReadReason: nil,
+                                                isVOD: session.totalDurationSeconds > 0 && length > 0, isBeyondPlan: false,
+                                                reach: reach)
+        guard healthy, route == .pump else {
+            if healthy, case .vlc(let why)? = route { resumeIsVLCOnly(why) } else { resumeIsVLCOnly(reason) }
+            return
+        }
+        let now = Self.uptime
+        stateLock.withLock {
+            lockedResumeSeconds = seconds
+            lockedSteeringOffset = nil
+            lockedResumePumps = true
+            lockedResumePumpJump = nil
+            if commitRequested {
+                lockedCommitRequested = false
+                lockedResumePhase = .jumped
+                pinStartLocked(at: seconds, now: now, explicit: false)
+                lockedPumpWatch = PumpWatch(target: seconds, startedAt: now)
+            } else {
+                lockedResumePhase = .pumping
+            }
+        }
+        logResume("prepared: \(Self.tenths(seconds)) s, no jump (\(reason)) — native all the same: "
+                  + "the conversion pumps ahead to it in file order (\(reach.description))")
+        setResumeReadiness(.native)
+    }
+
+    /// A pumped resume the user accepted (`lockedPumpWatch`), every tick until
+    /// its media is on disk: given up for VLC when the conversion is not
+    /// getting there (`RemuxRunPlanner.pumpedResumeGivesUp`) — the player's
+    /// cover waits on it with no item, which nothing else times out.
+    private func checkPumpedResume(_ session: MKVToHLSRemuxSession) {
+        guard var watch = stateLock.withLock({ lockedPumpWatch }) else { return }
+        let now = Self.uptime
+        let phase = stateLock.withLock { lockedResumePhase }
+        guard phase == .jumped || phase == .committed else {
+            stateLock.withLock { lockedPumpWatch = nil }
+            return
+        }
+        if hasMediaToStart(fromPlayerSeconds: watch.target) {
+            stateLock.withLock { lockedPumpWatch = nil }
+            logResume("media at the resume point on disk, pumped in file order, "
+                      + "\(Self.tenths(now - watch.startedAt)) s after the answer")
+            return
+        }
+        let frontier = Self.segmentStart(index: session.nextSegmentIndex, durations: Self.playerTimeline(session),
+                                         targetDuration: session.targetDuration)
+        let remaining = watch.target - frontier
+        if let jump = watch.jumpSegment {
+            // The resume's jump first (taken at the next tick): the pass is
+            // measured from its destination, the answer's clock restarted
+            // there — else the jump itself would read as progress.
+            guard session.nextSegmentIndex >= jump else {
+                guard now - watch.startedAt >= RemuxRunPlanner.pumpStallSeconds else { return }
+                stateLock.withLock { lockedPumpWatch = nil }
+                resumeIsVLCOnly("the conversion did not get to the resume point's jump "
+                                + "(\(Int(now - watch.startedAt)) s after the answer)")
+                return
+            }
+            watch.jumpSegment = nil
+            watch.startedAt = now
+            watch.remainingAtStart = remaining
+            stateLock.withLock { lockedPumpWatch = watch }
+            return
+        }
+        guard let atStart = watch.remainingAtStart else {
+            watch.remainingAtStart = remaining
+            stateLock.withLock { lockedPumpWatch = watch }
+            return
+        }
+        guard RemuxRunPlanner.pumpedResumeGivesUp(waited: now - watch.startedAt, remainingAtStart: atStart,
+                                                  remaining: remaining) else { return }
+        stateLock.withLock { lockedPumpWatch = nil }
+        resumeIsVLCOnly("the conversion is not getting to the resume point in time (\(Self.tenths(remaining)) s of film "
+                        + "left after \(Int(now - watch.startedAt)) s)")
     }
 
     /// While the question is up: what lies where the resume's jump would read,
@@ -3586,10 +3771,21 @@ final class RemuxPlayback {
                                          : "segment \(first ?? -1) is not one the conversion can jump to — pumping toward it"))
             }
         }
+        // A position past a partial index's last keyframe (`low` brought back
+        // to the plan's last real segment) that is too far to convert in file
+        // order from there: no jump of the planner's own to that segment — the
+        // pass pumps as without jumps, and the far-target watch hands the
+        // position to VLC (`requestJump` refuses it too).
+        var beyondIndexTooFar = false
+        if jumping, session.isJumpPlanPartial, let last = session.lastJumpableSegment, let seconds = position,
+           Self.segmentIndex(coveringPlayerSeconds: seconds, durations: durations, targetDuration: target) > last {
+            beyondIndexTooFar = !pumpReach(session, targetSeconds: seconds, fromSegment: last).isNear
+        }
         var farReason: String?
         let step = RemuxRunPlanner.step(next: next, highWater: highWater, holes: holes, pruned: pruned, low: low,
                                         limitLow: limitLow, anchor: anchor, limitAnchor: limitAnchor, canJump: jumping,
                                         explicitTarget: explicitTarget) { segment in
+            if beyondIndexTooFar, segment == session.lastJumpableSegment { return false }
             guard let torrent = self.torrent, let jump = session.jumpTarget(forSegment: segment) else { return false }
             let cursorSeconds = Self.segmentStart(index: next, durations: durations, targetDuration: target)
             let reader = session.consumedInputOffset
@@ -3865,13 +4061,17 @@ final class RemuxPlayback {
             // The plan's last real segment is never cut by the pump: `finish()`
             // writes it, three idle timer ticks after the input is complete —
             // the very ticks this would count. It is not a stall; `finish()`
-            // fails the jump itself if its keyframe never came.
+            // fails the jump itself if its keyframe never came. A partial
+            // plan's last real segment is cut by the grid rule like the ones
+            // after it: only once the whole input is read is it `finish()`'s.
             let isLastRealSegment = session.jumpTarget(forSegment: wait.segment) != nil
                 && session.jumpTarget(forSegment: wait.segment + 1) == nil
-            if produced == 0, !moreInput, !session.isWaitingToWrite, !isLastRealSegment, let torrent = torrent {
+            if produced == 0, !moreInput, !session.isWaitingToWrite, let torrent = torrent {
                 let reader = session.consumedInputOffset
                 let size = torrent.fileSize()
-                stalled = size > 0 && torrent.firstMissingOffset(reader) >= min(size, reader + Self.jumpStallBytes)
+                let finishWritesIt = isLastRealSegment && (!session.isJumpPlanPartial || reader >= size)
+                stalled = !finishWritesIt && size > 0
+                    && torrent.firstMissingOffset(reader) >= min(size, reader + Self.jumpStallBytes)
             }
             wait.stalledTicks = stalled ? wait.stalledTicks + 1 : 0
         } else {

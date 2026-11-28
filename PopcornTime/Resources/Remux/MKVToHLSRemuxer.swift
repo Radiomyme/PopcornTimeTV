@@ -964,7 +964,7 @@ final class MKVToHLSRemuxSession {
             if !finished, !lockedDurations.isEmpty, let planned = lockedPlannedList {
                 lockedVODDurations = planned
                 lockedPlanFrozen = true
-                return (planned, "VOD playlists frozen: \(planned.count) segments, exact (keyframe index)")
+                return (planned, "VOD playlists frozen: \(planned.count) segments, " + planDescriptionLocked)
             }
             let base = options.targetSegmentSeconds
             let leading = Self.leadingGridSlots
@@ -1062,7 +1062,10 @@ final class MKVToHLSRemuxSession {
     /// The highest segment `jumpTarget(forSegment:)` answers for — the plan's
     /// last real segment —, nil when it answers for none. A position at or
     /// past the end of the list (the film's last frame unit, a scrub to the
-    /// very end) is served by a jump there. Thread-safe.
+    /// very end) is served by a jump there. With a partial plan
+    /// (`isJumpPlanPartial`) what lies past it is the part of the film the
+    /// index does not cover: a pass reaches it from there, in file order.
+    /// Thread-safe.
     var lastJumpableSegment: Int? {
         lock.withLock {
             guard lockedJumpCapability == .available, lockedPlanFrozen, let list = lockedVODDurations,
@@ -1096,6 +1099,22 @@ final class MKVToHLSRemuxSession {
     /// See `jumpTarget(forPlayerSeconds:)` (s).
     static let jumpBoundaryTolerance = 0.05
 
+    /// The keyframe-index plan stops before the movie's end (Cues written for
+    /// the first part of the file only): its real segments are exact and can
+    /// be jumped to; from its last one (`lastJumpableSegment`) on, the grid
+    /// rule cuts and the list holds estimates. Thread-safe.
+    var isJumpPlanPartial: Bool { lock.withLock { lockedPlanPartialGap != nil } }
+
+    /// How long (s) before the movie's end a partial index stops (its last
+    /// keyframe); nil without a partial plan. Diagnostics; thread-safe.
+    var partialIndexGapSeconds: Double? { lock.withLock { lockedPlanPartialGap } }
+
+    /// Under `lock`: how the frozen list was made from the plan (the log).
+    private var planDescriptionLocked: String {
+        lockedPlanPartialGap != nil ? "exact up to the last indexed keyframe (keyframe index), estimated after it"
+                          : "exact (keyframe index)"
+    }
+
     /// Under `lock`.
     private func jumpTargetLocked(_ index: Int, leadIn: Bool) -> JumpTarget? {
         guard lockedJumpCapability == .available, lockedPlanFrozen, let list = lockedVODDurations,
@@ -1123,7 +1142,7 @@ final class MKVToHLSRemuxSession {
             }
             lockedVODDurations = planned
             lockedPlanFrozen = true
-            return (true, "VOD playlists frozen: \(planned.count) segments, exact (keyframe index)")
+            return (true, "VOD playlists frozen: \(planned.count) segments, " + planDescriptionLocked)
         }
         if let note = note { log(note) }
         refreshJumpState()
@@ -1325,7 +1344,9 @@ final class MKVToHLSRemuxSession {
     @discardableResult
     func markMissing(_ indexes: IndexSet) -> IndexSet {
         guard let plan = plan, jumpPoints != nil, !jumpFailed else { return IndexSet() }
-        let limit = tailWritten ? plan.realCount - 1 : Int.max
+        // A partial plan: never past its last real segment — a pass only
+        // reaches what follows it in file order, from there.
+        let limit = plan.isPartial ? plan.realCount : tailWritten ? plan.realCount - 1 : Int.max
         var marked = IndexSet()
         lock.withLock {
             for index in indexes where index >= Self.leadingGridSlots && index < lockedDurations.count && index < limit
@@ -1465,6 +1486,10 @@ final class MKVToHLSRemuxSession {
     private var lockedPlannedList: [Double]?
     /// The frozen list came from the keyframe-index plan: the cutter follows it.
     private var lockedPlanFrozen = false
+    /// The plan in force (or the one the list was frozen from) is partial:
+    /// its index stops this long (s) before the movie's end
+    /// (`isJumpPlanPartial`, `partialIndexGapSeconds`).
+    private var lockedPlanPartialGap: Double?
     /// End (90 kHz) of the last published segment: where the next one starts.
     private var lockedPublishedEnd90k: Int64 = 0
     /// Tail fillers published (`tailFillerCount`).
@@ -1607,6 +1632,10 @@ final class MKVToHLSRemuxSession {
     /// built to the movie's end, then — when no planned segment starts in the
     /// movie's last grid slot — the one tail unit an estimated list ends with
     /// there (as `writeTailFillers` will write it).
+    /// An index that stops well before the movie's end (Cues written for the
+    /// first part of the file only) gives a PARTIAL plan: the cuts it
+    /// indexes, then the grid rule (`gridBoundary`) from its last real
+    /// segment on, listed as estimates (`EstimatedTail`).
     private struct CutPlan {
         /// PTS (90 kHz) of the keyframe starting segment k + 1, for every
         /// segment k but the last real one: the cuts made so far, then the
@@ -1619,22 +1648,71 @@ final class MKVToHLSRemuxSession {
         let fillerStart90k: Int64
         /// The movie's end (90 kHz): where the last entry ends.
         let movieEnd90k: Int64
+        /// A partial plan's estimated part; nil for an index that reaches the
+        /// movie's end.
+        var tail: EstimatedTail? = nil
 
-        /// Segments holding media (the tail unit excluded).
+        /// A partial plan from its last real segment on: what the grid rule
+        /// would cut if the index's keyframe rhythm went on to the movie's end
+        /// (`makeCutPlan`) — estimates the cutter does not follow.
+        struct EstimatedTail {
+            /// Predicted starts (90 kHz) of the segments after the last real one.
+            let starts90k: [Int64]
+            /// Entries the list holds in all: the real segments, the predicted
+            /// ones, then tail units (squeezed at the movie's end) in case the
+            /// stream has fewer segments than predicted.
+            let total: Int
+            /// The last indexed keyframe (90 kHz).
+            let lastIndexed90k: Int64
+        }
+
+        /// Segments whose start the plan knows (the tail unit excluded). With
+        /// a partial plan, the last of them ends where the grid rule cuts it.
         var realCount: Int { cuts90k.count + 1 }
+
+        var isPartial: Bool { tail != nil }
 
         /// The EXTINF list: `published` (the real durations of the published
         /// segments), then the planned durations of the others, the next one
         /// starting at `publishedEnd90k`; a planned segment starts
         /// `leadOffset90k` before its keyframe (open-GOP leading pictures, as
         /// measured at the cuts made so far), the last entry ends at the
-        /// movie's end. nil when an entry wouldn't be positive (an
-        /// inconsistent plan).
+        /// movie's end. A partial plan lists its last real segment and those
+        /// after it at their predicted starts (`EstimatedTail`), every entry
+        /// at least `HLSPlaylists.minimumEstimatedDuration` and the last one
+        /// ending at the movie's end, as an estimated list does
+        /// (`HLSPlaylists.estimatedTail`). nil when a planned entry wouldn't
+        /// be positive (an inconsistent plan).
         func durations(published: [Double], publishedEnd90k: Int64, leadOffset90k: Int64 = 0) -> [Double]? {
-            let total = realCount + fillerCount
             var list = published
             var cursor = publishedEnd90k
             var k = published.count
+            if let tail = tail {
+                while k + 1 < realCount {
+                    let end = cuts90k[k] - leadOffset90k
+                    guard end > cursor else { return nil }
+                    list.append(Double(end - cursor) / 90_000)
+                    cursor = end
+                    k += 1
+                }
+                let elapsed = list.reduce(0, +)
+                func seconds(_ time: Int64) -> Double { elapsed + Double(time - cursor) / 90_000 }
+                let movie = seconds(movieEnd90k)
+                let total = max(tail.total, list.count + 1)
+                let minimum = HLSPlaylists.minimumEstimatedDuration
+                var at = elapsed
+                while k < total {
+                    let next = k + 1 - realCount
+                    var end = k == total - 1 || next >= tail.starts90k.count ? movie : seconds(tail.starts90k[next])
+                    end = min(end, movie - minimum * Double(total - 1 - k))
+                    let duration = max(minimum, end - at)
+                    list.append(duration)
+                    at += duration
+                    k += 1
+                }
+                return list
+            }
+            let total = realCount + fillerCount
             while k < total {
                 let end: Int64
                 if k + 1 < realCount {
@@ -2777,9 +2855,22 @@ final class MKVToHLSRemuxSession {
             return
         }
         plan = candidate
-        log("keyframe index plan from segment \(segmentIndex): \(candidate.realCount) segments"
-            + (candidate.fillerCount > 0 ? " + \(candidate.fillerCount) tail filler(s)" : "")
-            + String(format: ", up to %.3f s", Double(candidate.movieEnd90k - (segmentStarts90k.first ?? 0)) / 90_000))
+        let gap = candidate.tail.map { Double(candidate.movieEnd90k - $0.lastIndexed90k) / 90_000 }
+        lock.withLock { lockedPlanPartialGap = gap }
+        let timeline = segmentStarts90k.first ?? 0
+        if let tail = candidate.tail {
+            let lastStart = candidate.cuts90k.last ?? timeline
+            log("keyframe index plan from segment \(segmentIndex): \(candidate.realCount) segments, exact up to "
+                + String(format: "%.3f s", Double(lastStart - timeline) / 90_000)
+                + String(format: " (the index stops %.1f s before the movie's end, at %.3f s)",
+                         Double(candidate.movieEnd90k - tail.lastIndexed90k) / 90_000,
+                         Double(tail.lastIndexed90k - timeline) / 90_000)
+                + ", then the grid rule: the rest of the VOD playlists is estimated (\(tail.total) segments in all)")
+        } else {
+            log("keyframe index plan from segment \(segmentIndex): \(candidate.realCount) segments"
+                + (candidate.fillerCount > 0 ? " + \(candidate.fillerCount) tail filler(s)" : "")
+                + String(format: ", up to %.3f s", Double(candidate.movieEnd90k - timeline) / 90_000))
+        }
         // Where each planned segment is in the file: what `jump` needs.
         switch makeJumpPoints(for: candidate, indexTicks: ticks) {
         case .success(let points):
@@ -2848,9 +2939,12 @@ final class MKVToHLSRemuxSession {
     /// further apart than a slot) are simply not listed: the list is never
     /// padded up to the slot count. Rejected unless every indexed time among
     /// the keyframes demuxed so far is one of them, the index ends before the
-    /// movie's end (the header's) within one slot or keyframe interval, and
-    /// no two consecutive indexed keyframes are more than
-    /// `maxIndexGapSeconds` apart.
+    /// movie's end (the header's), and no two consecutive indexed keyframes
+    /// are more than `maxIndexGapSeconds` apart. An index whose last keyframe
+    /// is more than one slot or keyframe interval before the movie's end
+    /// gives a partial plan (`CutPlan.tail`): its cuts up to the last one
+    /// that starts in its own grid slot, the grid rule after it — rejected
+    /// when that leaves no segment to jump to.
     private func makeCutPlan(indexTicks ticks: [Int64], target: Double) -> Result<CutPlan, PlanRejection> {
         guard let video = videoOutput, let origin = video.originPTS, let start = cutKeyframes90k.last,
               let movieEnd = announcedEnd90k else {
@@ -2879,10 +2973,11 @@ final class MKVToHLSRemuxSession {
             return .failure(PlanRejection(reason: "it runs past the header's movie end"))
         }
         let slack = max(longestGap, Int64((target * 90_000).rounded())) + 90_000
-        guard movieEnd - last <= slack else {
-            return .failure(PlanRejection(reason: String(format: "the header's movie end is %.1f s after the last indexed keyframe",
-                                                         Double(movieEnd - last) / 90_000)))
-        }
+        // An index that stops before the movie's end plans what it indexes:
+        // a partial plan (`CutPlan.EstimatedTail`).
+        let stopsEarly = movieEnd - last > slack
+        let stopsEarlyReason = String(format: "the header's movie end is %.1f s after the last indexed keyframe",
+                                      Double(movieEnd - last) / 90_000)
         // The cutter's rule (`gridBoundary`), the target-wide slots anchored
         // at the keyframe that starts segment `leadingGridSlots` — the real
         // one, or the planned one when the plan starts before it.
@@ -2906,6 +3001,51 @@ final class MKVToHLSRemuxSession {
         guard start < movieEnd else {
             return .failure(PlanRejection(reason: String(format: "segment %d, being cut, starts %.3f s after the header's movie end",
                                                          segmentIndex, Double(start - movieEnd) / 90_000)))
+        }
+        if stopsEarly {
+            // The cutter follows the index up to its last keyframe, then the
+            // grid rule. The list goes on with what that rule would cut if the
+            // index's keyframe rhythm (the median of its last intervals) went
+            // on to the end: one segment per slot while the keyframes are
+            // closer than a slot, one per keyframe when they are further apart
+            // (a late long GOP).
+            guard cuts.count > cutKeyframes90k.count, cuts.count >= leading else {
+                return .failure(PlanRejection(reason: stopsEarlyReason))
+            }
+            let frame = max(1, video.typicalDuration)
+            let recent = zip(times.suffix(17), times.suffix(16)).map { $1 - $0 }.filter { $0 > 0 }.sorted()
+            let rhythm = max(frame, recent.isEmpty ? Int64((target * 90_000).rounded()) : recent[recent.count / 2])
+            let anchor = cuts[leading - 1]
+            var starts: [Int64] = []
+            var previous = cuts[cuts.count - 1]
+            var grid = cuts.count
+            while starts.count < 1_000_000 {
+                let boundary = Self.gridBoundary(grid + 1, origin: origin, base: base, target: target, anchor: anchor)
+                // The first predicted keyframe (last + j × rhythm) after the
+                // segment's start, at or after the boundary.
+                let floor = max(boundary, previous + 1)
+                let steps = floor <= last ? 1 : (floor - last + rhythm - 1) / rhythm
+                let keyframe = last + max(1, steps) * rhythm
+                guard keyframe < movieEnd else { break }
+                starts.append(keyframe)
+                previous = keyframe
+                grid += 1
+            }
+            let countSeconds = lock.withLock { lockedCountSeconds }
+            let announced = Self.gridSegmentCount(duration: countSeconds, base: base, target: target,
+                                                  anchorSeconds: Double(anchor - origin) / 90_000)
+            let predicted = cuts.count + 1 + starts.count
+            // The tail unit of an estimated list (no segment in the last
+            // slot), and room for a few more segments than predicted when
+            // the keyframes are further apart than a slot (the grid can't
+            // hold more than `announced`): squeezed at the end, padded by
+            // tail fillers when the stream has fewer.
+            let lastSlotStart = Self.gridBoundary(max(0, announced - 1), origin: origin, base: base, target: target, anchor: anchor)
+            let lastStart = starts.last ?? previous
+            let filler = lastStart < lastSlotStart && movieEnd - frame > lastStart ? 1 : 0
+            let room = min(Self.maxTailFillers / 2, max(0, announced - predicted - filler), max(2, starts.count / 4))
+            let tail = CutPlan.EstimatedTail(starts90k: starts, total: predicted + filler + room, lastIndexed90k: last)
+            return .success(CutPlan(cuts90k: cuts, fillerCount: 0, fillerStart90k: movieEnd, movieEnd90k: movieEnd, tail: tail))
         }
         // No planned segment starts in the movie's last grid slot (the
         // movie's last keyframe lies before it — typically a remainder of a
@@ -2953,7 +3093,8 @@ final class MKVToHLSRemuxSession {
             return .none
         }
         guard overflow == nil else { return .none }
-        guard segmentIndex + 1 < plan.realCount else { return .last }
+        // A partial plan's last real segment, and those after it: the grid rule.
+        guard segmentIndex + 1 < plan.realCount else { return plan.isPartial ? .none : .last }
         let wanted = plan.cuts90k[segmentIndex]
         for index in video.pending.indices.dropFirst() where video.pending[index].keyframe {
             let pts = units(video.pending[index].timestamp, 90_000)

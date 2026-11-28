@@ -446,6 +446,119 @@ final class RemuxJumpIdentityTests: RemuxSessionTestCase {
         expectIdentical(opened, reference, name: "last")
     }
 
+    // MARK: A keyframe index that stops before the end
+
+    /// 120 s of film, a keyframe every 2.4 s (off the 6 s grid: an estimated list would be
+    /// wrong by up to a GOP), Cues for the first 80 s only — as some releases have them
+    /// (the user's: the header's end 179 s after the last indexed keyframe).
+    private static let partialIndex = RemuxTestStreams.make {
+        $0.isKeyframe = { index, _ in index % 60 == 0 }
+        $0.cues = .back
+        $0.segmentSizeKnown = true
+        $0.cuesUpToSeconds = 80
+    }
+
+    func testAnIndexThatStopsBeforeTheEndIsUsedUpToItsLastKeyframe() {
+        let stream = Self.partialIndex
+        guard let reference = reference(stream), let opened = started(stream, name: "partial") else { return }
+        let session = opened.session
+        check(session.isJumpPlanPartial, "the plan is partial")
+        check(session.isPlaylistFromKeyframeIndex, "the list is the plan's")
+        // Cuts at the first keyframe at or after each 6 s boundary: 7.2, 12, 19.2 … 79.2; the last
+        // indexed keyframe is 79.2 s (the next one, 81.6 s, is not indexed): segment 13 starts
+        // there, the last real one.
+        eq(session.lastJumpableSegment, 13, "the last segment a jump goes to starts at the last indexed keyframe")
+        let real = realCount(session)
+        eq(real, 14, "segments 2…13 can be jumped to")
+        eq(session.jumpTarget(forSegment: 14), nil, "none past it")
+        eq(session.jump(toSegment: 15), nil, "a jump past it is refused")
+        guard let list = session.playerTimelineDurations() else { return check(false, "the list is frozen") }
+        eq(list.count, reference.segments, "it lists as many segments as the film has")
+        let exact = zip(list.prefix(13), reference.durations.prefix(13)).allSatisfy { abs($0 - $1) < 1e-9 }
+        check(exact, "segments 0…12 are listed exactly", "\(list.prefix(13)) vs \(reference.durations.prefix(13))")
+        let estimated = list.dropFirst(13)
+        check(estimated.count == reference.segments - 13 && estimated.allSatisfy { $0 > 0 }, "the rest: grid estimates",
+              "\(Array(estimated))")
+        check(abs(list.reduce(0, +) - reference.durations.reduce(0, +)) < 0.05, "ending at the movie's end",
+              "\(list.reduce(0, +)) vs \(reference.durations.reduce(0, +))")
+        // The listed start of each estimated segment is within one GOP of the real one.
+        var listed = list.prefix(13).reduce(0, +), real0 = reference.durations.prefix(13).reduce(0, +)
+        for k in 13..<min(list.count, reference.durations.count) {
+            check(abs(listed - real0) <= 2.5, "segment \(k): listed \(listed) s, real \(real0) s")
+            listed += list[k]
+            real0 += reference.durations[k]
+        }
+    }
+
+    func testAPartialIndexOfALongGOPFilmListsItsTailAtTheIndexsRhythm() {
+        // Five minutes, Cues for the first 200 s. A 10 s GOP from the start (the user's film:
+        // segment target 10.68 s, a keyframe in every slot); and a « late » one — 1 s for ten
+        // seconds, then 10 s, on a 6 s target: one segment per keyframe, slots lost.
+        let streams: [(String, SyntheticMatroska)] = [
+            ("long GOP", RemuxTestStreams.make {
+                $0.clusterCount = 300; $0.isKeyframe = { index, _ in index % 250 == 0 }
+                $0.cues = .front; $0.cuesUpToSeconds = 200
+            }),
+            ("late long GOP", RemuxTestStreams.make {
+                $0.clusterCount = 300; $0.isKeyframe = { index, _ in index < 250 ? index % 25 == 0 : index % 250 == 0 }
+                $0.cues = .back; $0.cuesUpToSeconds = 200
+            }),
+        ]
+        for (name, stream) in streams {
+            guard let reference = reference(stream), let opened = started(stream, name: name) else { return }
+            let session = opened.session
+            check(session.isJumpPlanPartial, "\(name): the plan is partial")
+            guard let last = session.lastJumpableSegment, let list = session.playerTimelineDurations() else {
+                return check(false, "\(name): a plan and a frozen list")
+            }
+            let exact = zip(list.prefix(last), reference.durations.prefix(last)).allSatisfy { abs($0 - $1) < 1e-9 }
+            check(exact, "\(name): exact up to the last indexed keyframe", "\(list) vs \(reference.durations)")
+            check(list.count >= reference.segments - reference.tailFillers && list.count <= reference.segments + 60,
+                  "\(name): every real segment listed, tail fillers make up the rest", "\(list.count) vs \(reference.segments)")
+            // The rhythm goes on to the end here: the predicted starts are the real ones.
+            var listed = list.prefix(last).reduce(0, +), real0 = reference.durations.prefix(last).reduce(0, +)
+            for k in last..<min(list.count, reference.segments - reference.tailFillers) {
+                check(abs(listed - real0) <= 0.1, "\(name), segment \(k): listed \(listed) s, real \(real0) s")
+                listed += list[k]
+                real0 += reference.durations[k]
+            }
+            // (Tail fillers last a frame each, after the last real frame: a few hundredths more.)
+            check(abs(list.reduce(0, +) - reference.durations.reduce(0, +)) < 0.25, "\(name): the list ends at the movie's end",
+                  "\(list.suffix(6)) vs \(reference.durations.suffix(6)), fillers \(reference.tailFillers)")
+            guard let jumped = aheadBackHopEnd(stream, leadIn: .automatic, name: name, target: max(3, last - 2)) else { return }
+            expectIdentical(jumped, reference, name: "\(name), partial index")
+        }
+    }
+
+    func testJumpsInsideAPartialIndexAndToItsLastSegmentWriteWhatAPassInFileOrderWrites() {
+        let stream = Self.partialIndex
+        guard let reference = reference(stream) else { return }
+        // Inside the index; the last but one real segment (the hop then goes to the last, 13,
+        // from where the grid rule cuts to the end).
+        for target in [5, 12] {
+            for (mode, leadIn) in [("automatic lead-in", Session.JumpLeadIn.automatic), ("lead-in always", .always)] {
+                let name = "partial index, target \(target), \(mode)"
+                guard let jumped = aheadBackHopEnd(stream, leadIn: leadIn, name: name, target: target) else { return }
+                expectIdentical(jumped, reference, name: name)
+            }
+        }
+        // Straight to the last real segment: the pass converts on, on the grid, to the end;
+        // then the holes.
+        guard let opened = started(stream, name: "to the last") else { return }
+        let session = opened.session
+        jump(session, to: 13, name: "to the last")
+        // (The film's last segment ends with the input: `finish` writes it.)
+        eq(produce(session, 20), reference.segments - 14, "from segment 13 on, in file order")
+        session.finish()
+        check(session.isTailWritten, "the end is written")
+        jump(session, to: 2, name: "to the last")
+        eq(produce(session, 30), 11, "segments 2 to 12")
+        expectIdentical(opened, reference, name: "to the last")
+        // Taking back what the pass wrote past the last real segment would leave holes no jump
+        // can go to: refused.
+        eq(session.markMissing(IndexSet(integersIn: 14..<reference.segments)), IndexSet(), "nothing past segment 13 is taken back")
+    }
+
     // MARK: Without a jump
 
     func testWithoutAJumpTheReferencesAreTheGoldenConversion() throws {

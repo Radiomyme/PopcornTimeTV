@@ -178,6 +178,106 @@ enum RemuxRunPlanner {
         targetSeconds - cursorSeconds > lookahead || !sourceLocalUpToTarget
     }
 
+    // MARK: Reaching a position in file order, without a jump
+
+    /// A resume (or a seek) the conversion can't jump to — no usable keyframe index, or a
+    /// position past the index's last keyframe — is still played natively when the pass
+    /// reaches it soon in file order: at most this far (s of film) ahead of where the pass
+    /// would start from…
+    static let pumpReachSeconds: Double = 300
+    /// …with at most this many bytes of the file still to download on the way (the rest is
+    /// on disk, which the pump goes through many times faster than real time).
+    static let pumpReachMissingBytes: Int64 = 256 << 20
+
+    /// How far a target lies from where a pass in file order would start from.
+    struct PumpReach: Equatable {
+        /// Film (s) from the pass's start to the target.
+        var aheadSeconds: Double
+        /// Bytes of the file not on disk between the pass's start and the target.
+        var missingBytes: Int64
+
+        var isNear: Bool {
+            aheadSeconds <= RemuxRunPlanner.pumpReachSeconds && missingBytes <= RemuxRunPlanner.pumpReachMissingBytes
+        }
+
+        var description: String {
+            String(format: "%.0f s / %.0f MB to download ahead", aheadSeconds, Double(missingBytes) / 1_048_576)
+        }
+    }
+
+    /// Where a pass that reads from `fromOffset` (film time `fromSeconds`) finds `targetSeconds`:
+    /// the target's offset estimated at the file's average rate from there to its end
+    /// (`endSeconds`, `fileSize`), plus one more `pumpReachMarginSeconds` of it — a pass needs
+    /// the segment after the target's too. `firstMissingOffset`: the first byte at or after
+    /// `fromOffset` that is not on disk (everything after it is counted as missing).
+    static func pumpReach(targetSeconds: Double, fromSeconds: Double, fromOffset: Int64, endSeconds: Double,
+                          fileSize: Int64, firstMissingOffset: Int64) -> PumpReach {
+        let ahead = max(0, targetSeconds - fromSeconds)
+        let start = max(0, fromOffset)
+        let span = endSeconds - fromSeconds
+        guard span > 0, fileSize > start else {
+            return PumpReach(aheadSeconds: ahead, missingBytes: 0)
+        }
+        let share = min(1, (ahead + pumpReachMarginSeconds) / span)
+        let end = start + Int64((Double(fileSize - start) * share).rounded(.up))
+        return PumpReach(aheadSeconds: ahead, missingBytes: max(0, end - max(start, firstMissingOffset)))
+    }
+
+    /// See `pumpReach`.
+    static let pumpReachMarginSeconds: Double = 20
+
+    /// How a prepared resume reaches its position.
+    enum ResumeRoute: Equatable {
+        /// A jump of the conversion: to the resume point's segment of the keyframe-index plan —
+        /// or, past a partial index's last keyframe, to the plan's last real segment, from
+        /// where the pass pumps on in file order.
+        case jump
+        /// No jump: the pass pumps ahead from where it is, in file order.
+        case pump
+        /// VLC there.
+        case vlc(String)
+    }
+
+    /// - capability: the session's (`MKVToHLSRemuxSession.jumpCapability`); `.pending` with
+    ///   `notReadReason` once the index was not read in time (nil: still waiting — no route yet).
+    /// - isVOD: the header has a Duration (EVENT playlists: no position to start a new item at).
+    /// - isBeyondPlan: the target lies past the last real segment of a partial plan.
+    /// - reach: from where the pass would start toward the target in file order — the cursor,
+    ///   or the plan's last real segment for a target past it.
+    static func resumeRoute(capability: MKVToHLSRemuxSession.JumpCapability, notReadReason: String?, isVOD: Bool,
+                            isBeyondPlan: Bool, reach: PumpReach) -> ResumeRoute? {
+        let why: String
+        switch capability {
+        case .available:
+            guard isBeyondPlan else { return .jump }
+            guard !reach.isNear else { return .jump }
+            return .vlc("past the keyframe index, too far to convert in file order (\(reach.description))")
+        case .pending:
+            guard let reason = notReadReason else { return nil }
+            why = reason
+        case .unavailable(let reason):
+            why = reason
+        }
+        guard isVOD else { return .vlc(why) }
+        return reach.isNear ? .pump : .vlc("\(why); too far to convert in file order (\(reach.description))")
+    }
+
+    /// A resume the pass pumps toward (no jump, or what is left past the jump) is given up for
+    /// VLC when it is not getting there: no progress `pumpStallSeconds` after the answer, or,
+    /// from `pumpGraceSeconds` on, a pace that would take more than `pumpMaxProjectedSeconds`
+    /// more. `remainingAtStart`, `remaining`: film (s) from the conversion's frontier to the
+    /// target at the answer, and now.
+    static func pumpedResumeGivesUp(waited: TimeInterval, remainingAtStart: Double, remaining: Double) -> Bool {
+        guard remaining > 0, waited >= pumpGraceSeconds else { return false }
+        let gained = remainingAtStart - remaining
+        guard gained > 0 else { return waited >= pumpStallSeconds }
+        return remaining / (gained / waited) > pumpMaxProjectedSeconds
+    }
+
+    static let pumpGraceSeconds: TimeInterval = 15
+    static let pumpStallSeconds: TimeInterval = 30
+    static let pumpMaxProjectedSeconds: TimeInterval = 60
+
     /// Keeps a jump the player's position asks for from following a scrub: the same segment
     /// must be asked for at two evaluations at least `stabilitySeconds` apart, and there is at
     /// most one such jump per `minimumIntervalSeconds`. An explicit decision (the accepted

@@ -1416,4 +1416,169 @@ final class RemuxResumeEngineTests: RemuxSessionTestCase {
             }
         }
     }
+
+    // MARK: A keyframe index that stops before the end, or none at all
+
+    /// The film with Cues for its first `seconds` only (the user's release: its index stops
+    /// 179 s before the end).
+    private static func partialIndex(_ seconds: Double) -> SyntheticMatroska {
+        var stream = film
+        stream.cuesUpToSeconds = seconds
+        return stream
+    }
+
+    func testAResumeInsideAPartialIndexJumpsAsWithAWholeOne() {
+        // The index stops 120 s before the end; 70 % lies well inside it.
+        guard let rig = preparedAtSeventyPercent(stream: Self.partialIndex(480)) else { return }
+        check(rig.session.isJumpPlanPartial, "the plan is partial")
+        eq(rig.session.jumpCapability, .available, "jumps are available — no « keyframe index not used »")
+        eq(rig.session.lastJumpableSegment, 80, "up to segment 80 (480 s)")
+        guard let target = rig.session.jumpTarget(forPlayerSeconds: 423) else { return check(false, "a target") }
+        eq(target.segment, 70, "segment 70")
+        eq(rig.torrent.readPositions.last, target.readOffset, "the torrent is turned to the resume point")
+        rig.remux.commitResume()
+        tick(rig)
+        check(rig.session.hasJumped && rig.remux.holeIndexes == IndexSet(integersIn: 2..<70), "the pass jumped to segment 70")
+        check(rig.remux.hasMediaToStart(fromPlayerSeconds: 423), "the media to start there is on disk")
+        let expected = reference()
+        let got = files(in: rig.remux.outputDirectory)
+        for name in ["vseg70.m4s", "a0seg70.m4s", "vseg71.m4s"] {
+            check(got[name] != nil && got[name] == expected[name], "\(name) is the one written in file order")
+        }
+    }
+
+    func testAResumePastAPartialIndexJumpsToItsEndThenPumpsWhenNear() {
+        // 540 s: 60 s past the last indexed keyframe (480 s), its Clusters on disk.
+        guard let rig = rig(have: [0..<16, 478..<600], stream: Self.partialIndex(480)) else { return }
+        rig.remux.prepareResume(atFraction: 0.9)
+        tick(rig, 2)
+        eq(rig.remux.resumeReadiness, .native, "native")
+        guard let last = rig.session.jumpTarget(forSegment: 80) else { return check(false, "segment 80 is a jump target") }
+        eq(rig.torrent.readPositions.last, last.readOffset, "the torrent is turned to the index's last segment")
+        rig.remux.commitResume()
+        eq(rig.remux.boundedSnapshot()?.wanted, rig.remux.resumeTargetSeconds, "the position wanted is the resume point")
+        tick(rig)
+        check(rig.session.hasJumped && rig.remux.holeIndexes == IndexSet(integersIn: 2..<80), "the pass jumped to segment 80")
+        var ticks = 0
+        while !rig.remux.hasMediaToStart(fromPlayerSeconds: 540), ticks < 20 { tick(rig); ticks += 1 }
+        check(rig.remux.hasMediaToStart(fromPlayerSeconds: 540), "then pumped on to 540 s in file order", "\(ticks) ticks")
+        eq(rig.remux.resumeReadiness, .native, "and stayed native")
+        let expected = reference()
+        let got = files(in: rig.remux.outputDirectory)
+        for name in ["vseg85.m4s", "vseg90.m4s", "a0seg90.m4s"] {
+            check(got[name] != nil && got[name] == expected[name], "\(name), past the index, is the one written in file order")
+        }
+    }
+
+    func testAResumeFarPastAPartialIndexIsVLCs() {
+        // An index for the first 120 s, a resume at 540 s: 420 s to convert in file order.
+        guard let rig = rig(have: [0..<16, 418..<600], stream: Self.partialIndex(120)) else { return }
+        rig.remux.prepareResume(atFraction: 0.9)
+        tick(rig, 2)
+        guard case .vlcOnly(let reason) = rig.remux.resumeReadiness else {
+            return check(false, "VLC", "\(rig.remux.resumeReadiness)")
+        }
+        check(reason.contains("past the keyframe index"), "it says why", reason)
+        eq(rig.torrent.readPositions, [], "nothing is steered")
+        // A far seek there during playback is refused too: the player hands it to VLC.
+        check(!rig.remux.requestJump(toPlayerSeconds: 540, reason: .requested), "no jump for a far seek past the index")
+    }
+
+    func testAResumeNearTheStartWithoutAnIndexPumpsNatively() {
+        var noIndex = Self.film
+        noIndex.cues = .none
+        guard let rig = rig(have: [0..<16], stream: noIndex) else { return }
+        rig.remux.prepareResume(atFraction: 0.1, decided: true)   // 60 s
+        tick(rig, 2)
+        eq(rig.remux.resumeReadiness, .native, "near the start: native without a jump")
+        check(abs((rig.remux.resumeTargetSeconds ?? 0) - 60) < 0.01, "at 60 s", "\(rig.remux.resumeTargetSeconds ?? -1)")
+        rig.remux.commitResume()
+        eq(rig.remux.boundedSnapshot()?.wanted, rig.remux.resumeTargetSeconds, "the position wanted is the resume point")
+        download(rig, 16..<90)
+        var ticks = 0
+        while !rig.remux.hasMediaToStart(fromPlayerSeconds: 60), ticks < 20 { tick(rig); ticks += 1 }
+        check(rig.remux.hasMediaToStart(fromPlayerSeconds: 60), "the pump wrote ahead to it", "\(ticks) ticks")
+        check(!rig.session.hasJumped, "without a jump")
+        eq(rig.torrent.readPositions, [], "the torrent was left to its download in order")
+        eq(rig.remux.resumeReadiness, .native, "still native")
+    }
+
+    func testAPumpedResumeThatIsNotGettingThereGoesToVLC() {
+        var noIndex = Self.film
+        noIndex.cues = .none
+        guard let rig = rig(have: [0..<16], stream: noIndex) else { return }
+        var heard: [NativeResumeReadiness] = []
+        rig.remux.onResumeReadinessChanged = { heard.append($0) }
+        rig.remux.prepareResume(atFraction: 0.1)
+        tick(rig, 2)
+        rig.remux.commitResume()
+        tick(rig, 20)
+        eq(rig.remux.resumeReadiness, .native, "twenty seconds without a byte: still waiting")
+        tick(rig, 12)
+        drainMain()
+        guard case .vlcOnly(let reason) = rig.remux.resumeReadiness else {
+            return check(false, "thirty seconds stuck: VLC", "\(rig.remux.resumeReadiness)")
+        }
+        check(reason.contains("not getting to the resume point"), "it says why", reason)
+        eq(heard.last, .vlcOnly(reason), "the owner hears it")
+    }
+
+    func testAResumePastAPartialIndexWhoseBytesNeverComeGoesToVLCAfterTheJump() {
+        // 540 s, 60 s past the last indexed keyframe (480 s): native, by a jump to segment 80
+        // then the pump — but nothing from the jump's destination on ever arrives.
+        guard let rig = rig(have: [0..<16], stream: Self.partialIndex(480)) else { return }
+        rig.remux.prepareResume(atFraction: 0.9)
+        tick(rig, 2)
+        eq(rig.remux.resumeReadiness, .native, "native")
+        rig.remux.commitResume()
+        tick(rig)
+        check(rig.session.hasJumped && rig.session.nextSegmentIndex == 80, "the pass jumped to segment 80",
+              "\(rig.session.nextSegmentIndex)")
+        // The jump is no progress toward 540 s: the watch starts at its destination.
+        tick(rig, 25)
+        eq(rig.remux.resumeReadiness, .native, "twenty-five seconds without a byte: still waiting")
+        tick(rig, 8)
+        drainMain()
+        guard case .vlcOnly(let reason) = rig.remux.resumeReadiness else {
+            return check(false, "thirty seconds stuck after the jump: VLC", "\(rig.remux.resumeReadiness)")
+        }
+        check(reason.contains("not getting to the resume point"), "it says why", reason)
+    }
+
+    func testAFarSeekPastAPartialIndexIsNotJumpedToByThePlanner() {
+        // An index for the first 120 s; played from the start, then a seek to 540 s: 420 s
+        // past the index, too far to convert in file order from its last segment.
+        guard let rig = rig(have: [0..<16], stream: Self.partialIndex(120)) else { return }
+        rig.remux.updatePlaybackPositions(played: 2, wanted: 2)
+        tick(rig, 2)
+        _ = rig.session.mediaPlaylist(named: "video.m3u8")
+        tick(rig, 2)
+        check(rig.session.isJumpPlanPartial, "the plan is partial")
+        for _ in 0..<6 {
+            rig.remux.updatePlaybackPositions(played: 2, wanted: 540)
+            tick(rig)
+        }
+        check(!rig.session.hasJumped && !rig.remux.isJumpWaiting,
+              "no jump to the index's last segment: nobody waits on one, the far-target watch measures")
+        check(!rig.remux.requestJump(toPlayerSeconds: 540, reason: .requested), "and the target is VLC's")
+    }
+
+    func testANearSeekPastAPartialIndexIsJumpedToOnceThenLeftToThePace() {
+        // An index for the first 480 s; a seek to 540 s: the planner jumps to segment 80, the
+        // pass pumps on from there.
+        guard let rig = rig(have: [0..<16], stream: Self.partialIndex(480)) else { return }
+        rig.remux.updatePlaybackPositions(played: 2, wanted: 2)
+        tick(rig, 2)
+        _ = rig.session.mediaPlaylist(named: "video.m3u8")
+        tick(rig, 2)
+        for _ in 0..<6 where !rig.session.hasJumped {
+            rig.remux.updatePlaybackPositions(played: 2, wanted: 540)
+            tick(rig)
+        }
+        check(rig.session.hasJumped && rig.session.nextSegmentIndex >= 80, "the pass jumped to the index's last segment",
+              "\(rig.session.nextSegmentIndex)")
+        // A pace too slow for the player: a « jump » would do nothing more — refused, VLC there.
+        check(!rig.remux.requestJump(toPlayerSeconds: 540, reason: .requested),
+              "no jump once the pass is past the index: the target is VLC's")
+    }
 }

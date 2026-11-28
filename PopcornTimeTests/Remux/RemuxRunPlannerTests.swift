@@ -395,4 +395,91 @@ final class RemuxRunPlannerTests: CheckedTestCase {
         check(!ahead(32, 5, pruned: IndexSet(integer: 6)), "a pruned segment right after: 4 s of media left — it waits")
         check(!ahead(30, nil), "no position: nothing plays on")
     }
+
+    // MARK: Reaching a position without a jump
+
+    func testHowFarAPassInFileOrderHasToGo() {
+        // The user's film: 4.28 GB, 6100 s; the pass at 12 s, 9 MB in, the head on disk up to 20 MB.
+        let size: Int64 = 4_275_844_797
+        var reach = Planner.pumpReach(targetSeconds: 23, fromSeconds: 12, fromOffset: 9_000_000, endSeconds: 6100,
+                                      fileSize: size, firstMissingOffset: 20_000_000)
+        eq(reach.aheadSeconds, 11, "0:23 is 11 s of film ahead")
+        check(reach.missingBytes < 16 << 20 && reach.isNear, "a few MB to download: near", "\(reach.missingBytes)")
+        reach = Planner.pumpReach(targetSeconds: 174, fromSeconds: 12, fromOffset: 9_000_000, endSeconds: 6100,
+                                  fileSize: size, firstMissingOffset: 20_000_000)
+        check(reach.missingBytes > 100 << 20 && reach.missingBytes < 160 << 20 && reach.isNear,
+              "2:54 at 0.7 MB/s of film: ~130 MB to download, near", "\(reach.missingBytes)")
+        // A 4K remux at 9 MB/s of film: the same 2:54 is 1.6 GB away.
+        reach = Planner.pumpReach(targetSeconds: 174, fromSeconds: 12, fromOffset: 9_000_000, endSeconds: 6100,
+                                  fileSize: 55_000_000_000, firstMissingOffset: 20_000_000)
+        check(!reach.isNear, "1.6 GB to download is not near", reach.description)
+        // Everything on disk: only the film's length counts.
+        reach = Planner.pumpReach(targetSeconds: 250, fromSeconds: 12, fromOffset: 9_000_000, endSeconds: 6100,
+                                  fileSize: size, firstMissingOffset: size)
+        eq(reach.missingBytes, 0, "nothing to download")
+        check(reach.isNear, "238 s on disk: near")
+        reach = Planner.pumpReach(targetSeconds: 400, fromSeconds: 12, fromOffset: 9_000_000, endSeconds: 6100,
+                                  fileSize: size, firstMissingOffset: size)
+        check(!reach.isNear, "388 s of film is more than the pump goes through for a resume")
+        // A target behind the pass: nothing ahead.
+        reach = Planner.pumpReach(targetSeconds: 5, fromSeconds: 12, fromOffset: 9_000_000, endSeconds: 6100,
+                                  fileSize: size, firstMissingOffset: 9_000_000)
+        eq(reach.aheadSeconds, 0, "behind")
+        check(reach.isNear, "behind the pass is near")
+        // Unknown sizes count no bytes.
+        eq(Planner.pumpReach(targetSeconds: 60, fromSeconds: 0, fromOffset: 0, endSeconds: 0, fileSize: 0,
+                             firstMissingOffset: 0).missingBytes, 0, "no length: no bytes counted")
+    }
+
+    func testTheRouteOfAResume() {
+        let near = Planner.PumpReach(aheadSeconds: 160, missingBytes: 130 << 20)
+        let farInTime = Planner.PumpReach(aheadSeconds: 900, missingBytes: 0)
+        let farInBytes = Planner.PumpReach(aheadSeconds: 60, missingBytes: 600 << 20)
+        // A plan: a jump, whatever the distance, inside the index.
+        eq(Planner.resumeRoute(capability: .available, notReadReason: nil, isVOD: true, isBeyondPlan: false, reach: farInTime),
+           .jump, "inside the index: the jump")
+        // Past a partial index's last keyframe: a jump there then the pump, when near.
+        eq(Planner.resumeRoute(capability: .available, notReadReason: nil, isVOD: true, isBeyondPlan: true, reach: near),
+           .jump, "past the index, near: the jump to its last segment, then the pump")
+        guard case .vlc(let why)? = Planner.resumeRoute(capability: .available, notReadReason: nil, isVOD: true,
+                                                         isBeyondPlan: true, reach: farInTime) else {
+            return check(false, "past the index, far: VLC")
+        }
+        check(why.contains("past the keyframe index"), "and it says why", why)
+        // No usable index: the pump when near, VLC when far — in time or in bytes.
+        let unusable = MKVToHLSRemuxSession.JumpCapability.unavailable(
+            "keyframe index not used (the header's movie end is 179.2 s after the last indexed keyframe)")
+        eq(Planner.resumeRoute(capability: unusable, notReadReason: nil, isVOD: true, isBeyondPlan: false, reach: near),
+           .pump, "no usable index, 2:54: the pump")
+        for far in [farInTime, farInBytes] {
+            guard case .vlc(let reason)? = Planner.resumeRoute(capability: unusable, notReadReason: nil, isVOD: true,
+                                                                isBeyondPlan: false, reach: far) else {
+                return check(false, "no usable index, far: VLC", far.description)
+            }
+            check(reason.contains("179.2 s") && reason.contains("too far"), "the reason keeps the index's", reason)
+        }
+        // EVENT playlists (no Duration): VLC, near or not.
+        eq(Planner.resumeRoute(capability: .unavailable("no Duration in the header (EVENT playlists)"), notReadReason: nil,
+                               isVOD: false, isBeyondPlan: false, reach: near),
+           .vlc("no Duration in the header (EVENT playlists)"), "EVENT: VLC")
+        // Not known yet: no route; the index not read in time: as without one.
+        eq(Planner.resumeRoute(capability: .pending, notReadReason: nil, isVOD: true, isBeyondPlan: false, reach: near),
+           nil, "pending: wait")
+        eq(Planner.resumeRoute(capability: .pending, notReadReason: "index not on disk", isVOD: true, isBeyondPlan: false,
+                               reach: near), .pump, "not read in time, near: the pump")
+    }
+
+    func testAPumpedResumeIsGivenUpOnlyWhenItIsNotGettingThere() {
+        // The first seconds decide nothing.
+        check(!Planner.pumpedResumeGivesUp(waited: 10, remainingAtStart: 160, remaining: 160), "10 s without progress: wait")
+        // Stuck.
+        check(!Planner.pumpedResumeGivesUp(waited: 20, remainingAtStart: 160, remaining: 160), "20 s stuck: still waiting")
+        check(Planner.pumpedResumeGivesUp(waited: 30, remainingAtStart: 160, remaining: 160), "30 s stuck: VLC")
+        // A pace that gets there.
+        check(!Planner.pumpedResumeGivesUp(waited: 15, remainingAtStart: 160, remaining: 100), "60 s of film in 15 s: 25 s more")
+        // Too slow: 10 s of film in 20 s, 150 s left = 300 s more.
+        check(Planner.pumpedResumeGivesUp(waited: 20, remainingAtStart: 160, remaining: 150), "300 s more: VLC")
+        // There.
+        check(!Planner.pumpedResumeGivesUp(waited: 90, remainingAtStart: 160, remaining: 0), "at the target: nothing to give up")
+    }
 }

@@ -69,6 +69,9 @@ struct SyntheticMatroska {
     var cues: CuesPlacement = .none
     /// Every `cueStride`-th keyframe is indexed (1: all of them; more: a sparse index).
     var cueStride = 1
+    /// Only the keyframes up to this time (s) are indexed: Cues that stop before the movie's
+    /// end, as some releases have them. nil: up to the end.
+    var cuesUpToSeconds: Double?
     /// Tracks each video cue point ALSO lists (a CueTrackPositions per track, after track 1's,
     /// same Cluster): mkvmerge indexes audio and subtitle tracks too.
     var cuesAlsoListTracks: [UInt8] = []
@@ -394,7 +397,9 @@ struct SyntheticMatroska {
 
         // Where everything goes. Every element that holds a position has a fixed size, so the
         // positions can be computed before the elements are written.
+        let indexedUpTo = cuesUpToSeconds.map { Int64(($0 * 1e9 / Double(timestampScale)).rounded()) } ?? Int64.max
         let indexed = cues == .none ? [] : keyframes.enumerated().filter { $0.offset % max(1, cueStride) == 0 }.map(\.element)
+            .filter { $0.ticks <= indexedUpTo }
         let cuesBytes = cues == .none ? 0
             : Self.cuesID.count + 8 + (indexed.count + subtitleCuesBefore.keys.filter { $0 < indexed.count }.count) * Self.cuePointBytes
                 + indexed.count * cuesAlsoListTracks.count * Self.cueTrackPositionsBytes
