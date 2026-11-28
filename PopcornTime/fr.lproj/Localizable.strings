@@ -562,7 +562,7 @@
 "Settings.Streaming" = "Services de streaming";
 "Settings.Streaming.Footer" = "Ce que chaque service propose dans votre pays vient de JustWatch, via TMDB. Ce produit utilise l’API de TMDB mais n’est ni approuvé ni certifié par TMDB. Popcorn Time lit ces titres depuis ses propres sources, pas depuis ces services.";
 "Settings.TMDBKey" = "Clé TMDB";
-"Settings.TMDBKey.Detail" = "Votre propre clé gratuite, sur themoviedb.org › Paramètres › API. La rangée « Services » de l’Accueil et le filtre « Service » en ont besoin.";
+"Settings.TMDBKey.Detail" = "Votre propre clé gratuite, sur themoviedb.org › Paramètres › API. La rangée « Services » de l’Accueil, le filtre « Service » et les pages des acteurs en ont besoin.";
 "Settings.TMDBKey.Set" = "Définie";
 "Settings.TMDBKey.Missing" = "Aucune";
 "Settings.TMDBKey.Placeholder" = "Clé d’API ou jeton d’accès en lecture";
@@ -586,10 +586,14 @@
 "Settings.TMDBKey.Checking" = "Vérification…";
 "Settings.TMDBKey.GetKey" = "Obtenir une clé gratuite";
 "Settings.TMDBKey.Hidden" = "Une fois enregistrée, la clé n’est plus affichée : collez-en une nouvelle pour la remplacer.";
-"Settings.TMDBKey.Message.Touch" = "Créez un compte gratuit sur themoviedb.org, puis copiez la clé d’API ou le jeton d’accès en lecture depuis Paramètres › API et collez-le ici. Avec cette clé, l’Accueil montre une rangée « Services » : ce que Netflix, Prime Video et les autres proposent dans votre pays, des titres que Popcorn Time lit depuis ses propres sources.";
-"Settings.TMDBKey.Message.Mac" = "Créez un compte gratuit sur themoviedb.org, puis copiez la clé d’API ou le jeton d’accès en lecture depuis Paramètres › API et collez-le ci-dessous (⌘V). Avec cette clé, l’Accueil montre une rangée « Services » : ce que Netflix, Prime Video et les autres proposent dans votre pays, des titres que Popcorn Time lit depuis ses propres sources.";
-"Settings.TMDBKey.Detail.HomeOnly" = "Votre propre clé gratuite, sur themoviedb.org › Paramètres › API. La rangée « Services » de l’Accueil en a besoin.";
-"Settings.TMDBKey.Accepted.HomeOnly" = "TMDB a accepté la clé. La rangée « Services » apparaît sur l’Accueil.";
+"Settings.TMDBKey.Message.Touch" = "Créez un compte gratuit sur themoviedb.org, puis copiez la clé d’API ou le jeton d’accès en lecture depuis Paramètres › API et collez-le ici. Avec cette clé, l’Accueil montre une rangée « Services » : ce que Netflix, Prime Video et les autres proposent dans votre pays, des titres que Popcorn Time lit depuis ses propres sources. Les pages des acteurs en ont aussi besoin.";
+"Settings.TMDBKey.Message.Mac" = "Créez un compte gratuit sur themoviedb.org, puis copiez la clé d’API ou le jeton d’accès en lecture depuis Paramètres › API et collez-le ci-dessous (⌘V). Avec cette clé, l’Accueil montre une rangée « Services » : ce que Netflix, Prime Video et les autres proposent dans votre pays, des titres que Popcorn Time lit depuis ses propres sources. Les pages des acteurs en ont aussi besoin.";
+"Settings.TMDBKey.Detail.HomeOnly" = "Votre propre clé gratuite, sur themoviedb.org › Paramètres › API. La rangée « Services » de l’Accueil et les pages des acteurs en ont besoin.";
+
+/* A cast or crew member's page (their movies and shows, from TMDB) when TMDB did not answer: a short title, one sentence, and « Try Again » under it. */
+"Person.Unanswered" = "TMDB ne répond pas";
+"Person.Unanswered.Detail" = "Réessayez dans un instant.";
+"Settings.TMDBKey.Accepted.HomeOnly" = "TMDB a accepté la clé. La rangée « Services » apparaît sur l’Accueil, et les pages des acteurs s’ouvrent.";
 "Settings.StreamingServices.Message.HomeOnly" = "Chaque service coché a sa carte dans la rangée « Services » de l’Accueil. Les plus regardés dans votre pays sont en tête.";
 /* The services list of the iPhone and iPad Settings when TMDB did not answer for the country. */
 "Settings.StreamingServices.Failed" = "TMDB n’a pas envoyé les services de ce pays. Vérifiez votre connexion, puis réessayez.";

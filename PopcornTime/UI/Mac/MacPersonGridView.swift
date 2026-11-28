@@ -1,0 +1,76 @@
+import SwiftUI
+import PopcornKit
+
+/// A cast or crew member's page (`MacRoute.person`): their movies and shows
+/// from TMDB, the most watched first, as the catalogue's posters. Opened
+/// from a title's « Cast & Crew » when a TMDB key is set.
+struct MacPersonGridView: View {
+    let person: Actor
+
+    @State private var titles: [Media]?
+    /// TMDB did not answer: « TMDB isn't answering » and Try Again.
+    @State private var failed = false
+    @State private var width = MacPosterGrid.defaultWidth
+
+    var body: some View {
+        let grid = MacPosterGrid(width: width)
+        ScrollView {
+            MacPageTitle(title: Text(verbatim: person.name), sideInset: grid.sideInset)
+            if failed {
+                ContentUnavailableView {
+                    Text("Person.Unanswered")
+                } description: {
+                    Text("Person.Unanswered.Detail")
+                } actions: {
+                    Button("Try Again", action: load)
+                }
+                .padding(.top, 60)
+            } else if let titles {
+                if titles.isEmpty {
+                    ContentUnavailableView {
+                        Text("No results")
+                    } description: {
+                        Text(String.localizedStringWithFormat("We didn't turn anything up for %@. Try something else.".localized,
+                                                              person.name.quotedForDisplay()))
+                    }
+                    .padding(.top, 60)
+                } else {
+                    LazyVGrid(columns: grid.columns, alignment: .leading, spacing: MacPosterGrid.rowSpacing) {
+                        ForEach(titles, id: \.id) { media in
+                            if let movie = media as? Movie {
+                                MacPosterLink(item: movie, size: grid.cellSize)
+                            } else if let show = media as? Show {
+                                MacPosterLink(item: show, size: grid.cellSize)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, grid.sideInset)
+                    .padding(.top, 14)
+                    .padding(.bottom, 28)
+                }
+            } else {
+                ProgressView().controlSize(.small).padding(.top, 60)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .macGridWidth($width)
+        .macPageBackground()
+        .navigationTitle(Text(verbatim: person.name))
+        .modifier(MacNoBarTitle())
+        .accessibilityIdentifier("Person.\(person.imdbId)")
+        .task(id: person.imdbId) {
+            guard titles == nil, !failed else { return }
+            load()
+        }
+    }
+
+    /// The person's titles from TMDB; nil (no answer): `failed`.
+    private func load() {
+        failed = false
+        titles = nil
+        DetailExtras.titles(of: person) { answer in
+            titles = answer
+            failed = answer == nil
+        }
+    }
+}

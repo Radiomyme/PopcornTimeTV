@@ -154,6 +154,23 @@ enum DetailMerge {
         }
     }
 
+    /// A person's titles (movies and shows) for a kids profile: the ones
+    /// rated for it, once the ratings they lack were asked; no answer (nil)
+    /// and another profile's titles unchanged.
+    static func admittingTitles(_ completion: @escaping ([Media]?) -> Void,
+                                restriction: ContentRestriction? = ContentRestriction.current,
+                                store: ContentRatingStore = .shared,
+                                wait: TimeInterval = ContentRatingStore.listWait) -> ([Media]?) -> Void {
+        guard let restriction else { return completion }
+        return { titles in
+            guard let titles else { return completion(nil) }
+            let missing = ContentRestriction.unrated(titles.map { ($0.id, ($0 as? Movie)?.certification) }, store: store)
+            store.resolve(missing, timeout: wait) {
+                completion(titles.filter { restriction.admits(imdbId: $0.id, certification: ($0 as? Movie)?.certification, store: store) })
+            }
+        }
+    }
+
     /// "PG-13", not the models' "Unrated" default.
     static func isCertification(_ certification: String) -> Bool {
         let trimmed = certification.trimmingCharacters(in: .whitespaces).lowercased()

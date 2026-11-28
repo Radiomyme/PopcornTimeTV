@@ -365,35 +365,27 @@ private struct DetailShelf<Content: View>: View {
     }
 }
 
-/// "Distribution et équipe": the directors, then the actors in round
-/// photos — those with a photo first (in their billing order), so that a
-/// row does not open on initials when the source has no picture of the
-/// leads.
+/// "Distribution et équipe": the actors in round photos — those with a
+/// photo first (in their billing order), so that a row does not open on
+/// initials when the source has no picture of the leads — then the crew
+/// whose page can open (TMDB's directors, writers, creators: one round each,
+/// every job under the name, as on the Apple TV and the Mac). The other
+/// directors (the keyless sources' names) stay a line under the row.
 struct DetailCastRow: View {
-    let directors: [String]
     let actors: [Actor]
+    let crew: [Crew]
     let inset: CGFloat
 
     var body: some View {
-        if !directors.isEmpty || !actors.isEmpty {
+        let (members, directors) = DetailExtras.crewRow(crew, hasPage: DetailExtras.hasPage)
+        if !directors.isEmpty || !actors.isEmpty || !members.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 DetailShelf(title: "Cast & Crew", inset: inset, spacing: 14) {
                     ForEach(Array(DetailCastRow.ordered(actors).prefix(20).enumerated()), id: \.offset) { _, actor in
-                        VStack(spacing: 6) {
-                            GlassRemoteImage(url: DetailCastRow.photo(of: actor), maxPixelSize: 216) {
-                                ZStack {
-                                    Circle().fill(Color.white.opacity(0.1))
-                                    Text(verbatim: actor.initials).font(.headline).foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(width: 72, height: 72)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
-                            Text(verbatim: actor.name).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                            Text(verbatim: actor.characterName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .frame(width: 84)
-                        .accessibilityElement(children: .combine)
+                        link(actor, role: actor.characterName)
+                    }
+                    ForEach(Array(members.enumerated()), id: \.offset) { _, member in
+                        link(member.person, role: member.role)
                     }
                 }
                 if !directors.isEmpty {
@@ -410,8 +402,45 @@ struct DetailCastRow: View {
         }
     }
 
-    static func photo(of actor: Actor) -> URL? {
-        (actor.mediumImage ?? actor.smallImage).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+    /// The person's lockup; a link to their page (`PersonGridView`) when
+    /// TMDB can list their titles.
+    @ViewBuilder
+    private func link(_ person: Person, role: String) -> some View {
+        if DetailExtras.hasPage(person) {
+            NavigationLink(value: CatalogRoute.person(name: person.name, imdbId: person.imdbId, tmdbId: person.tmdbId)) {
+                lockup(person, role: role)
+            }
+            .buttonStyle(.plain)
+        } else {
+            lockup(person, role: role)
+        }
+    }
+
+    /// The round photo, the name and the character (an actor) or the jobs
+    /// (the crew).
+    private func lockup(_ person: Person, role: String) -> some View {
+        VStack(spacing: 6) {
+            GlassRemoteImage(url: DetailCastRow.photo(of: person), maxPixelSize: 216) {
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.1))
+                    Text(verbatim: person.initials).font(.headline).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 72, height: 72)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+            Text(verbatim: person.name).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+            // Two lines: a crew member's jobs ("Réalisation, Scénario").
+            Text(verbatim: role).font(.caption2).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 84)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    static func photo(of person: Person) -> URL? {
+        (person.mediumImage ?? person.smallImage).flatMap { $0.isEmpty ? nil : URL(string: $0) }
     }
 
     static func ordered(_ actors: [Actor]) -> [Actor] {

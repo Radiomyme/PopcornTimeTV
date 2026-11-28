@@ -381,11 +381,15 @@ final class GridUITests: XCTestCase {
     /// A person's page pushed on a tab (a detail page's cast, Search's
     /// people): one Menu goes back to the tab's grid. Menu on a tab's first
     /// screen goes to the tab bar; on a pushed page it took the focus to the
-    /// tab bar too, and going back needed a second press.
+    /// tab bar too, and going back needed a second press. The person is the
+    /// recorded TMDB answers' (PopcornTimeTests/Fixtures/TMDBDetail): their
+    /// titles fill the page.
     func testMenuOnAPushedPersonPageGoesBack() throws {
-        launch(["-PTDebugTab", "movies", "-PTDebugOpenPerson", "nm0000138|Leonardo DiCaprio", "-PTDebugFocusContent", "YES"])
+        launch(["-PTDebugTab", "movies", "-PTDebugOpenPerson", "nm9300001|Ada Fictional", "-PTDebugFocusContent", "YES"])
         let person = grid("PersonViewController")
         XCTAssertTrue(person.waitForExistence(timeout: 20), "the person's page did not open")
+        XCTAssertTrue(person.cells.firstMatch.waitForExistence(timeout: 30), "the person's titles did not show")
+        XCTAssertEqual(person.cells.count, 4, "the person's four titles (TMDB's recorded answers)")
         pause(4)
         XCTAssertFalse(tabBarHasFocus, "the focus is not in the person's page: \(focusedLabel)")
         snap("person-page")
@@ -396,6 +400,46 @@ final class GridUITests: XCTestCase {
         XCTAssertFalse(person.exists, "Menu on the person's page did not go back: \(focusedLabel)")
         XCTAssertTrue(grid("MoviesViewController").exists, "Menu on the person's page did not go back to Movies")
         snap("person-page-menu-back")
+    }
+
+    /// A title's « Cast & Crew » from TMDB (the recorded answers of
+    /// Fixtures/TMDBDetail for Halloween): Down to the cast, then Select on
+    /// an actor opens their page with their titles.
+    func testACastMemberFromTMDBOpensTheirPage() throws {
+        launch(["-PTDebugTab", "movies", "-PTDebugOpenMovie", "tt0077651", "-PTDebugFocusContent", "YES"])
+        XCTAssertTrue(element("Detail.Title").waitForExistence(timeout: 60), "the page never opened")
+        pause(5) // the related titles and the cast arrive after the page
+        var reached = false
+        for _ in 0..<10 {
+            if focusedLabel.contains("Ada Fictional") { reached = true; break }
+            remote.press(.down)
+            pause(1)
+        }
+        XCTAssertTrue(reached, "the focus never reached TMDB's first actor: \(focusedLabel)")
+        snap("detail-cast")
+        remote.press(.select)
+        let person = grid("PersonViewController")
+        XCTAssertTrue(person.waitForExistence(timeout: 20), "the actor's page did not open")
+        XCTAssertTrue(person.cells.firstMatch.waitForExistence(timeout: 30), "the actor's titles did not show")
+        snap("detail-cast-person")
+        remote.press(.menu)
+        pause(2)
+        XCTAssertFalse(person.exists, "Menu did not go back to the title's page")
+        XCTAssertTrue(element("Detail.Title").exists || focusedLabel.contains("Ada Fictional"), "not back on the title's page")
+    }
+
+    /// A person's page TMDB does not answer for: « TMDB isn't answering »
+    /// and Try Again, not « No results ».
+    func testAPersonPageTMDBDoesNotAnswerForOffersTryAgain() throws {
+        launch(["-PTDebugTab", "movies", "-PTDebugOpenPerson", "nm9300001|Ada Fictional", "-PTDebugFocusContent", "YES",
+                "-PTDebugHomeState", "tmdbdown"])
+        let person = grid("PersonViewController")
+        XCTAssertTrue(person.waitForExistence(timeout: 20), "the person's page did not open")
+        let message = element("Grid.Message")
+        XCTAssertTrue(message.waitForExistence(timeout: 20), "the page says nothing")
+        XCTAssertEqual(message.label, isEnglish ? "TMDB Isn’t Answering" : "TMDB ne répond pas", "the page does not say TMDB isn't answering")
+        XCTAssertTrue(element("Grid.Retry").exists, "no Try Again")
+        snap("person-page-unanswered")
     }
 
     // MARK: - The list changes under the focus

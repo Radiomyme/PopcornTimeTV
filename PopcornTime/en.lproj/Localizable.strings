@@ -562,7 +562,7 @@
 "Settings.Streaming" = "Streaming Services";
 "Settings.Streaming.Footer" = "What each service offers in your country comes from JustWatch, through TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Popcorn Time plays these titles from its own sources, not from these services.";
 "Settings.TMDBKey" = "TMDB Key";
-"Settings.TMDBKey.Detail" = "Your own free key, from themoviedb.org › Settings › API. The « Services » row of Home and the « Service » filter need it.";
+"Settings.TMDBKey.Detail" = "Your own free key, from themoviedb.org › Settings › API. The « Services » row of Home, the « Service » filter and the cast pages need it.";
 "Settings.TMDBKey.Set" = "Set";
 "Settings.TMDBKey.Missing" = "Not Set";
 "Settings.TMDBKey.Placeholder" = "API key or read access token";
@@ -586,10 +586,14 @@
 "Settings.TMDBKey.Checking" = "Checking…";
 "Settings.TMDBKey.GetKey" = "Get a Free Key";
 "Settings.TMDBKey.Hidden" = "Once saved, the key is not shown again: paste a new one to replace it.";
-"Settings.TMDBKey.Message.Touch" = "Create a free account on themoviedb.org, then copy the API key or the API read access token from Settings › API and paste it here. With it, Home shows a « Services » row: what Netflix, Prime Video and the others offer in your country, played by Popcorn Time from its own sources.";
-"Settings.TMDBKey.Message.Mac" = "Create a free account on themoviedb.org, then copy the API key or the API read access token from Settings › API and paste it below (⌘V). With it, Home shows a « Services » row: what Netflix, Prime Video and the others offer in your country, played by Popcorn Time from its own sources.";
-"Settings.TMDBKey.Detail.HomeOnly" = "Your own free key, from themoviedb.org › Settings › API. The « Services » row of Home needs it.";
-"Settings.TMDBKey.Accepted.HomeOnly" = "TMDB accepted the key. The « Services » row appears on Home.";
+"Settings.TMDBKey.Message.Touch" = "Create a free account on themoviedb.org, then copy the API key or the API read access token from Settings › API and paste it here. With it, Home shows a « Services » row: what Netflix, Prime Video and the others offer in your country, played by Popcorn Time from its own sources. The cast pages need it too.";
+"Settings.TMDBKey.Message.Mac" = "Create a free account on themoviedb.org, then copy the API key or the API read access token from Settings › API and paste it below (⌘V). With it, Home shows a « Services » row: what Netflix, Prime Video and the others offer in your country, played by Popcorn Time from its own sources. The cast pages need it too.";
+"Settings.TMDBKey.Detail.HomeOnly" = "Your own free key, from themoviedb.org › Settings › API. The « Services » row of Home and the cast pages need it.";
+
+/* A cast or crew member's page (their movies and shows, from TMDB) when TMDB did not answer: a short title, one sentence, and « Try Again » under it. */
+"Person.Unanswered" = "TMDB Isn’t Answering";
+"Person.Unanswered.Detail" = "Try again in a moment.";
+"Settings.TMDBKey.Accepted.HomeOnly" = "TMDB accepted the key. The « Services » row appears on Home, and the cast pages open.";
 "Settings.StreamingServices.Message.HomeOnly" = "Each checked service has its card in the « Services » row of Home. The most watched in your country come first.";
 /* The services list of the iPhone and iPad Settings when TMDB did not answer for the country. */
 "Settings.StreamingServices.Failed" = "TMDB did not send the services of this country. Check your connection, then try again.";

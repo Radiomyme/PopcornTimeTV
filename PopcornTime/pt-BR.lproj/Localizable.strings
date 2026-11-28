@@ -867,7 +867,7 @@
 "Settings.Streaming" = "Serviços de streaming";
 "Settings.Streaming.Footer" = "O que cada serviço oferece no seu país vem do JustWatch, por meio do TMDB. Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB. O Popcorn Time reproduz estes títulos a partir das próprias fontes, não destes serviços.";
 "Settings.TMDBKey" = "Chave do TMDB";
-"Settings.TMDBKey.Detail" = "Sua própria chave gratuita, em themoviedb.org › Configurações › API. A fileira “Serviços” do Início e o filtro “Serviço” precisam dela.";
+"Settings.TMDBKey.Detail" = "Sua própria chave gratuita, em themoviedb.org › Configurações › API. A fileira “Serviços” do Início, o filtro “Serviço” e as páginas do elenco precisam dela.";
 "Settings.TMDBKey.Set" = "Definida";
 "Settings.TMDBKey.Missing" = "Nenhuma";
 "Settings.TMDBKey.Placeholder" = "Chave de API ou token de acesso de leitura";
@@ -891,10 +891,14 @@
 "Settings.TMDBKey.Checking" = "Verificando…";
 "Settings.TMDBKey.GetKey" = "Obter uma chave gratuita";
 "Settings.TMDBKey.Hidden" = "Depois de salva, a chave não aparece mais: cole uma nova para substituí-la.";
-"Settings.TMDBKey.Message.Touch" = "Crie uma conta gratuita em themoviedb.org, copie a chave de API ou o token de acesso de leitura em Configurações › API e cole aqui. Com ela, o Início mostra uma fileira “Serviços”: o que Netflix, Prime Video e os outros oferecem no seu país, reproduzido pelo Popcorn Time a partir das próprias fontes.";
-"Settings.TMDBKey.Message.Mac" = "Crie uma conta gratuita em themoviedb.org, copie a chave de API ou o token de acesso de leitura em Configurações › API e cole abaixo (⌘V). Com ela, o Início mostra uma fileira “Serviços”: o que Netflix, Prime Video e os outros oferecem no seu país, reproduzido pelo Popcorn Time a partir das próprias fontes.";
-"Settings.TMDBKey.Detail.HomeOnly" = "Sua própria chave gratuita, em themoviedb.org › Configurações › API. A fileira “Serviços” do Início precisa dela.";
-"Settings.TMDBKey.Accepted.HomeOnly" = "O TMDB aceitou a chave. A fileira “Serviços” aparece no Início.";
+"Settings.TMDBKey.Message.Touch" = "Crie uma conta gratuita em themoviedb.org, copie a chave de API ou o token de acesso de leitura em Configurações › API e cole aqui. Com ela, o Início mostra uma fileira “Serviços”: o que Netflix, Prime Video e os outros oferecem no seu país, reproduzido pelo Popcorn Time a partir das próprias fontes. As páginas do elenco também precisam dela.";
+"Settings.TMDBKey.Message.Mac" = "Crie uma conta gratuita em themoviedb.org, copie a chave de API ou o token de acesso de leitura em Configurações › API e cole abaixo (⌘V). Com ela, o Início mostra uma fileira “Serviços”: o que Netflix, Prime Video e os outros oferecem no seu país, reproduzido pelo Popcorn Time a partir das próprias fontes. As páginas do elenco também precisam dela.";
+"Settings.TMDBKey.Detail.HomeOnly" = "Sua própria chave gratuita, em themoviedb.org › Configurações › API. A fileira “Serviços” do Início e as páginas do elenco precisam dela.";
+
+/* A cast or crew member's page (their movies and shows, from TMDB) when TMDB did not answer: a short title, one sentence, and « Try Again » under it. */
+"Person.Unanswered" = "O TMDB não está respondendo";
+"Person.Unanswered.Detail" = "Tente novamente em instantes.";
+"Settings.TMDBKey.Accepted.HomeOnly" = "O TMDB aceitou a chave. A fileira “Serviços” aparece no Início, e as páginas do elenco se abrem.";
 "Settings.StreamingServices.Message.HomeOnly" = "Cada serviço marcado tem seu cartão na fileira “Serviços” do Início. Os mais assistidos no seu país vêm primeiro.";
 /* The services list of the iPhone and iPad Settings when TMDB did not answer for the country. */
 "Settings.StreamingServices.Failed" = "O TMDB não enviou os serviços deste país. Verifique sua conexão e tente novamente.";
