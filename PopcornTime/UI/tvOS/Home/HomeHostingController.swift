@@ -215,6 +215,7 @@ final class HomeHostingController: UIHostingController<HomeView> {
         actions.chooseSource = { [weak self] item, shelf in self?.open(item, from: shelf, play: false, choosesSource: true) }
         actions.seeAll = { [weak self] shelf in self?.seeAll(shelf) }
         actions.showUsualPage = { [weak self] in self?.showService(nil, fromRow: false) }
+        actions.focusTabBar = { [weak self] in (self?.tabBarController as? TVTabBarController)?.focusSelectedTab() }
         actions.isInWatchlist = { Library.shared.isInWatchlist($0.imdbId) }
         actions.toggleWatchlist = { item in
             if let movie = item.movie {

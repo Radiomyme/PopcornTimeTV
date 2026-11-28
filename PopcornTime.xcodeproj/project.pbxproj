@@ -543,6 +543,7 @@
 		70EBA1D4C0FFEE0000000003 /* TorrentioClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000001 /* TorrentioClient.swift */; };
 		70EBA1D4C0FFEE0000000011 /* Time4PopcornClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000010 /* Time4PopcornClient.swift */; };
 		70EBA1D4C0FFEE0000000012 /* Time4PopcornClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000010 /* Time4PopcornClient.swift */; };
+		70EBA1D4C0FFEE0000000031 /* LaunchIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */; };
 		70EBA1D4C0FFEE0000000021 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000020 /* SceneDelegate.swift */; };
 		711C8171C18C31368497F443 /* NextUp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0C07BEED2EFB88A103D17C /* NextUp.swift */; };
 		71CF26D1F800A74C19F3A95D /* ShowGuideCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ACD6DE5F1EFE9D2E3029B57 /* ShowGuideCache.swift */; };
@@ -1468,6 +1469,7 @@
 		70E165C1159CD4ADC17E23CD /* CatalogGrid.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CatalogGrid.swift; path = PopcornTime/UI/iOS/CatalogGrid.swift; sourceTree = SOURCE_ROOT; };
 		70EBA1D4C0FFEE0000000001 /* TorrentioClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TorrentioClient.swift; path = PopcornKit/Managers/Providers/TorrentioClient.swift; sourceTree = SOURCE_ROOT; };
 		70EBA1D4C0FFEE0000000010 /* Time4PopcornClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Time4PopcornClient.swift; path = PopcornKit/Managers/Providers/Time4PopcornClient.swift; sourceTree = SOURCE_ROOT; };
+		70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntro.swift; sourceTree = "<group>"; };
 		70EBA1D4C0FFEE0000000020 /* SceneDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		710A72E36F872A00A95B57B8 /* GlassRemoteImage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GlassRemoteImage.swift; sourceTree = "<group>"; };
 		717C3E1EA14F4FC413918108 /* AppLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppLink.swift; path = PopcornTime/UI/iOS/AppLink.swift; sourceTree = SOURCE_ROOT; };
@@ -2344,6 +2346,7 @@
 				4DBCCEFD1E68220D0066F1A7 /* Launch Screen.storyboard */,
 				4D990E451DC4F0F1005CDE34 /* AppDelegate.swift */,
 				70EBA1D4C0FFEE0000000020 /* SceneDelegate.swift */,
+				70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */,
 				D4515989CCCD0F6AC1F4EE9C /* GCDWebServerLogging.swift */,
 				3884B0654D70EEF22BEF27E3 /* TopShelfReloader.swift */,
 			);
@@ -3686,6 +3689,7 @@
 				4DE6FDF21F0823C400A7F274 /* UITableView+FocusedCellIndexPath.swift in Sources */,
 				4D990E471DC4F0F1005CDE34 /* AppDelegate.swift in Sources */,
 				70EBA1D4C0FFEE0000000021 /* SceneDelegate.swift in Sources */,
+				70EBA1D4C0FFEE0000000031 /* LaunchIntro.swift in Sources */,
 				4DCCBA5B1DC50D780046C755 /* UIColor+Extension.swift in Sources */,
 				4DAFAA361E0AF4DE00AE0F9A /* AudioViewController.swift in Sources */,
 				4D0F9E3D1E705AA100860852 /* UICollectionViewCell+ReactiveCell.swift in Sources */,

@@ -64,6 +64,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             window.makeKeyAndVisible()
             installInterface(in: window, launchURL: launchURL, animated: false)
         }
+        // The opening titles, over the app being built under them; never
+        // for a launch to open a link.
+        if launchURL == nil { LaunchIntro.play(over: window) }
     }
 
     /// The tab bar from the storyboard, then what a launch shows over it.
