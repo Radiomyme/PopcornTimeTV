@@ -787,6 +787,9 @@ final class MacPlayerController: ObservableObject {
     /// failure during the hold recovers — or hands VLC — instead of the reset
     /// `currentTime()` (both routes).
     private var heldSeek = HeldSeekWatch()
+    /// Remux path: AVPlayer scanning the I-frame stream — its playhead is not
+    /// a seek target (`scanAwarePlayhead`).
+    private var trickPlayScan = TrickPlayScanWatch()
     /// Remux path: the pace of the remux frontier toward that held target
     /// while the user wants playback — a target it can't reach soon goes to
     /// VLC at once (`checkFarSeekTarget`).
@@ -1848,6 +1851,13 @@ final class MacPlayerController: ObservableObject {
             let ended = note.object as AnyObject?
             MainActor.assumeIsolated {
                 guard let self = self, let item = self.player?.currentItem, ended === item, !self.starvation.isRecovering else { return }
+                // Not a scan run past the remux frontier to the item's end
+                // (`TrickPlayScanWatch.isFileEnd`).
+                guard TrickPlayScanWatch.isFileEnd(isRemux: !self.isDirectPlayback,
+                                                   isEndConverted: self.remux?.isEndConverted == true) else {
+                    print("[UpNext] Mac native player: an end of the item ignored — the film's end isn't converted yet (a scan past the remux frontier)")
+                    return
+                }
                 self.tellUpNextTheEnd("the item played to its end")
             }
         })
@@ -1911,7 +1921,16 @@ final class MacPlayerController: ObservableObject {
     /// (`HeldSeekWatch`: `currentTime()` far from the last played position).
     private func noteHeldSeek(isJump: Bool) {
         guard isItemHealthy, let player = player else { return }
-        heldSeek.note(wanted: player.currentTime().seconds, played: playedPosition.lastPlayedTime, isJump: isJump)
+        heldSeek.note(wanted: scanAwarePlayhead(player), played: playedPosition.lastPlayedTime, isJump: isJump)
+    }
+
+    /// `currentTime()`, except while AVPlayer scans the remux's I-frame
+    /// stream (J / L past 2×): the position from before the scan — a scan is
+    /// no seek (`TrickPlayScanWatch`). The direct route is unchanged.
+    private func scanAwarePlayhead(_ player: AVPlayer) -> Double? {
+        let time = player.currentTime().seconds
+        guard !isDirectPlayback else { return time }
+        return trickPlayScan.wanted(time, rate: player.rate, played: playedPosition.lastPlayedTime)
     }
 
     /// Remux path, 1 Hz (right after `noteHeldSeek`): the user's seek target
@@ -2426,7 +2445,7 @@ final class MacPlayerController: ObservableObject {
         } else if isResumingNatively, player == nil || awaitingStartSeek, let target = remux.resumeTargetSeconds {
             time = target
         } else {
-            time = player?.currentTime().seconds
+            time = player.flatMap { scanAwarePlayhead($0) }
         }
         let wanted = time.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         remux.updatePlaybackPositions(played: playedPosition.lastPlayedTime, wanted: wanted)
