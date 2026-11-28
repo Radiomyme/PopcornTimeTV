@@ -32,7 +32,7 @@ final class MatroskaChaptersTests: XCTestCase {
         return bytes
     }
 
-    private static func atom(_ start: Double, _ end: Double? = nil, titles: [String], hidden: Bool = false,
+    static func atom(_ start: Double, _ end: Double? = nil, titles: [String], hidden: Bool = false,
                              children: [[UInt8]] = []) -> [UInt8] {
         var body = el([0x73, 0xC4], uint(UInt64(start * 1000) + 1))                       // ChapterUID
         body += el([0x91], uint(UInt64(start * 1_000_000_000)))                            // ChapterTimeStart (ns)
@@ -45,20 +45,20 @@ final class MatroskaChaptersTests: XCTestCase {
         return el([0xB6], body)
     }
 
-    private static func edition(_ atoms: [[UInt8]], isDefault: Bool = false, ordered: Bool = false) -> [UInt8] {
+    static func edition(_ atoms: [[UInt8]], isDefault: Bool = false, ordered: Bool = false) -> [UInt8] {
         var body: [UInt8] = []
         if isDefault { body += el([0x45, 0xDB], [1]) }
         if ordered { body += el([0x45, 0xDD], [1]) }
         return el([0x45, 0xB9], body + atoms.flatMap { $0 })
     }
 
-    private static func chapters(_ editions: [[UInt8]]) -> [UInt8] {
+    static func chapters(_ editions: [[UInt8]]) -> [UInt8] {
         el([0x10, 0x43, 0xA7, 0x70], editions.flatMap { $0 })
     }
 
     /// EBML header, Segment (unknown size), [SeekHead], Info (duration), Tracks (one video
     /// track), `between`, a Cluster, `tail`.
-    private static func file(between: [UInt8], tail: [UInt8] = [], seekToTail: Bool = false) -> [UInt8] {
+    static func file(between: [UInt8], tail: [UInt8] = [], seekToTail: Bool = false) -> [UInt8] {
         let header = el([0x1A, 0x45, 0xDF, 0xA3], el([0x42, 0x82], Array("matroska".utf8)))
         var info = el([0x2A, 0xD7, 0xB1], uint(1_000_000))
         info += el([0x44, 0x89], withUnsafeBytes(of: (2_640_000.0).bitPattern.bigEndian, Array.init))   // Duration: 2640 s in 1 ms ticks
@@ -101,7 +101,7 @@ final class MatroskaChaptersTests: XCTestCase {
         return demuxer.loadChapters()
     }
 
-    private static let episode = chapters([edition([
+    static let episode = chapters([edition([
         atom(0, 45, titles: ["Recap", "Résumé"]),
         atom(45, 135, titles: ["Intro"]),
         atom(135, titles: ["Chapter 1"], children: [atom(600, titles: ["Nested"])]),

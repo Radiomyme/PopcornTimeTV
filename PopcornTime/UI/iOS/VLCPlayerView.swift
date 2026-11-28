@@ -1463,7 +1463,10 @@ final class VLCPlayerViewController: UIViewController, VLCMediaPlayerDelegate, U
     /// from VLC's time changes, and at the user's pause. Not while a resume
     /// is on its way (VLC's clock is not the resume point then).
     private func tickUpNext(isPlaying: Bool) {
-        guard !isClosing, resumeWait == nil, let position = playheadSeconds else { return }
+        guard !isClosing else { return }
+        // A resume on its way: VLC's clock is not the picture's — no skip button.
+        guard resumeWait == nil else { return SkipMarkerWatch.current?.hold() ?? () }
+        guard let position = playheadSeconds else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard !isPlaying || now - upNextTickedAt >= 1 else { return }
         upNextTickedAt = now

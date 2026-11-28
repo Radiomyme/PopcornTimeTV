@@ -1866,8 +1866,13 @@ final class MacPlayerController: ObservableObject {
         guard !stopped, vlcURL == nil, player != nil, let position = lastKnownTime else { return }
         var duration = lastKnownDuration
         if duration == nil, !isDirectPlayback, let total = remux?.session?.totalDurationSeconds, total > 0 { duration = total }
-        // « Skip Intro »: the same clock.
-        skipWatch?.tick(position: position, duration: duration)
+        // « Skip Intro »: the same clock; no button while a native resume
+        // or a jump of the conversion is waited for.
+        if isResumingNatively || remux?.isJumpWaiting == true {
+            skipWatch?.hold()
+        } else {
+            skipWatch?.tick(position: position, duration: duration)
+        }
         guard let upNext else { return }
         upNext.tick(position: position, duration: duration, isPlaying: playIntent.wantsPlayback)
     }

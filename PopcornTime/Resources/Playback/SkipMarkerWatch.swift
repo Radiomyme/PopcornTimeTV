@@ -16,6 +16,7 @@ import PopcornKit
 //   let skip = SkipMarkerWatch.watch(for: localFile, media: media)
 //   skip.attach { seconds in /* seek the player there */ }   // the player that plays now
 //   skip.tick(position: s, duration: d)    // its 1 Hz clock (seconds of the file)
+//   skip.hold()                            // instead, during a resume's / a jump's wait
 //   skip.active                            // @Published: the part to offer skipping (nil: none)
 //   skip.skip()                            // the button: jumps to its end
 //
@@ -44,6 +45,9 @@ final class SkipMarkerWatch: ObservableObject {
     /// offered again while playback is inside it.
     private var dismissed: SkipMarker?
     private let queue = DispatchQueue(label: "PopcornTime.SkipMarkerWatch", qos: .utility)
+
+    /// The « next episode » card is on screen (the tests replace it).
+    static var isUpNextCardUp: () -> Bool = { UpNextSession.current?.card != nil }
 
     /// A Matroska file still downloading: its chapters are asked again this often…
     static let retryInterval: TimeInterval = 10
@@ -83,17 +87,31 @@ final class SkipMarkerWatch: ObservableObject {
             self.duration = duration
             if markers.duration == nil, !markers.isEmpty { markers = markers.with(duration: duration) }
         }
-        var offer = markers.skip(at: position)
-        if offer == nil { dismissed = nil }
-        if offer != nil, offer == dismissed { offer = nil }
-        if offer != active {
-            active = offer
-            if let offer = offer, loggedOffers.insert(offer.logDescription).inserted {
-                print("[Skip] button: \(offer.logDescription)")
-            }
-        }
+        let part = markers.skip(at: position)
+        // Playback left the part put away: its button may come back later.
+        if part != dismissed { dismissed = nil }
+        var offer = part == dismissed ? nil : part
+        // Never with the « next episode » card: they share a place.
+        if offer != nil, Self.isUpNextCardUp() { offer = nil }
+        show(offer)
         if let credits = markers.creditsStart {
             UpNextSession.current?.useCredits(at: credits)
+        }
+    }
+
+    /// No button for now: a resume or a jump is on its way, the item is
+    /// being replaced (the position is not the picture's). The next `tick`
+    /// decides again.
+    func hold() {
+        guard !isStopped else { return }
+        show(nil)
+    }
+
+    private func show(_ offer: SkipMarker?) {
+        guard offer != active else { return }
+        active = offer
+        if let offer = offer, loggedOffers.insert(offer.logDescription).inserted {
+            print("[Skip] button: \(offer.logDescription)")
         }
     }
 
@@ -113,6 +131,14 @@ final class SkipMarkerWatch: ObservableObject {
         active = nil
     }
 
+    /// The player screen of `file` went away: its watch stops (not the one
+    /// of a file played since, as the next episode).
+    static func stop(file: URL) {
+        guard let current = current,
+              current.file.standardizedFileURL.path == file.standardizedFileURL.path else { return }
+        current.stop()
+    }
+
     /// The playback is over: nothing more is read.
     func stop() {
         isStopped = true
@@ -128,30 +154,36 @@ final class SkipMarkerWatch: ObservableObject {
         if BoundedStorageUX.isMatroska(file) {
             queue.async { [weak self] in
                 let result = SkipMarkerWatch.matroskaChapters(file)
-                DispatchQueue.main.async { self?.matroskaRead(result) }
+                DispatchQueue.main.async { self?.chaptersRead(result, origin: "Matroska chapters") }
             }
-        } else if ["mp4", "m4v", "mov"].contains(file.pathExtension.lowercased()) {
+        } else if Self.isMP4(file) {
             Task { [weak self] in
-                let chapters = await SkipMarkerWatch.assetChapters(file)
-                self?.adopt(chapters: chapters, duration: nil, origin: "MP4 chapters")
+                let result = await SkipMarkerWatch.assetChapters(file)
+                self?.chaptersRead(result, origin: "MP4 chapters")
             }
         } else {
             askProviders()
         }
     }
 
-    private enum MatroskaRead {
+    /// An MP4 / M4V / MOV: AVFoundation reads its chapter track.
+    nonisolated static func isMP4(_ file: URL) -> Bool {
+        ["mp4", "m4v", "mov"].contains(file.pathExtension.lowercased())
+    }
+
+    enum ChapterRead: Equatable {
         case chapters([PlaybackChapter], duration: TimeInterval?)
+        /// Not downloaded yet (a Matroska element, an MP4's movie box at its end): asked again.
         case notYet
         case none(String)
     }
 
-    private func matroskaRead(_ result: MatroskaRead) {
+    private func chaptersRead(_ result: ChapterRead, origin: String) {
         guard !isStopped else { return }
         attempts += 1
         switch result {
         case .chapters(let chapters, let duration):
-            adopt(chapters: chapters, duration: duration, origin: "Matroska chapters")
+            adopt(chapters: chapters, duration: duration, origin: origin)
         case .notYet where attempts < Self.maxAttempts:
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryInterval) { [weak self] in
                 guard let self = self, !self.isStopped else { return }
@@ -207,7 +239,7 @@ final class SkipMarkerWatch: ObservableObject {
 
     // MARK: Readers (background)
 
-    nonisolated private static func matroskaChapters(_ file: URL) -> MatroskaRead {
+    nonisolated private static func matroskaChapters(_ file: URL) -> ChapterRead {
         guard file.isFileURL, let handle = try? FileHandle(forReadingFrom: file) else { return .notYet }
         defer { try? handle.close() }
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.uint64Value ?? 0
@@ -225,11 +257,16 @@ final class SkipMarkerWatch: ObservableObject {
         }
     }
 
-    /// The chapter track of an MP4 / MOV (the user's languages first).
-    nonisolated private static func assetChapters(_ file: URL) async -> [PlaybackChapter] {
+    /// The chapter track of an MP4 / MOV (the user's languages first, else
+    /// the track's first language), with the file's length. A file whose
+    /// movie box is not downloaded yet does not load: `.notYet`.
+    nonisolated static func assetChapters(_ file: URL) async -> ChapterRead {
+        guard FileManager.default.fileExists(atPath: file.path) else { return .notYet }
         let asset = AVURLAsset(url: file)
-        guard let groups = try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: Locale.preferredLanguages) else {
-            return []
+        guard let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds > 0 else { return .notYet }
+        var groups = (try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: Locale.preferredLanguages)) ?? []
+        if groups.isEmpty, let locale = try? await asset.load(.availableChapterLocales).first {
+            groups = (try? await asset.loadChapterMetadataGroups(withTitleLocale: locale, containingItemsWithCommonKeys: [])) ?? []
         }
         var chapters: [PlaybackChapter] = []
         for group in groups {
@@ -240,7 +277,7 @@ final class SkipMarkerWatch: ObservableObject {
             let end = range.duration.isNumeric ? (range.start + range.duration).seconds : nil
             chapters.append(PlaybackChapter(title: title ?? nil, start: range.start.seconds, end: end))
         }
-        return chapters
+        return .chapters(chapters, duration: duration.seconds)
     }
 }
 

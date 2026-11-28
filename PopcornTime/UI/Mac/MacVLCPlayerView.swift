@@ -848,7 +848,9 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// stopped by itself near the end (not an error part-way, not while a
     /// resume is on its way).
     private func tickUpNext() {
-        guard !isStopped, resumeWait == nil, didReachPlayingWithTracks else { return }
+        guard !isStopped, didReachPlayingWithTracks else { return }
+        // A resume on its way: VLC's clock is not the picture's — no skip button.
+        guard resumeWait == nil else { return SkipMarkerWatch.current?.hold() ?? () }
         // « Skip Intro »: the sheet's watch of this file (`MacPlayerController.skipWatch`), jumped by VLC now.
         if let skip = SkipMarkerWatch.current, player.state == .playing || player.state == .paused,
            let position = playheadSeconds {

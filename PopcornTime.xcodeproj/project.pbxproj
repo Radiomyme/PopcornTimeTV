@@ -52,6 +52,7 @@
 		0C9807029D6F4527E5D6852A /* SubtitleAutoSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A42843DC9432C453D7F012D /* SubtitleAutoSyncTests.swift */; };
 		0CC543B53F4B5F0B38C2BF32 /* ResumeProgressText.swift in Sources */ = {isa = PBXBuildFile; fileRef = C67954FB01E96E1514859F96 /* ResumeProgressText.swift */; };
 		0CE46E36F907D8AB822A367C /* MPMediaItemProperty+Extension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D15C7E81EF1D81600953E45 /* MPMediaItemProperty+Extension.swift */; };
+		0CF6F1D9B8ABA0C49F04D45B /* SkipMarkerWatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CE62C8B65B8F442C7FB2E16 /* SkipMarkerWatchTests.swift */; };
 		0D11BB686E67C27AB2F0FA68 /* Movie.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0F9D1C1E6F298000860852 /* Movie.swift */; };
 		0D1D4FC3FED319484AC65A82 /* String+Localized.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EC80D936120986C06A00498 /* String+Localized.swift */; };
 		0D4C7FB7179B8942DE7FEE6F /* MediaDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63EA10BA5CEAAC75379E9758 /* MediaDetailView.swift */; };
@@ -1509,6 +1510,7 @@
 		9ACD6DE5F1EFE9D2E3029B57 /* ShowGuideCache.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShowGuideCache.swift; path = PopcornKit/Managers/Library/ShowGuideCache.swift; sourceTree = SOURCE_ROOT; };
 		9BE5BFCBA81147DB47DA6959 /* LastPosterWatch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LastPosterWatch.swift; path = PopcornKit/Managers/Catalog/LastPosterWatch.swift; sourceTree = SOURCE_ROOT; };
 		9CBE3EF1544D90CC31E6E755 /* fr */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/tvOS.strings; sourceTree = "<group>"; };
+		9CE62C8B65B8F442C7FB2E16 /* SkipMarkerWatchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SkipMarkerWatchTests.swift; path = PopcornTimeTests/Playback/SkipMarkerWatchTests.swift; sourceTree = SOURCE_ROOT; };
 		9E885FEA66D824D26E29C632 /* MatroskaChaptersTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MatroskaChaptersTests.swift; path = PopcornTimeTests/Remux/MatroskaChaptersTests.swift; sourceTree = SOURCE_ROOT; };
 		9EB0E224CCA02949A135419E /* RemuxSessionTestCase.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemuxSessionTestCase.swift; path = PopcornTimeTests/Remux/RemuxSessionTestCase.swift; sourceTree = SOURCE_ROOT; };
 		9F31CD6A4DF0AA4FFAD2ED43 /* BoundedTTLCache.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoundedTTLCache.swift; path = PopcornKit/Managers/Providers/BoundedTTLCache.swift; sourceTree = SOURCE_ROOT; };
@@ -1822,6 +1824,7 @@
 				181096EF142A7F1944C146BD /* JumpWaitProgressTests.swift */,
 				A93BBE6406A4D0F75B451917 /* VLCPlayPauseGateTests.swift */,
 				AF45E6EFAA63FCAA4A0241BE /* IntroMarkersTests.swift */,
+				9CE62C8B65B8F442C7FB2E16 /* SkipMarkerWatchTests.swift */,
 			);
 			name = Playback;
 			sourceTree = "<group>";
@@ -3626,6 +3629,7 @@
 				7D27B093EA54EA67B508F1E8 /* SkipMarkerWatch.swift in Sources */,
 				F4E75FF173F7031B1E444FC3 /* IntroMarkersTests.swift in Sources */,
 				29B961C9367A439A93DF9068 /* MatroskaChaptersTests.swift in Sources */,
+				0CF6F1D9B8ABA0C49F04D45B /* SkipMarkerWatchTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
