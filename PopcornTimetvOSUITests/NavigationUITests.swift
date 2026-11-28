@@ -1217,24 +1217,19 @@ final class NavigationUITests: XCTestCase {
         return layout
     }
 
-    /// On the first screen of a tab other than Home, Menu goes to Home (at
-    /// once, or after a first press that gives the focus to the tab bar)
-    /// with the focus in Home, not in the tab bar, and the app stays; Menu
-    /// on Home then leaves the app.
+    /// On the first screen of a tab other than Home, Menu goes to Home with
+    /// the focus on Home's tab, and the app stays; Menu there then leaves
+    /// the app.
     private func expectMenuGoesHomeThenLeavesTheApp(_ screen: String) {
+        // One press: Home, the focus on its tab (Netflix, Disney+).
         remote.press(.menu)
         pause(1.5)
         XCTAssertEqual(app.state, .runningForeground, "\(screen): Menu left the app instead of going to Home")
-        if selectedTab != "home" {
-            XCTAssertTrue(tabBarHasFocus, "\(screen): Menu neither went to Home nor moved the focus to the tab bar")
-            remote.press(.menu)
-            pause(1.5)
-            XCTAssertEqual(app.state, .runningForeground, "\(screen): Menu on the tab bar left the app instead of going to Home")
-        }
         XCTAssertEqual(selectedTab, "home", "\(screen): Menu did not go to Home")
-        XCTAssertFalse(tabBarHasFocus, "\(screen): the focus stayed in the tab bar after going to Home: \(focusedLabel)")
+        XCTAssertTrue(tabBarHasFocus, "\(screen): the focus is not on Home's tab after going to Home: \(focusedLabel)")
+        // The next one leaves the app.
         remote.press(.menu)
-        XCTAssertTrue(waitUntilLeft(), "\(screen): Menu on Home must go to the Home screen")
+        XCTAssertTrue(waitUntilLeft(), "\(screen): Menu on Home's tab must go to the Home screen")
     }
 
     /// The app left the foreground (Menu at the root: the Home screen). The
