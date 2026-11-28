@@ -47,7 +47,8 @@ import PopcornKit
 /// - `-PTDebugOpenMovie <IMDb id>` / `-PTDebugOpenShow <IMDb id>`: push that
 ///   title's page at launch (never plays anything);
 /// - `-PTDebugOpenRoute <movie|show>:<IMDb id>`: the same page through a
-///   `MacRoute` (the hook the Home of stage 2 uses);
+///   `MacRoute` (the hook the Home of stage 2 uses); `person:<IMDb id>:<name>`
+///   opens a cast member's page;
 /// - `-PTDebugTour <steps>`: a comma-separated script run on the window's
 ///   `MacNavigator` once the above are done (`runTour`): a section's name
 ///   selects it; `wait:<seconds>`; `scroll:<n|last>` puts the grid's n-th poster
@@ -184,13 +185,15 @@ enum MacDebugHooks {
                               searchShows: { _, completion in completion(nil, offline, false) })
     }
 
-    /// `-PTDebugOpenRoute <movie|show>:<IMDb id>`.
+    /// `-PTDebugOpenRoute <movie|show>:<IMDb id>`, or
+    /// `person:<IMDb id>:<name>` (a cast member's page, `MacPersonGridView`).
     static var route: MacRoute? {
-        guard let parts = defaults.string(forKey: "PTDebugOpenRoute")?.split(separator: ":").map(String.init),
-              parts.count == 2 else { return nil }
+        guard let parts = defaults.string(forKey: "PTDebugOpenRoute")?.split(separator: ":", maxSplits: 2).map(String.init),
+              parts.count >= 2 else { return nil }
         switch parts[0] {
-        case "movie": return .movie(id: parts[1], title: parts[1])
-        case "show": return .show(id: parts[1], title: parts[1])
+        case "movie" where parts.count == 2: return .movie(id: parts[1], title: parts[1])
+        case "show" where parts.count == 2: return .show(id: parts[1], title: parts[1])
+        case "person" where parts.count == 3: return .person(name: parts[2], imdbId: parts[1], tmdbId: 0)
         default: return nil
         }
     }
