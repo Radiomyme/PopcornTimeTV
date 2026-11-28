@@ -146,8 +146,9 @@ struct MacGlassEpisodesSection: View {
         Button { actions.playEpisode(episode.id) } label: {
             Label("Play", systemImage: "play.fill")
         }
+        // « Choose Source »: the sheet Play's menu opens, for this episode.
         Button { page.chooseEpisodeQuality(episode.id) } label: {
-            Label("Choose Quality…", systemImage: "slider.horizontal.3")
+            Label("Sources.Choose", systemImage: "list.bullet")
         }
         Divider()
         Button { actions.toggleEpisodeWatched(episode.id) } label: {

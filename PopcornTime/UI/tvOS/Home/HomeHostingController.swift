@@ -212,6 +212,7 @@ final class HomeHostingController: UIHostingController<HomeView> {
         var actions = HomeActions()
         actions.open = { [weak self] item, shelf in self?.open(item, from: shelf, play: false) }
         actions.play = { [weak self] item, shelf in self?.open(item, from: shelf, play: true) }
+        actions.chooseSource = { [weak self] item, shelf in self?.open(item, from: shelf, play: false, choosesSource: true) }
         actions.seeAll = { [weak self] shelf in self?.seeAll(shelf) }
         actions.showUsualPage = { [weak self] in self?.showService(nil, fromRow: false) }
         actions.isInWatchlist = { Library.shared.isInWatchlist($0.imdbId) }
@@ -248,7 +249,9 @@ final class HomeHostingController: UIHostingController<HomeView> {
     /// poster. `play`: the page then starts its playback (the detail page's
     /// own entry point: a resume card continues where the library says, an
     /// episode's card plays that episode).
-    private func open(_ item: HomeItem, from shelf: String?, play: Bool) {
+    /// `choosesSource`: the page then opens its « Choose Source » chooser
+    /// (a resume card's menu: what Select resumes, from another release).
+    private func open(_ item: HomeItem, from shelf: String?, play: Bool, choosesSource: Bool = false) {
         // A card of the « Services » row filters the page.
         if HomeServiceCard.isServiceCard(item) { return showService(HomeServiceCard.serviceId(of: item)) }
         guard let navigationController, let media = item.media else { return }
@@ -266,7 +269,7 @@ final class HomeHostingController: UIHostingController<HomeView> {
         // The card's formats: its page opens with them, and keeps them.
         if item.kind == .movie { GlassDetailSeed.note(badges: GlassBadgeMerge.badges(of: item), of: item.imdbId) }
         MainViewController.showDetail(of: media, on: navigationController, autoPlay: autoPlay,
-                                      season: episode?.season, episode: episode?.number)
+                                      season: episode?.season, episode: episode?.number, choosesSource: choosesSource)
     }
 
     /// The page filtered on a service (nil: the usual page). The page's own
@@ -303,6 +306,7 @@ final class HomeHostingController: UIHostingController<HomeView> {
             self?.open(item, from: shelf.id, play: shelf.id == HomeShelfID.continueWatching)
         }
         cards.play = { [weak self] item, shelf in self?.open(item, from: shelf.id, play: true) }
+        cards.chooseSource = { [weak self] item, shelf in self?.open(item, from: shelf.id, play: false, choosesSource: true) }
         cards.isInWatchlist = actions.isInWatchlist
         cards.toggleWatchlist = actions.toggleWatchlist
         cards.isWatched = actions.isWatched

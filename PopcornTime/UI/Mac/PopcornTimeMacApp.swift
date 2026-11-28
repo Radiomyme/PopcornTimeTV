@@ -79,6 +79,7 @@ enum MacAppLaunch {
         // session and the download directory, before anything uses them.
         BoundedStorageDebugHooks.prepareAtLaunch()
         MacKeyWindowTrace.installIfRequested()
+        SourceChoiceDebug.seedIfAsked()
         // A verification run's log goes to a file and the run is often
         // ended by a signal: every line is written as it is printed.
         if MacDebugHooks.isActive {

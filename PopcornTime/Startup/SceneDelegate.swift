@@ -225,6 +225,7 @@ private enum DebugLaunchHooks {
     static func prepare() {
         inject(progress: "PTDebugMovieProgress", into: "\(Trakt.MediaType.movies.rawValue)Progress")
         inject(progress: "PTDebugEpisodeProgress", into: "\(Trakt.MediaType.episodes.rawValue)Progress")
+        SourceChoiceDebug.seedIfAsked()
         tamperWithDetails()
     }
 
@@ -397,6 +398,7 @@ private enum DebugLaunchHooks {
                 MainViewController.showDetail(of: media, on: navigationController, autoPlay: false)
                 runPageHooks(in: navigationController)
                 if focusContent { focusPage(in: navigationController, of: tabBarController) }
+                if defaults.bool(forKey: "PTDebugChooseSource") { chooseQuality(in: navigationController, source: true) }
                 guard let reopen = defaults.string(forKey: "PTDebugReopenAfter").flatMap(Double.init) else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + reopen) {
                     navigationController.popToRootViewController(animated: false)
@@ -528,18 +530,24 @@ private enum DebugLaunchHooks {
             runPageHooks(in: navigationController)
             if focus { focusPage(in: navigationController, of: tabBarController) }
             if UserDefaults.standard.bool(forKey: "PTDebugQualityPicker") { chooseQuality(in: navigationController) }
+            if UserDefaults.standard.bool(forKey: "PTDebugChooseSource") { chooseQuality(in: navigationController, source: true) }
         }
     }
 
     /// `-PTDebugQualityPicker`: once the page is up (checked twice a second
     /// for 40 s), its quality chooser 3 s later. A pick only logs.
-    private static func chooseQuality(in navigationController: UINavigationController, attempt: Int = 0) {
+    /// `source`: `-PTDebugChooseSource`, the « Choose Source » chooser
+    /// (`SourceChoice`) once the page's sources are in.
+    private static func chooseQuality(in navigationController: UINavigationController, source: Bool = false, attempt: Int = 0) {
         guard attempt < 80 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            guard let page = navigationController.topViewController as? GlassDetailHostingController else {
-                return chooseQuality(in: navigationController, attempt: attempt + 1)
+            guard let page = navigationController.topViewController as? GlassDetailHostingController,
+                  !source || page.debugSourcesAreIn else {
+                return chooseQuality(in: navigationController, source: source, attempt: attempt + 1)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { page.debugChooseQuality() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if source { page.debugChooseSource() } else { page.debugChooseQuality() }
+            }
         }
     }
 

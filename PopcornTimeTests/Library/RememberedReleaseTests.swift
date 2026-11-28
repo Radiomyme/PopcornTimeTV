@@ -282,6 +282,122 @@ final class RememberedReleaseTests: CheckedTestCase {
         check(!library.forgetRelease(e3, sourceKey: hashKey), "nothing left to forget")
     }
 
+    // MARK: « Choose Source » (5.5.2)
+
+    /// The device report of 2026-11-28: once a release was played, « Resume » relaunched it
+    /// ("[UpNext] resume … rule=sameRelease") and nothing led to another one (the user wanted a
+    /// 2160p HEVC DD+ Atmos release instead). « Choose Source » (SourceChoice): offered while a
+    /// release replays without asking; the chooser marks it (and lists it when the sources no
+    /// longer do); a pick plays from the saved position, decided; its saves make it the next
+    /// « Resume ». A plain « Resume » is unchanged.
+    func testChooseSourceOverTheRememberedRelease() {
+        let clock = F.Clock("2026-11-28T10:00:00Z")
+        let library = self.library(clock: clock)
+        let movie = Movie(title: "The Super Mario Galaxy Movie", id: "tt28650488")
+        let dvKey = String(repeating: "a", count: 40), atmosKey = String(repeating: "c", count: 40)
+        let dvLink = "magnet:?xt=urn:btih:\(dvKey)&dn=Movie.2026.2160p.H265.HDR.DV.AC3-GRP.mkv"
+            + (1...6).map { "&tr=udp%3A%2F%2Ftracker\($0).example%3A1337" }.joined()
+        let dv = Torrent(url: dvLink, quality: "2160p DV HDR HEVC DD — Torrentio", seeds: 40, size: "4.3 GB")
+        let atmos = Torrent(url: "magnet:?xt=urn:btih:\(atmosKey)&dn=Movie.2026.2160p.HEVC.DDP5.1.Atmos-ABC.mkv",
+                            quality: "2160p HEVC DD+ Atmos — ThePirateBay", seeds: 25, size: "9.8 GB")
+        let lighter = Torrent(url: "magnet:?xt=urn:btih:\(String(repeating: "e", count: 40))&dn=Movie.2026.1080p.WEB.H264-XYZ.mkv",
+                              quality: "1080p — YTS", seeds: 300, size: "2.1 GB")
+
+        // Nothing played yet: nothing replays without asking, no « Choose Source » beside Play.
+        eq(SourceChoice.remembered(for: movie.id, library: library, capabilities: .everything)?.rule, nil, "nothing remembered")
+        eq(SourceChoice.releases(listed: [atmos, dv], remembered: nil).map(\.url), [atmos.url, dv.url], "the list as it is")
+        check(SourceChoice.plan(picked: atmos, remembered: nil, savedProgress: 0).start == 0, "from the beginning")
+
+        // The DV release played up to 2 %: « Resume » replays it, the page offers « Choose Source ».
+        PlaybackReleaseRegistry.note(dv, for: movie.id, at: clock.now)
+        library.setProgress(0.02, id: movie.id, list: .movies, details: PlaybackDetails(media: movie, position: 174, duration: 8400))
+        PlaybackReleaseRegistry.forget(movie.id)
+        clock.advance(26 * 3600)
+        guard let remembered = SourceChoice.remembered(for: movie.id, library: library, capabilities: .everything) else {
+            return check(false, "the DV release is remembered")
+        }
+        eq(remembered.rule, .sameRelease, "« Resume »: the same release")
+        eq(UpNextResume.choice(mediaID: movie.id, library: library, now: clock.now, capabilities: .everything)?.release.sourceKey, dvKey,
+           "a plain « Resume » is unchanged: the DV release")
+        check(remembered.torrent.url != dv.url, "the remembered link is the short copy", remembered.torrent.url)
+        check(SourceChoice.isRemembered(dv, remembered), "the listed DV release is the remembered one (same info-hash)")
+        check(!SourceChoice.isRemembered(atmos, remembered), "the Atmos release is not")
+
+        // The chooser: the remembered one marked, listed once; added when the sources no longer list it.
+        eq(SourceChoice.releases(listed: [atmos, dv, lighter], remembered: remembered).count, 3, "listed: not twice")
+        eq(SourceChoice.releases(listed: [atmos, lighter], remembered: remembered).map { MagnetLink.sourceKey(of: $0.url) },
+           [atmosKey, MagnetLink.sourceKey(of: lighter.url), dvKey], "not listed today: added")
+        eq(SourceChoice.releases(listed: [atmos, lighter], remembered: remembered, excluded: [dvKey]).count, 2,
+           "it did not answer this session: not added back")
+        check(dv.tvChooserLabel(recommended: false, current: true).hasPrefix("✓ "), "the Apple TV row: a check mark")
+        check(!atmos.tvChooserLabel(recommended: false).hasPrefix("✓"), "no mark on the others")
+        // The copy added has no swarm count (no source lists it today): its row says none, not
+        // « 0 sources », which read as a dead release.
+        guard let added = SourceChoice.releases(listed: [atmos, lighter], remembered: remembered).last else {
+            return check(false, "the remembered release is added")
+        }
+        check(SourceChoice.seedsUnknown(added, remembered), "the added copy: seeds unknown")
+        check(!SourceChoice.seedsUnknown(dv, remembered), "the listed DV release: its own count")
+        check(!SourceChoice.seedsUnknown(atmos, remembered) && !SourceChoice.seedsUnknown(added, nil), "nothing else")
+        let zeroSeeds = String(format: NSLocalizedString("Sources.Seeds", value: "%lld seeds", comment: ""), 0)
+        let addedRow = added.tvChooserLabel(recommended: false, current: true, seedsKnown: false)
+        check(addedRow.hasPrefix("✓ ") && !addedRow.contains(zeroSeeds) && addedRow.contains("2160p DV HDR HEVC DD"),
+              "the Apple TV row of the added copy: no « 0 sources »", addedRow)
+        check(added.tvChooserLabel(recommended: false, current: true).contains(zeroSeeds), "(the count it had)")
+
+        // A pick: from the saved position, decided; the remembered one again is « Resume » itself.
+        let picked = SourceChoice.plan(picked: atmos, remembered: remembered, savedProgress: 0.02)
+        eq(picked, SourceChoice.Plan(url: atmos.url, start: 0.02, replaysRemembered: false), "the Atmos release at 2 %, decided")
+        eq(SourceChoice.plan(picked: dv, remembered: remembered, savedProgress: 0.02).replaysRemembered, true,
+           "the DV release again: « Resume » (its patience, forgotten if it fails)")
+        eq(SourceChoice.plan(picked: atmos, remembered: remembered, savedProgress: 0.97).start, 0, "finished: from the beginning")
+        // The pick's stream opens there, decided (`AppDelegate.playChosen` → `prepare`); nothing
+        // asked from the beginning (the player's own rule then).
+        PlaybackStreamContext.dropRequestedStart(unlessFor: nil)
+        eq(SourceChoice.prepare(picked: atmos, remembered: remembered, savedProgress: 0.02, mediaID: movie.id), picked, "prepare: the plan")
+        eq(PlaybackStreamContext.takeRequestedStart(for: dv.url), nil, "not for another release")
+        eq(PlaybackStreamContext.takeRequestedStart(for: atmos.url), 0.02, "the Atmos stream starts at 2 %, decided")
+        SourceChoice.prepare(picked: atmos, remembered: nil, savedProgress: 0, mediaID: movie.id)
+        eq(PlaybackStreamContext.takeRequestedStart(for: atmos.url), nil, "nothing saved: no start asked")
+        SourceChoice.prepare(picked: atmos, remembered: nil, savedProgress: 0.3, mediaID: movie.id)
+        eq(PlaybackStreamContext.takeRequestedStart(for: atmos.url), 0.3, "nothing remembered, progress saved: decided all the same")
+        check(SourceChoice.hint(savedProgress: 0.02) != nil, "the chooser says playback picks up where it was")
+        eq(SourceChoice.hint(savedProgress: 0), nil, "nothing to say from the beginning")
+        eq(SourceChoice.logLine(mediaID: movie.id, picked: atmos, plan: picked, remembered: remembered),
+           "[UpNext] source chosen tt28650488: 2160p HEVC DD+ Atmos — ThePirateBay (instead of 2160p DV HDR HEVC DD) at 2 % (decided)",
+           "its line")
+
+        // The Atmos stream's first save: the next « Resume » replays it.
+        PlaybackReleaseRegistry.note(atmos, for: movie.id, at: clock.now)
+        library.setProgress(0.021, id: movie.id, list: .movies, details: PlaybackDetails(media: movie, position: 180, duration: 8350))
+        let next = UpNextResume.choice(mediaID: movie.id, library: library, now: clock.now, capabilities: .everything)
+        eq(next?.rule, .sameRelease, "« Resume » again")
+        eq(next?.release.sourceKey, atmosKey, "now the Atmos release")
+        eq(next?.release.quality, "2160p HEVC DD+ Atmos", "with its label")
+        check(SourceChoice.isRemembered(atmos, SourceChoice.remembered(for: movie.id, library: library, capabilities: .everything)),
+              "the chooser marks the Atmos release now")
+    }
+
+    /// An episode not started whose show's pack holds it: « Resume » / its card replays the pack
+    /// (`.samePack`), so « Choose Source » is offered there too; nothing for an episode outside it.
+    func testChooseSourceForAnEpisodeThePackReplays() {
+        let clock = F.Clock("2026-11-28T10:00:00Z")
+        let library = self.library(clock: clock)
+        let files = PackFiles(names: ["S/Show.S01E01.1080p-PTT.mkv", "S/Show.S01E02.1080p-PTT.mkv"])
+        let pack = makeRelease("magnet:?xt=urn:btih:\(hashKey)&dn=Show.S01.1080p-PTT", files: files, played: 0, at: clock.now)
+        let e1 = episode(1, 1, show: "tt0000047")
+        library.setProgress(0.96, id: e1.id, list: .episodes, details: PlaybackDetails(media: e1).with(pack))
+        let e2 = LibraryID.episodeID(showID: "tt0000047", F.number(1, 2))
+        let remembered = SourceChoice.remembered(for: e2, library: library, capabilities: .everything)
+        eq(remembered?.rule, .samePack, "E02: the pack")
+        eq(remembered?.torrent.releaseFileName, nil, "listed without E01's file name")
+        eq(SourceChoice.remembered(for: LibraryID.episodeID(showID: "tt0000047", F.number(2, 1)), library: library,
+                                   capabilities: .everything)?.rule, nil, "S02E01 is not in the pack: Play asks anyway")
+        let listedPack = Torrent(url: "magnet:?xt=urn:btih:\(hashKey.uppercased())&dn=Show.S01.1080p-PTT", quality: "1080p — EZTV")
+        check(SourceChoice.isRemembered(listedPack, remembered), "the pack as an episode's list has it (upper-case hash)")
+        eq(SourceChoice.plan(picked: listedPack, remembered: remembered, savedProgress: 0).start, 0, "E02 from the beginning")
+    }
+
     // MARK: Budget
 
     func testTwoHundredEntriesStayFarUnderTheBudget() throws {

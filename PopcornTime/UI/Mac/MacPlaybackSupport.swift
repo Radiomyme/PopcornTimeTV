@@ -38,13 +38,51 @@ struct MacEpisodeSources: Identifiable {
     let title: String
     let media: Media
     let torrents: [Torrent]
+    /// « Choose Source » (`SourceChoice`): what « Resume » replays, marked;
+    /// a pick plays from the saved position.
+    var remembered: UpNextResume.Choice? = nil
+    /// The line under the title.
+    var hint: String? = nil
+    /// « Choose Source » (`choosingSource`): the sheet says so, the title
+    /// under it, and a pick starts from the saved position, decided —
+    /// whether or not a release is remembered (as on the Apple TV).
+    var choosingSource = false
+
+    /// The sheet of `media`'s `torrents` (sorted) as « Choose Source » shows
+    /// it: the release « Resume » replays marked (and listed when the
+    /// sources no longer have it).
+    static func choosingSource(title: String, media: Media, torrents: [Torrent]) -> MacEpisodeSources {
+        let remembered = SourceChoice.remembered(for: media.id)
+        let listed = SourceChoice.releases(listed: torrents, remembered: remembered)
+        return MacEpisodeSources(title: title, media: media,
+                                 torrents: listed.count == torrents.count ? torrents : listed.withMediaRuntime(of: media).sorted(by: >),
+                                 remembered: remembered,
+                                 hint: SourceChoice.hint(savedProgress: MacPlaybackProgress.saved(for: media)),
+                                 choosingSource: true)
+    }
+
+    /// The sheet's title: « Choose Source », as on the Apple TV and the
+    /// iPhone, or the title played.
+    var sheetTitle: String { choosingSource ? "Sources.Choose".localized : title }
+
+    /// The line under it: « Choose Source »'s title played.
+    var sheetSubtitle: String? { choosingSource ? title : nil }
 }
 
 /// Quality picker sheet — the Mac equivalent of the iPad QualityPickerSheet.
 struct MacQualityPickerSheet: View {
     let title: String
     let torrents: [Torrent]
+    /// « Choose Source »: the release « Resume » replays, marked.
+    var remembered: UpNextResume.Choice? = nil
+    /// The line under the title.
+    var hint: String? = nil
+    /// The title played, under the sheet's « Choose Source ».
+    var subtitle: String? = nil
     let onPick: (Torrent?) -> Void
+
+    /// Under the title: the title played, then the hint.
+    private var lines: [String] { [subtitle, hint].compactMap { $0 } }
 
     var body: some View {
         // The Settings sheets' build: the title, the list, then a bar with
@@ -56,7 +94,15 @@ struct MacQualityPickerSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.top, 18)
-                .padding(.bottom, 10)
+                .padding(.bottom, lines.isEmpty ? 10 : 2)
+            if !lines.isEmpty {
+                Text(verbatim: lines.joined(separator: "\n"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+            }
             ScrollView {
                 let recommended = Torrent.recommendedURL(in: torrents)
                 VStack(spacing: 8) {
@@ -64,7 +110,9 @@ struct MacQualityPickerSheet: View {
                         Button {
                             onPick(torrent)
                         } label: {
-                            TorrentPickerRow(torrent: torrent, recommended: torrent.url == recommended)
+                            TorrentPickerRow(torrent: torrent, recommended: torrent.url == recommended,
+                                             current: SourceChoice.isRemembered(torrent, remembered),
+                                             seedsKnown: !SourceChoice.seedsUnknown(torrent, remembered))
                                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)

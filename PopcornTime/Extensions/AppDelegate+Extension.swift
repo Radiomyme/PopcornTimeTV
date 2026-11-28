@@ -91,7 +91,13 @@ extension AppDelegate {
     ///   played replays without the chooser (`playRemembered`: a pack only
     ///   VLC plays when no native release is listed, a release in clear
     ///   continuity with the show's last one, D4).
+    /// - Parameter alwaysAsks: the chooser whatever the automatic quality,
+    ///   even for a single release (« Choose Source », `chooseSource`).
+    /// - Parameter remembered: what « Resume » replays: marked in the
+    ///   chooser, and listed when the sources no longer have it.
+    /// - Parameter hint: the chooser's line under its title.
     func chooseQuality(_ sender: UIView?, media: Media, excluding: Set<String> = [], replaysRemembered: Bool = false,
+                       alwaysAsks: Bool = false, remembered: UpNextResume.Choice? = nil, hint: String? = nil,
                        completion: @escaping (Torrent) -> Void) {
         // « Vos langues »: the releases sort for this title's type (Continue
         // Watching and links come here without a page).
@@ -177,8 +183,11 @@ extension AppDelegate {
             // where the user picks among several releases. What is decided
             // without asking — an automatic quality, a lone torrent played at
             // once, « No torrents found » — waits for every source still
-            // expected (not one on the bench: a host that is down).
-            let picksAlone = AppDelegate.picksQualityAlone
+            // expected (not one on the bench: a host that is down) — and so
+            // does « Choose Source » (`alwaysAsks`): choosing among the
+            // releases is its point, and its chooser is not updated by a
+            // source that answers late.
+            let picksAlone = alwaysAsks || AppDelegate.picksQualityAlone
             EpisodeSourceResolver.shared.resolve(showId: showId, showTitle: episode.show?.title,
                                                  season: episode.season, episode: episode.episode,
                                                  isEnough: { sources in
@@ -198,7 +207,10 @@ extension AppDelegate {
                     let augmented = augment(sources, false)
                     busy.finish {
                         if replaysRemembered, self?.playRemembered(augmented, candidates: augmented.torrents) == true { return }
-                        self?.presentQualityChoice(sender, media: augmented, completion: completion)
+                        var shown = augmented
+                        shown.torrents = SourceChoice.releases(listed: augmented.torrents, remembered: remembered, excluded: excluded)
+                        self?.presentQualityChoice(sender, media: shown, alwaysAsks: alwaysAsks, remembered: remembered,
+                                                   hint: hint, completion: completion)
                     }
                 }
             }, late: { sources in
@@ -213,7 +225,9 @@ extension AppDelegate {
         if !excluded.isEmpty {
             media.torrents.removeAll { excluded.contains(AppDelegate.sourceKey($0.url)) }
         }
-        presentQualityChoice(sender, media: media, completion: completion)
+        media.torrents = SourceChoice.releases(listed: media.torrents, remembered: remembered, excluded: excluded)
+        presentQualityChoice(sender, media: media, alwaysAsks: alwaysAsks, remembered: remembered, hint: hint,
+                             completion: completion)
     }
 
     /// "autoSelectQuality" is Balanced (Quick Start and Best Picture too,
@@ -224,7 +238,9 @@ extension AppDelegate {
         return preference == "Balanced".localized
     }
 
-    private func presentQualityChoice(_ sender: UIView?, media: Media, completion: @escaping (Torrent) -> Void) {
+    private func presentQualityChoice(_ sender: UIView?, media: Media, alwaysAsks: Bool = false,
+                                      remembered: UpNextResume.Choice? = nil, hint: String? = nil,
+                                      completion: @escaping (Torrent) -> Void) {
         // Auto-pick behaviour is controlled by the "autoSelectQuality" setting:
         //   Balanced — highest resolution the swarm can stream fast and the
         //     connection can carry (skips a lightly-seeded 4K for a
@@ -252,21 +268,23 @@ extension AppDelegate {
         // The tvOS Simulator runs on the Mac with no HEVC HW decoder, so 4K
         // HEVC takes minutes to start and stutters. Cap auto-pick at 1080p
         // for simulator runs only — the real Apple TV 4K still gets the
-        // 2160p stream.
-        let simulatorCap: VideoQuality = .hd1080
-        sorted = sorted.filter { $0.qualityValue <= simulatorCap }
-        if sorted.isEmpty { sorted = torrents.sorted(by: <) }
-        print("[chooseQuality] simulator cap applied: max=\(simulatorCap)")
+        // 2160p stream. (« Choose Source » lists every release.)
+        if !alwaysAsks {
+            let simulatorCap: VideoQuality = .hd1080
+            sorted = sorted.filter { $0.qualityValue <= simulatorCap }
+            if sorted.isEmpty { sorted = torrents.sorted(by: <) }
+            print("[chooseQuality] simulator cap applied: max=\(simulatorCap)")
+        }
         #endif
 
         let connection = StreamBandwidth.connectionEstimate
         print("[chooseQuality] media=\(media.title) preference=\(preference) connection=\(connection.map { String(format: "%.1f Mb/s", StreamBandwidth.megabitsPerSecond($0)) } ?? "unknown") candidates=\(sorted.map { "\($0.quality ?? "?")(\($0.qualityValue)) s\($0.seeds)\($0.estimatedBitrate.map { String(format: " %.0fMb/s", StreamBandwidth.megabitsPerSecond($0)) } ?? "")" })")
 
-        if preference == "Balanced".localized, let best = Torrent.balancedPick(from: sorted, connection: connection) {
+        if !alwaysAsks, preference == "Balanced".localized, let best = Torrent.balancedPick(from: sorted, connection: connection) {
             print("[chooseQuality] picked BALANCED: quality=\(best.quality ?? "?") seeds=\(best.seeds) fit=\(best.bandwidthFit(connection: connection))")
             return completion(best)
         }
-        guard media.torrents.count > 1 else {
+        guard media.torrents.count > (alwaysAsks ? 0 : 1) else {
             if let torrent = media.torrents.first {
                 completion(torrent)
             } else {
@@ -280,7 +298,8 @@ extension AppDelegate {
 
         let style: UIAlertController.Style = sender == nil ? .alert : .actionSheet
         let blurStyle: UIBlurEffect.Style  = style == .alert ? .extraLight : .dark
-        let alertController = UIAlertController(title: "Choose Quality".localized, message: nil, preferredStyle: style, blurStyle: blurStyle)
+        let title = alwaysAsks ? "Sources.Choose".localized : "Choose Quality".localized
+        let alertController = UIAlertController(title: title, message: nil, preferredStyle: style, blurStyle: blurStyle)
 
         // Enrich each row with seeds + size + estimated bitrate so the best
         // quality/seeds ratio is visible at a glance (like the iOS/macOS
@@ -296,14 +315,15 @@ extension AppDelegate {
         for torrent in sorted.reversed() {
             let tooHeavy = torrent.bandwidthFit(connection: connection).isTooHeavy
             if tooHeavy { flagged = true }
-            let label = torrent.tvChooserLabel(recommended: torrent.url == recommendedURL, tooHeavy: tooHeavy)
+            let label = torrent.tvChooserLabel(recommended: torrent.url == recommendedURL, tooHeavy: tooHeavy,
+                                               current: SourceChoice.isRemembered(torrent, remembered),
+                                               seedsKnown: !SourceChoice.seedsUnknown(torrent, remembered))
             let action = UIAlertAction(title: label, style: .default) { _ in completion(torrent) }
             alertController.addAction(action)
             if torrent.url == recommendedURL { recommendedAction = action }
         }
-        if flagged {
-            alertController.message = "⚠︎ " + BandwidthText.warning(connection: connection)
-        }
+        let lines = [hint, flagged ? "⚠︎ " + BandwidthText.warning(connection: connection) : nil].compactMap { $0 }
+        if !lines.isEmpty { alertController.message = lines.joined(separator: "\n") }
 
         alertController.addAction(UIAlertAction(title: "Cancel".localized, style: .cancel, handler: nil))
         // Put initial focus on the recommended pick.
@@ -862,6 +882,36 @@ extension AppDelegate {
         AppDelegate.rememberedReplay = (media.id, choice.torrent.url)
         play(media, torrent: choice.torrent)
         return true
+    }
+
+    /// « Choose Source » (`SourceChoice`): the chooser of `media`'s releases
+    /// even when « Resume » replays one without asking — that one marked
+    /// with a check — whatever the automatic quality. The pick plays from
+    /// the saved position, decided (no « Resume at …? »), and its saves
+    /// make it the release « Resume » replays next.
+    func chooseSource(_ sender: UIView?, media: Media) {
+        let remembered = SourceChoice.remembered(for: media.id)
+        let saved = AppDelegate.savedProgress(of: media)
+        chooseQuality(sender, media: media, alwaysAsks: true, remembered: remembered,
+                      hint: SourceChoice.hint(savedProgress: saved)) { [unowned self] torrent in
+            self.playChosen(media, torrent: torrent, remembered: remembered)
+        }
+    }
+
+    /// A release picked in « Choose Source »: `SourceChoice.plan`.
+    func playChosen(_ media: Media, torrent: Torrent, remembered: UpNextResume.Choice?) {
+        let plan = SourceChoice.prepare(picked: torrent, remembered: remembered,
+                                        savedProgress: AppDelegate.savedProgress(of: media), mediaID: media.id)
+        // The remembered release picked again is « Resume » (its patience,
+        // forgotten if it fails); another one is not.
+        AppDelegate.rememberedReplay = plan.replaysRemembered ? (media.id, torrent.url) : nil
+        play(media, torrent: torrent)
+    }
+
+    /// The saved progress (0…1) of a movie or an episode.
+    static func savedProgress(of media: Media) -> Float {
+        return media is Movie ? WatchedlistManager<Movie>.movie.currentProgress(media.id)
+            : WatchedlistManager<Episode>.episode.currentProgress(media.id)
     }
 
     /// A remembered release that failed (no peer in `UpNextResume.patience`,

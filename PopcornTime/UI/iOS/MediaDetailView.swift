@@ -16,6 +16,14 @@ struct EpisodeSources: Identifiable {
     /// What they play when it is not an episode (a movie: « Choose another
     /// source » after a source that did not answer).
     var playMedia: Media? = nil
+    /// « Choose Source » (`SourceChoice`): what « Resume » replays, marked
+    /// in the list; a pick plays from the saved position.
+    var remembered: UpNextResume.Choice? = nil
+    /// The line above the list.
+    var hint: String? = nil
+    /// « Choose Source »'s sheet: a pick starts from the saved position,
+    /// decided, whether or not a release is remembered (as on the Apple TV).
+    var choosingSource = false
 }
 
 @MainActor
@@ -52,6 +60,9 @@ final class MediaDetailViewModel: ObservableObject {
     /// The movie's, or the next episode's, saved progress (0…1) worth a bar
     /// under Play.
     @Published private(set) var playProgress: Double?
+    /// « Resume » replays a release without asking: its label
+    /// (`GlassPlayInfo.rememberedSource`); the page offers « Choose Source ».
+    @Published private(set) var rememberedSource: String?
     @Published private(set) var isInWatchlist = false
     @Published private(set) var isMovieWatched = false
 
@@ -349,7 +360,9 @@ final class MediaDetailViewModel: ObservableObject {
         if let movie = enrichedMovie ?? (media as? Movie) {
             isInWatchlist = movie.isAddedToWatchlist
             isMovieWatched = movie.isWatched
-            playProgress = GlassDetailAdapter.playInfo(for: movie).progress
+            let play = GlassDetailAdapter.playInfo(for: movie)
+            playProgress = play.progress
+            rememberedSource = play.rememberedSource
         } else if let show = enrichedShow {
             isInWatchlist = show.isAddedToWatchlist
             // The library's snapshot in memory (`Library`): no list decoded
@@ -364,7 +377,9 @@ final class MediaDetailViewModel: ObservableObject {
             }
             episodeMarks = marks
             let next = GlassDetailAdapter.nextEpisode(in: show)
-            playProgress = next.flatMap { GlassDetailAdapter.playInfo(for: $0).progress }
+            let play = next.map { GlassDetailAdapter.playInfo(for: $0) }
+            playProgress = play?.progress
+            rememberedSource = play?.rememberedSource
             if next?.id != nextEpisode?.id {
                 // Another episode is next: its own sources, not the ones
                 // found for the previous one.
@@ -969,9 +984,11 @@ struct MediaDetailView: View {
                 .ignoresSafeArea()
         }
         .sheet(item: $viewModel.episodeSources) { sources in
-            QualityPickerSheet(title: sources.title, torrents: sources.torrents) { torrent in
+            QualityPickerSheet(title: sources.title, torrents: sources.torrents, remembered: sources.remembered,
+                               hint: sources.hint) { torrent in
                 viewModel.episodeSources = nil
-                requestPlay(torrent, media: sources.episode ?? sources.playMedia ?? media, sources: sources.torrents)
+                playPicked(torrent, media: sources.episode ?? sources.playMedia ?? media, sources: sources.torrents,
+                           remembered: sources.remembered, choosingSource: sources.choosingSource)
             }
         }
         .alert("No torrents found",
@@ -1000,6 +1017,12 @@ struct MediaDetailView: View {
         // `-PTDebugPressPlay`: Play, once the sources are known and only
         // when it cannot start a stream (the cellular question or the
         // "Always Ask" quality sheet comes up instead).
+        // `-PTDebugChooseSource YES`: « Choose Source », once the sources
+        // are in (the sheet only: nothing plays unless a row is tapped).
+        .onChange(of: viewModel.isSearchingSources) { _, searching in
+            guard !searching, UserDefaults.standard.bool(forKey: "PTDebugChooseSource"), viewModel.episodeSources == nil else { return }
+            chooseSource()
+        }
         .onChange(of: viewModel.torrents.isEmpty) { _, isEmpty in
             guard !isEmpty, IOSDebugHooks.pressesPlay, viewModel.episodeSources == nil, cellularRequest == nil else { return }
             let asksFirst = CellularStreamingPolicy.decision(isExpensive: NetworkPathObserver.shared.isExpensive) == .askFirst
@@ -1366,7 +1389,31 @@ struct MediaDetailView: View {
             }
             .glassActionStyle(prominent: true)
             .disabled(!viewModel.canPressPlay)
+            // Touch and hold: « Choose Source », the sheet whatever
+            // « Resume » or the automatic quality would play.
+            .contextMenu {
+                Button { pressChooseSource() } label: {
+                    Label("Sources.Choose", systemImage: "list.bullet")
+                }
+            }
             .accessibilityIdentifier("Detail.Play")
+
+            // « Resume » replays a release without asking: the way to
+            // another one, right beside it (`SourceChoice`). Not on an
+            // iPhone's movie page: Play had no room left for « Resume », and
+            // the page's own source list is right below, the release
+            // « Resume » replays marked there.
+            if viewModel.rememberedSource != nil, !(media is Movie) || horizontalSizeClass != .compact {
+                Button { pressChooseSource() } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.title3)
+                        .frame(width: 30, height: 36)
+                }
+                .glassActionStyle()
+                .disabled(!viewModel.canPressPlay)
+                .accessibilityLabel(Text("Sources.Choose"))
+                .accessibilityIdentifier("Detail.ChooseSource")
+            }
 
             if let trailerURL = trailerURL {
                 Button {
@@ -1474,13 +1521,18 @@ struct MediaDetailView: View {
     private var movieTorrentList: some View {
         if !viewModel.torrents.isEmpty || viewModel.isSearchingSources {
             let recommended = Torrent.recommendedURL(in: viewModel.torrents)
+            // What « Resume » replays: marked, and a tap on another row
+            // plays it from the saved position (`SourceChoice`).
+            let remembered = viewModel.rememberedSource == nil ? nil : SourceChoice.remembered(for: (viewModel.enrichedMovie ?? media).id)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Choose Quality").font(.headline)
-                ForEach(shownSources(recommended: recommended), id: \.url) { torrent in
+                ForEach(shownSources(recommended: recommended, remembered: remembered), id: \.url) { torrent in
                     Button {
-                        requestPlay(torrent, media: viewModel.enrichedMovie ?? media, sources: viewModel.torrents)
+                        playPicked(torrent, media: viewModel.enrichedMovie ?? media, sources: viewModel.torrents, remembered: remembered)
                     } label: {
-                        SourceRow(torrent: torrent, recommended: torrent.url == recommended)
+                        SourceRow(torrent: torrent, recommended: torrent.url == recommended,
+                                  current: SourceChoice.isRemembered(torrent, remembered),
+                                  seedsKnown: !SourceChoice.seedsUnknown(torrent, remembered))
                             .glassSurface(RoundedRectangle(cornerRadius: 12, style: .continuous), fallback: .regularMaterial)
                     }
                     .buttonStyle(.plain)
@@ -1683,14 +1735,20 @@ struct MediaDetailView: View {
     /// How many of a movie's sources the page lists before "All Sources".
     private static let sourcesShown = 3
 
-    /// The best three sources (the recommended one among them), or all.
-    private func shownSources(recommended: String?) -> [Torrent] {
+    /// The best three sources (the recommended one among them, and the
+    /// release « Resume » replays), or all.
+    private func shownSources(recommended: String?, remembered: UpNextResume.Choice? = nil) -> [Torrent] {
         let all = viewModel.torrents
         guard !showsAllSources, all.count > Self.sourcesShown else { return all }
         var shown = Array(all.prefix(Self.sourcesShown))
         if let recommended, !shown.contains(where: { $0.url == recommended }),
            let pick = all.first(where: { $0.url == recommended }) {
             shown[shown.count - 1] = pick
+        }
+        if remembered != nil, !shown.contains(where: { SourceChoice.isRemembered($0, remembered) }),
+           let current = all.first(where: { SourceChoice.isRemembered($0, remembered) }),
+           let slot = shown.lastIndex(where: { $0.url != recommended }) {
+            shown[slot] = current
         }
         return shown
     }
@@ -1769,6 +1827,42 @@ struct MediaDetailView: View {
         let title = episode.map { "S\($0.season)E\($0.episode)" + ($0.title.isEmpty ? "" : " · \($0.title)") } ?? playMedia.title
         viewModel.episodeSources = EpisodeSources(title: title, torrents: torrents, episode: episode,
                                                   playMedia: episode == nil ? playMedia : nil)
+    }
+
+    /// « Choose Source » (beside Play, or Play held): once the sources are
+    /// in, the quality sheet of what Play starts — even when « Resume »
+    /// replays a release, whatever the automatic quality (`SourceChoice`).
+    private func pressChooseSource() {
+        // Waits for every source still expected, as a pick made without
+        // asking does: choosing among the releases is the point, and the
+        // sheet is not updated by a source that answers late.
+        viewModel.pressPlay(picksAlone: true) { chooseSource() }
+    }
+
+    private func chooseSource() {
+        let playMedia = viewModel.defaultPlaybackMedia ?? media
+        let remembered = SourceChoice.remembered(for: playMedia.id)
+        let torrents = SourceChoice.releases(listed: viewModel.torrents, remembered: remembered)
+            .withMediaRuntime(of: playMedia).sorted(by: >)
+        guard !torrents.isEmpty else { return }
+        let episode = playMedia as? Episode
+        viewModel.episodeSources = EpisodeSources(title: "Sources.Choose".localized, torrents: torrents, episode: episode,
+                                                  playMedia: episode == nil ? playMedia : nil, remembered: remembered,
+                                                  hint: SourceChoice.hint(savedProgress: Self.savedProgress(for: playMedia)),
+                                                  choosingSource: true)
+    }
+
+    /// A release picked in a list. In « Choose Source » (`choosingSource`)
+    /// or with a release « Resume » replays (`remembered`):
+    /// `SourceChoice.plan` — from the saved position, decided; the
+    /// remembered one picked again is « Resume » itself.
+    private func playPicked(_ torrent: Torrent, media playMedia: Media, sources: [Torrent], remembered: UpNextResume.Choice?,
+                            choosingSource: Bool = false) {
+        guard choosingSource || remembered != nil else { return requestPlay(torrent, media: playMedia, sources: sources) }
+        let plan = SourceChoice.plan(picked: torrent, remembered: remembered, savedProgress: Self.savedProgress(for: playMedia))
+        print(SourceChoice.logLine(mediaID: playMedia.id, picked: torrent, plan: plan, remembered: remembered))
+        requestPlay(torrent, media: playMedia, sources: sources, startOverride: plan.start > 0 ? plan.start : nil,
+                    rememberedID: plan.replaysRemembered ? playMedia.id : nil)
     }
 
     /// Every tap that starts a stream comes through here: on cellular data
@@ -2107,19 +2201,31 @@ private struct PendingSwitch {
 private struct QualityPickerSheet: View {
     let title: String
     let torrents: [Torrent]
+    /// « Choose Source »: the release « Resume » replays, marked.
+    var remembered: UpNextResume.Choice? = nil
+    /// The line above the list.
+    var hint: String? = nil
     let onSelect: (Torrent) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let recommended = Torrent.recommendedURL(in: torrents)
         NavigationStack {
-            List(torrents, id: \.url) { torrent in
-                Button {
-                    onSelect(torrent)
-                } label: {
-                    SourceRow(torrent: torrent, recommended: torrent.url == recommended)
+            List {
+                Section {
+                    ForEach(torrents, id: \.url) { torrent in
+                        Button {
+                            onSelect(torrent)
+                        } label: {
+                            SourceRow(torrent: torrent, recommended: torrent.url == recommended,
+                                      current: SourceChoice.isRemembered(torrent, remembered),
+                                      seedsKnown: !SourceChoice.seedsUnknown(torrent, remembered))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    if let hint { Text(verbatim: hint).textCase(nil) }
                 }
-                .buttonStyle(.plain)
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)

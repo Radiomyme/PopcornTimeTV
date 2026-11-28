@@ -727,6 +727,10 @@
 "Sources.Peers" = "%lld pares";
 "Sources.ShowAll" = "Todas las fuentes (%lld)";
 "Sources.ShowFewer" = "Menos fuentes";
+/* 5.5.2: « Choose Source » beside Play on a detail page (every platform) when Resume replays a remembered release: the chooser of the releases; its line under the title; the badge of the release Resume replays. */
+"Sources.Choose" = "Elegir la fuente";
+"Sources.Choose.Hint" = "La reproducción sigue donde la dejaste.";
+"Sources.Current" = "Fuente actual";
 "Spinner.Loading" = "Cargando…";
 
 /* Apple TV: a release that does not fit the app's cache (%@ = its quality, 1080p…; the smaller release's). Native player: resume question while the file still downloads (%@ = the position, 1:02:07). */

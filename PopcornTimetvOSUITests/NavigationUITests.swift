@@ -285,6 +285,50 @@ final class NavigationUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// « Choose Source » (5.5.2): a movie whose release « Resume » replays without asking (a
+    /// made-up one, `-PTDebugRememberedRelease`, the library in memory) has the button beside
+    /// Play; Right reaches it, Select opens the chooser of every release with the remembered one
+    /// checked, Menu closes it and the page stays. Nothing is picked: nothing plays.
+    func testChooseSourceBesidePlayWhenAReleaseIsRemembered() throws {
+        try chooseSourceBesidePlay()
+    }
+
+    /// The same with the automatic quality on (Balanced): « Choose Source » still asks — the
+    /// automatic pick (and the simulator's 1080p cap) would otherwise play a release silently.
+    func testChooseSourceAsksEvenWithTheAutomaticQuality() throws {
+        try chooseSourceBesidePlay(["-autoSelectQuality", "Balanced"])
+    }
+
+    private func chooseSourceBesidePlay(_ extra: [String] = []) throws {
+        launch(["-PTDebugTab", "movies", "-PTDebugOpenMovie", "tt15239678", "-PTDebugFocusContent", "YES",
+                "-PTDebugLibraryInMemory", "YES", "-PTDebugRememberedRelease", "tt15239678=0.4"] + extra)
+        XCTAssertTrue(detailTitle.waitForExistence(timeout: 30), "the page never opened")
+        let button = app.descendants(matching: .any).matching(identifier: "Detail.ChooseSource").firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no « Choose Source » beside Play")
+        let focusedButton = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND hasFocus == true", "Detail.ChooseSource")).firstMatch
+        let play = element("Detail.Play")
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, !play.hasFocus { pause(0.5) }
+        XCTAssertTrue(play.hasFocus, "Play does not hold the focus: \(focusedLabel)")
+        remote.press(.right)
+        pause(1)
+        XCTAssertTrue(focusedButton.exists, "Right from Play does not reach « Choose Source »: \(focusedLabel)")
+        remote.press(.select)
+        // The chooser's rows: the remembered release checked. (The button
+        // beside Play has the chooser's title for its label.)
+        let checked = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "✓ ")).firstMatch
+        XCTAssertTrue(checked.waitForExistence(timeout: 60), "no chooser with the remembered release checked")
+        XCTAssertGreaterThan(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Choose Source")).count, 1,
+                             "the chooser does not say « Choose Source »")
+        pause(1.5)
+        remote.press(.menu)
+        pause(1.5)
+        XCTAssertFalse(checked.exists, "Menu did not close the chooser")
+        XCTAssertTrue(detailTitle.exists, "Menu on the chooser left the page")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     /// A title whose record and sources take long: its page is there at once
     /// (no loading screen any more), Play holds the focus (it fell into the
     /// tab bar on the loading screen of 5.2, where Menu left the app), and
@@ -296,6 +340,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertFalse(loadingScreen.exists, "a loading screen showed")
         let play = element("Detail.Play")
         XCTAssertTrue(play.waitForExistence(timeout: 5), "no Play button on a page still loading")
+        XCTAssertFalse(element("Detail.ChooseSource").exists, "« Choose Source » with no release remembered")
         pause(3)
         XCTAssertFalse(tabBarHasFocus, "the focus fell into the tab bar on a page still loading: \(focusedLabel)")
         XCTAssertTrue(labelled("Looking for sources…").exists, "the page does not say its sources are searched")

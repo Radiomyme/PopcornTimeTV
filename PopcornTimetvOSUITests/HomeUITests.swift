@@ -289,13 +289,11 @@ final class HomeUITests: XCTestCase {
         snap("before-hold")
         remoteControl.press(.select, forDuration: 1.6)
         XCTAssertTrue(remove.waitForExistence(timeout: 5), "holding Select on a resume card did not open its menu")
-        // The last of the menu's four actions (Play, Watchlist, Watched, Remove).
-        press(.down)
-        pause(0.6)
-        press(.down)
-        pause(0.6)
-        press(.down)
-        pause(0.6)
+        // The last of the menu's five actions (Play, Choose Source, Watchlist, Watched, Remove).
+        for _ in 0..<4 {
+            press(.down)
+            pause(0.6)
+        }
         press(.select)
         pause(2.5)
         XCTAssertFalse(remove.exists, "the menu stayed")
@@ -309,6 +307,44 @@ final class HomeUITests: XCTestCase {
         let played = element("Debug.HomePlay")
         XCTAssertTrue(played.waitForExistence(timeout: 10), "Select on a resume card asked for nothing")
         XCTAssertEqual("Home.Card." + played.label, leftIdentifier, "Select resumed another title")
+    }
+
+    /// « Choose Source » on a resume card (5.5.2): Select there replays the release the title was
+    /// played from; the card's menu offers the chooser instead — the title's page opens (nothing
+    /// plays), then the chooser of its releases. Menu closes it and the page stays.
+    func testAResumeCardsMenuChoosesTheSource() throws {
+        launch(["-PTDebugHomeResume", "tt0816692|Interstellar|0.42|169"])
+        let shelf = element("Home.Section.continueWatching")
+        XCTAssertTrue(shelf.waitForExistence(timeout: 20), "no Continue Watching shelf")
+        try focusPlay()
+        press(.down)
+        pause(1.5)
+        XCTAssertNotNil(focusedCard(in: "continueWatching"), "Down from Play did not reach Continue Watching: \(focusedLabel)")
+        let choose = labelled("Choose Source")
+        XCTAssertFalse(choose.exists)
+        remoteControl.press(.select, forDuration: 1.6)
+        XCTAssertTrue(choose.waitForExistence(timeout: 5), "a resume card's menu offers no « Choose Source »")
+        // The menu's second action, right under Play.
+        press(.down)
+        pause(0.6)
+        press(.select)
+        XCTAssertTrue(element("Detail.Title").waitForExistence(timeout: 60), "the title's page never opened")
+        // The chooser: its title, and rows with their swarm ("1080p · 1265 seeds · …").
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", " seeds"))
+        let deadline = Date().addingTimeInterval(90)
+        while Date() < deadline, !(choose.exists && rows.count > 0) { pause(1) }
+        XCTAssertTrue(choose.exists, "no « Choose Source » chooser over the page")
+        XCTAssertGreaterThan(rows.count, 0, "the chooser lists no release")
+        XCTAssertFalse(element("Debug.HomePlay").exists, "the card was resumed instead")
+        snap("chooser")
+        // UIKit drops a press while the chooser still animates in.
+        pause(1.5)
+        press(.menu)
+        let closed = Date().addingTimeInterval(6)
+        while rows.count > 0, Date() < closed { pause(0.5) }
+        XCTAssertEqual(rows.count, 0, "Menu did not close the chooser")
+        XCTAssertTrue(element("Detail.Title").exists, "Menu on the chooser left the page")
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     // MARK: - See All

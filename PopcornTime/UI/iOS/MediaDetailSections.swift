@@ -183,11 +183,18 @@ struct BackdropTitle: Equatable {
 struct SourceRow: View {
     let torrent: Torrent
     let recommended: Bool
+    /// The release « Resume » replays (`SourceChoice`): a check mark.
+    var current = false
+    /// false: no swarm counts (`SourceChoice.seedsUnknown`).
+    var seedsKnown = true
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
+                    if current {
+                        SourceCurrentBadge()
+                    }
                     Text(verbatim: torrent.qualityLabel.isEmpty ? "—" : torrent.qualityLabel)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
@@ -236,13 +243,13 @@ struct SourceRow: View {
     /// The swarm and the size; not the provider's code ("EXT", "Rutor"),
     /// which says nothing to a viewer.
     private var detailText: AttributedString {
-        AttributedString(SourceRow.detail(of: torrent))
+        AttributedString(SourceRow.detail(of: torrent, seedsKnown: seedsKnown))
     }
 
     /// "178 sources · 12 pairs · 7,19 Go · ≈ 7 Mb/s" (`Torrent.pickerDetail`,
     /// the Mac's quality sheet's too).
-    static func detail(of torrent: Torrent) -> String {
-        return torrent.pickerDetail
+    static func detail(of torrent: Torrent, seedsKnown: Bool = true) -> String {
+        return torrent.pickerDetail(seedsKnown: seedsKnown)
     }
 }
 

@@ -641,3 +641,134 @@ final class UpNextSession: ObservableObject {
         name(EpisodeNumber(season: episode.season, episode: episode.episode))
     }
 }
+
+// MARK: - « Choisir la source »
+
+/// « Choose Source » (5.5.2): « Resume » replays the release a title was
+/// played from without asking (`UpNextResume`, decision D2), and nothing else
+/// led to another release once one was remembered. This is the way to one,
+/// the same on the three platforms:
+///   - the page offers it beside Play while a release is remembered for what
+///     Play starts (`remembered(for:)`), and in Play's long-press menu;
+///   - the chooser lists the title's releases, the remembered one marked
+///     (and added when today's list no longer has it: `releases`), whatever
+///     the automatic quality;
+///   - the pick plays from the saved position, decided as « Resume » does it
+///     (no « Resume at …? », a finished title starts over:
+///     `ResumePolicy.startPosition`). The saved fraction is the same moment
+///     of the film in any release of it (a 25 fps release runs 4 % shorter);
+///   - its stream's saves remember it (`PlaybackReleaseRegistry` → the
+///     entry's "rl"): the next « Resume » replays the new release.
+/// A plain press on Play / Resume is unchanged.
+enum SourceChoice {
+
+    /// What « Resume » replays for `mediaID` without asking: the title's own
+    /// release (`.sameRelease`), or the show's pack that holds the episode
+    /// (`.samePack`). nil: Play asks or picks anyway.
+    static func remembered(for mediaID: String, library: Library = .shared,
+                           capabilities: PlaybackCapabilities.Snapshot = PlaybackCapabilities.current) -> UpNextResume.Choice? {
+        guard let choice = UpNextResume.choice(mediaID: mediaID, library: library, capabilities: capabilities),
+              choice.replaysRemembered else { return nil }
+        return choice
+    }
+
+    /// Whether `torrent` is the remembered release: the same info-hash (the
+    /// remembered magnet is a short copy of the listed one), or the same
+    /// .torrent.
+    static func isRemembered(_ torrent: Torrent, _ remembered: UpNextResume.Choice?) -> Bool {
+        guard let remembered else { return false }
+        return MagnetLink.sourceKey(of: torrent.url) == remembered.release.sourceKey
+    }
+
+    /// The releases the chooser lists: `listed`, plus the remembered one when
+    /// none of them is it — unless it is `excluded` (it did not answer this
+    /// session).
+    static func releases(listed: [Torrent], remembered: UpNextResume.Choice?, excluded: Set<String> = []) -> [Torrent] {
+        guard let remembered, !excluded.contains(remembered.release.sourceKey),
+              !listed.contains(where: { isRemembered($0, remembered) }) else { return listed }
+        return listed + [remembered.torrent]
+    }
+
+    /// Whether `torrent` is the remembered release `releases` added: no
+    /// source lists it today, so its swarm is unknown — its row shows no
+    /// count (« 0 sources » read as a dead release).
+    static func seedsUnknown(_ torrent: Torrent, _ remembered: UpNextResume.Choice?) -> Bool {
+        guard let remembered else { return false }
+        return torrent.url == remembered.torrent.url && torrent.seeds == 0 && torrent.peers == 0
+    }
+
+    /// What a pick in the chooser plays.
+    struct Plan: Equatable {
+        let url: String
+        /// 0…1, where it starts, decided (no « Resume at …? »); 0: the beginning.
+        let start: Float
+        /// The remembered release picked again: « Resume » itself — its
+        /// shorter patience (D5), forgotten if it fails.
+        let replaysRemembered: Bool
+    }
+
+    /// `picked` in the chooser; `savedProgress`: the title's (0…1).
+    static func plan(picked: Torrent, remembered: UpNextResume.Choice?, savedProgress: Float) -> Plan {
+        return Plan(url: picked.url, start: ResumePolicy.startPosition(forSavedProgress: savedProgress),
+                    replaysRemembered: isRemembered(picked, remembered))
+    }
+
+    /// What a pick in « Choose Source » sets up before it plays
+    /// (`AppDelegate.playChosen`): its start, decided — asked of the stream
+    /// that opens `picked` (`PlaybackStreamContext.requestStart`; nothing
+    /// asked from the beginning) —, and its log line.
+    @discardableResult
+    static func prepare(picked: Torrent, remembered: UpNextResume.Choice?, savedProgress: Float, mediaID: String) -> Plan {
+        let plan = plan(picked: picked, remembered: remembered, savedProgress: savedProgress)
+        print(logLine(mediaID: mediaID, picked: picked, plan: plan, remembered: remembered))
+        if plan.start > 0 { PlaybackStreamContext.requestStart(plan.start, forURL: picked.url) }
+        return plan
+    }
+
+    /// The chooser's line under its title: where the pick starts, when that
+    /// is not the beginning.
+    static func hint(savedProgress: Float) -> String? {
+        return ResumePolicy.startPosition(forSavedProgress: savedProgress) > 0 ? "Sources.Choose.Hint".localized : nil
+    }
+
+    /// "[UpNext] source chosen tt… : 2160p HEVC DD+ (instead of 2160p DV HEVC DD) at 2 % (decided)".
+    static func logLine(mediaID: String, picked: Torrent, plan: Plan, remembered: UpNextResume.Choice?) -> String {
+        let instead = plan.replaysRemembered ? "the remembered one again"
+            : "instead of " + (remembered.map { $0.release.quality ?? "?" } ?? "nothing remembered")
+        return "[UpNext] source chosen \(mediaID): \(picked.quality ?? "?") (\(instead)) at \(Int(plan.start * 100)) % "
+            + (plan.start > 0 ? "(decided)" : "(from the beginning)")
+    }
+}
+
+#if DEBUG
+/// `-PTDebugRememberedRelease "<movie id>=<fraction>"`, with
+/// `-PTDebugLibraryInMemory YES` (nothing is stored): that movie as if it
+/// had been played up to `fraction` from a made-up release, remembered as
+/// « Resume » replays it — its page then offers « Choose Source »
+/// (`SourceChoice`). `-PTDebugRememberedQuality "<label>"`: the release's
+/// label. Its info-hash is no real torrent's: the chooser lists it beside
+/// the title's own releases. Nothing happens without these arguments.
+enum SourceChoiceDebug {
+    static let infoHash = "5c0de5c0de5c0de5c0de5c0de5c0de5c0de5c0d"
+
+    static func seedIfAsked(defaults: UserDefaults = .standard) {
+        guard let spec = defaults.string(forKey: "PTDebugRememberedRelease") else { return }
+        guard defaults.bool(forKey: "PTDebugLibraryInMemory") else {
+            return print("[Debug] remembered release: ignored without -PTDebugLibraryInMemory YES")
+        }
+        let parts = spec.split(separator: "=", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let fraction = Float(parts[1]), fraction > 0, fraction < 1 else {
+            return print("[Debug] remembered release: \"\(spec)\" is not <movie id>=<fraction>")
+        }
+        let id = parts[0]
+        let quality = defaults.string(forKey: "PTDebugRememberedQuality") ?? "2160p DV HDR HEVC DD — Torrentio"
+        let torrent = Torrent(url: "magnet:?xt=urn:btih:\(infoHash)&dn=Debug.Remembered.Release.2160p.mkv",
+                              quality: quality, seeds: 12, size: "4.0 GB")
+        PlaybackReleaseRegistry.note(torrent, for: id)
+        WatchedlistManager<Movie>.movie.setCurrentProgress(fraction, for: id, with: .paused,
+                                                           details: PlaybackDetails(media: Movie(title: id, id: id)))
+        PlaybackReleaseRegistry.forget(id)
+        print("[Debug] remembered release for \(id): \(quality) at \(Int(fraction * 100)) %")
+    }
+}
+#endif

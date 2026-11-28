@@ -272,7 +272,8 @@ struct HomeView: View {
                     if let next = model.neighbour(of: item, in: HomeShelfID.continueWatching) { focus = next }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { actions.removeFromContinueWatching(item) }
                 }
-            })
+            },
+            chooseSource: { item, shelf in actions.chooseSource(item, shelf.id) })
     }
 
     // MARK: Focus

@@ -91,10 +91,11 @@ struct MacGlassDetailScreen: View {
                 .frame(minWidth: 1024, minHeight: 576)
         }
         .sheet(item: $controller.qualityChoices) { sources in
-            MacQualityPickerSheet(title: sources.title, torrents: sources.torrents) { torrent in
+            MacQualityPickerSheet(title: sources.sheetTitle, torrents: sources.torrents, remembered: sources.remembered,
+                                  hint: sources.hint, subtitle: sources.sheetSubtitle) { torrent in
                 controller.qualityChoices = nil
                 if let torrent {
-                    controller.start(torrent, media: sources.media, title: sources.title)
+                    controller.startPicked(torrent, from: sources)
                 }
             }
         }
@@ -390,20 +391,24 @@ final class MacGlassDetailController {
 
     /// `-PTDebugQualitySheet YES`, once the page has loaded: the quality
     /// sheet over a movie's page (never plays: only a pick in the sheet
-    /// would); on a show, Play's "Choose Quality…" — the next episode's
+    /// would); on a show, Play's « Choose Source » — the next episode's
     /// sources load (spinners on its still and in Play), then the sheet.
+    /// With `-PTDebugChooseSource YES`, a movie's sheet is « Choose Source »'s.
     private func runDebugHooksOnce() {
         guard !didRunDebugHooks, UserDefaults.standard.bool(forKey: "PTDebugQualitySheet") else { return }
         didRunDebugHooks = true
         if let movie, !movie.torrents.isEmpty {
+            let choosingSource = UserDefaults.standard.bool(forKey: "PTDebugChooseSource")
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.qualityChoices = MacEpisodeSources(title: movie.title, media: movie,
-                                                         torrents: movie.torrents.withMediaRuntime(of: movie).sorted(by: >))
+                let torrents = movie.torrents.withMediaRuntime(of: movie).sorted(by: >)
+                self?.qualityChoices = choosingSource
+                    ? MacEpisodeSources.choosingSource(title: movie.title, media: movie, torrents: torrents)
+                    : MacEpisodeSources(title: movie.title, media: movie, torrents: torrents)
             }
         } else if let show {
             let episodeID = GlassDetailAdapter.nextEpisode(in: show)?.id
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                print("[MacGlass] debug: Choose Quality… for \(episodeID ?? "?")")
+                print("[MacGlass] debug: Choose Source for \(episodeID ?? "?")")
                 self?.page.chooseQuality()
                 let anchors = (episodeID.map { ["episode-" + $0] } ?? []) + ["play"]
                 Task { @MainActor in
@@ -583,6 +588,15 @@ final class MacGlassDetailController {
         session.press(picksAlone: picksAlone, action)
     }
 
+    /// Whether a press waits for every source still expected (the
+    /// sessions' `picksAlone`): a release played without asking does, and
+    /// so does « Choose Source » (`alwaysAsk`) — choosing among the
+    /// releases is its whole point, and its sheet is not updated by a
+    /// source that answers late.
+    private static func waitsForEverySource(_ alwaysAsk: Bool) -> Bool {
+        alwaysAsk || MacAutoQuality.picksAlone
+    }
+
     /// Play: the movie, or the show's next episode (`GlassDetailAdapter.nextEpisode`).
     /// `alwaysAsk` (Play's context menu): the quality sheet whatever the setting.
     func play(alwaysAsk: Bool) {
@@ -591,7 +605,7 @@ final class MacGlassDetailController {
         // « Resume » (and a Home card that plays): the release remembered,
         // at once (decisions D2, D4).
         if !alwaysAsk, resumeRememberedRelease() { return }
-        whenSourcesAreIn(picksAlone: !alwaysAsk && MacAutoQuality.picksAlone) { [weak self] in
+        whenSourcesAreIn(picksAlone: Self.waitsForEverySource(alwaysAsk)) { [weak self] in
             guard let self else { return }
             if let movie = self.movie {
                 self.playMovie(movie, alwaysAsk: alwaysAsk)
@@ -642,6 +656,8 @@ final class MacGlassDetailController {
         playFromPlayButton = true
         if !alwaysAsk, let pick = MacAutoQuality.pick(from: torrents) {
             start(pick, media: movie, title: movie.title)
+        } else if alwaysAsk {
+            qualityChoices = MacEpisodeSources.choosingSource(title: movie.title, media: movie, torrents: torrents)
         } else {
             qualityChoices = MacEpisodeSources(title: movie.title, media: movie, torrents: torrents)
         }
@@ -651,7 +667,7 @@ final class MacGlassDetailController {
     /// are part of its choice), its own sources, then the automatic quality
     /// or the picker, then subtitles and the player.
     func playEpisode(_ id: String, alwaysAsk: Bool) {
-        whenSourcesAreIn(picksAlone: !alwaysAsk && MacAutoQuality.picksAlone) { [weak self] in
+        whenSourcesAreIn(picksAlone: Self.waitsForEverySource(alwaysAsk)) { [weak self] in
             self?.resolveAndPlay(id, alwaysAsk: alwaysAsk, fromPlayButton: false)
         }
     }
@@ -666,7 +682,7 @@ final class MacGlassDetailController {
         page.busyEpisodeID = id
         if fromPlayButton { page.isPreparingPlay = true }
         let title = "\(show.title) — S\(String(format: "%02d", episode.season))E\(String(format: "%02d", episode.episode))"
-        resolveSources(of: episode, in: show, picksAlone: !alwaysAsk && MacAutoQuality.picksAlone) { [weak self] torrents in
+        resolveSources(of: episode, in: show, picksAlone: Self.waitsForEverySource(alwaysAsk)) { [weak self] torrents in
             // Dropped once the page has gone (its busy state was ended then).
             guard let self, self.isCurrent(token) else { return }
             let sorted = torrents.withMediaRuntime(of: episode, show: show).sorted(by: >)
@@ -685,7 +701,8 @@ final class MacGlassDetailController {
                 self.start(pick, media: episode, title: title)
             } else {
                 self.endBusy()
-                self.qualityChoices = MacEpisodeSources(title: title, media: episode, torrents: sorted)
+                self.qualityChoices = alwaysAsk ? MacEpisodeSources.choosingSource(title: title, media: episode, torrents: sorted)
+                    : MacEpisodeSources(title: title, media: episode, torrents: sorted)
             }
         }
     }
@@ -747,6 +764,23 @@ final class MacGlassDetailController {
         }, late: { sources in
             _ = keep(sources)
         })
+    }
+
+    /// A release picked in the quality sheet. In « Choose Source »
+    /// (`sources.choosingSource`, a release remembered or not),
+    /// `SourceChoice.plan`: from the saved position, decided — as the
+    /// sheet's line says; the remembered one picked again is « Resume »
+    /// itself (its patience, D5).
+    func startPicked(_ torrent: Torrent, from sources: MacEpisodeSources) {
+        guard sources.choosingSource || sources.remembered != nil else {
+            return start(torrent, media: sources.media, title: sources.title)
+        }
+        let remembered = sources.remembered
+        let plan = SourceChoice.plan(picked: torrent, remembered: remembered,
+                                     savedProgress: MacPlaybackProgress.saved(for: sources.media))
+        print(SourceChoice.logLine(mediaID: sources.media.id, picked: torrent, plan: plan, remembered: remembered))
+        start(torrent, media: sources.media, title: sources.title, startFraction: plan.start,
+              patience: plan.replaysRemembered ? UpNextResume.patience : nil)
     }
 
     /// The player sheet at once — unless the page has gone in the meantime

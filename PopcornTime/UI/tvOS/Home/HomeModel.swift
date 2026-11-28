@@ -42,6 +42,9 @@ struct HomeActions {
     var isWatched: (HomeItem) -> Bool? = { _ in nil }
     var toggleWatched: (HomeItem) -> Void = { _ in }
     var removeFromContinueWatching: (HomeItem) -> Void = { _ in }
+    /// A resume card's « Choose Source »: the title's page, then its
+    /// chooser (`SourceChoice`).
+    var chooseSource: (_ item: HomeItem, _ shelf: String?) -> Void = { _, _ in }
     /// The page filtered on a service goes back to the usual one (Menu at
     /// its top, as « All » does).
     var showUsualPage: () -> Void = {}

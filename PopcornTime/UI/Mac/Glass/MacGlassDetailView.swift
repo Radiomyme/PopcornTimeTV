@@ -30,7 +30,8 @@ final class MacGlassPageState {
     @ObservationIgnored var relatedMedia: [String: Media] = [:]
     /// The title's IMDb id: its facts as the Home tells them (`HomeTitleFacts`).
     @ObservationIgnored var imdbId: String?
-    /// Play's context menu: always show the quality sheet.
+    /// Play's context menu, and « Choose Source » beside Play: always show
+    /// the quality sheet, with the release « Resume » replays marked.
     @ObservationIgnored var chooseQuality: () -> Void = {}
     /// An episode's context menu: the same for that episode.
     @ObservationIgnored var chooseEpisodeQuality: (_ episodeID: String) -> Void = { _ in }
@@ -551,6 +552,16 @@ struct MacGlassActionRow: View {
             if let play = model.play ?? (model.loadError == nil ? nil : GlassPlayInfo()) {
                 playButton(play)
             }
+            // « Resume » replays a release without asking: the way to
+            // another one, right beside it (`SourceChoice`).
+            if model.loadError == nil, model.play?.rememberedSource != nil {
+                MacGlassCircleAction(
+                    systemImage: "list.bullet",
+                    caption: Text("Sources.Choose"),
+                    action: page.chooseQuality
+                )
+                .accessibilityIdentifier("Detail.ChooseSource")
+            }
             if model.hasTrailer {
                 Button(action: actions.playTrailer) {
                     Label("Trailer", systemImage: "film")
@@ -620,8 +631,9 @@ struct MacGlassActionRow: View {
         .buttonStyle(HomePrimaryButtonStyle())
         .fixedSize()
         .contextMenu {
+            // The same action as « Choose Source » beside Play: one name.
             Button(action: page.chooseQuality) {
-                Label("Choose Quality…", systemImage: "slider.horizontal.3")
+                Label("Sources.Choose", systemImage: "list.bullet")
             }
         }
         #if DEBUG
