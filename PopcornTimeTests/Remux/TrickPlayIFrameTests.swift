@@ -415,4 +415,177 @@ extension TrickPlayIFrameTests {
         var unknown = TrickPlayScanWatch()
         check(unknown.wanted(50, rate: 8, played: nil) == nil, "nothing known: nil (the remux keeps its own idea)")
     }
+
+    // MARK: A partial keyframe index (5.5.1)
+
+    /// The index stops at 80 s of a 120 s film: the list is exact up to its last keyframe, then
+    /// estimated. Every listed segment has its I-frame; one past the frontier stands in from the
+    /// frontier; once written, each one's own keyframe and tfdt, estimated tail included, the
+    /// tfdts never going back.
+    func testAPartialKeyframeIndexHasAnIFrameForEveryListedSegment() {
+        let stream = RemuxTestStreams.make {
+            $0.isKeyframe = { index, _ in index % 60 == 0 }
+            $0.cues = .back
+            $0.segmentSizeKnown = true
+            $0.cuesUpToSeconds = 80
+        }
+        guard let files = temporaryInput(stream.layout().data) else { return }
+        let remux = RemuxPlayback(localFile: files.input, streamer: nil)
+        remux.startsTicksOnDemand = false
+        defer { remux.stop(); remux.runTick(timer: false) }
+        var ticks = 0
+        while (remux.session?.progress.segmentsWritten ?? 0) < 3, ticks < 50 {
+            clock.now += 1
+            remux.runTick(timer: false)
+            ticks += 1
+        }
+        guard let session = remux.session, session.progress.segmentsWritten >= 3,
+              let playlist = session.iFramePlaylist(), let list = session.playerTimelineDurations() else {
+            return check(false, "the remux writes its first segments and serves its playlists")
+        }
+        check(session.isJumpPlanPartial, "the plan is partial")
+        let entries = playlist.split(separator: "\n").filter { $0.hasPrefix("iframe") }
+        eq(entries.count, list.count, "one I-frame per listed segment, the estimated tail included")
+        let output = remux.outputDirectory
+        if session.progress.segmentsWritten < list.count {
+            let frontier = session.progress.segmentsWritten - 1
+            let last = RemuxIFrames.readKeyframe(segmentAt: output.appendingPathComponent("vseg\(frontier).m4s"))
+            let tail = remux.iFrameSegment(index: list.count - 1).flatMap { data in
+                RemuxIFrames.firstKeyframe(inSegmentHeader: data).map { data.subdata(in: $0.dataOffset..<($0.dataOffset + $0.size)) }
+            }
+            check(last != nil && tail == last?.sample, "the last estimated segment, not written yet: the frontier's picture")
+        }
+        // To the end, the playhead following the conversion.
+        ticks = 0
+        while session.progress.segmentsWritten < list.count, !session.progress.finished, ticks < 400 {
+            let seconds = session.progress.mediaSeconds
+            remux.updatePlaybackPositions(played: max(0, seconds - 6), wanted: max(0, seconds - 6))
+            clock.now += 1
+            remux.runTick(timer: true) // the pump's own ticks: its end is written after idle ones
+            ticks += 1
+        }
+        check(session.progress.segmentsWritten >= list.count, "every listed segment is written",
+              "\(session.progress.segmentsWritten) of \(list.count), finished \(session.progress.finished), \(ticks) ticks")
+        var previous: UInt64 = 0
+        var own = 0
+        for k in 0..<list.count {
+            guard let data = remux.iFrameSegment(index: k), let key = RemuxIFrames.firstKeyframe(inSegmentHeader: data) else {
+                check(false, "iframe\(k) answers"); continue
+            }
+            check(key.baseDecodeTime >= previous, "iframe\(k): its tfdt doesn't go back", "\(key.baseDecodeTime) < \(previous)")
+            previous = key.baseDecodeTime
+            guard let source = RemuxIFrames.readKeyframe(segmentAt: output.appendingPathComponent("vseg\(k).m4s")) else { continue }
+            own += 1
+            eq(data.subdata(in: key.dataOffset..<(key.dataOffset + key.size)), source.sample, "iframe\(k): vseg\(k)'s keyframe")
+            eq(key.baseDecodeTime, source.keyframe.baseDecodeTime, "iframe\(k): vseg\(k)'s tfdt")
+        }
+        check(own >= list.count - 1, "the segments open on a keyframe (a tail filler at most aside)", "\(own) of \(list.count)")
+    }
+
+    // MARK: Dolby Vision 8.1 → HDR10+, and Dolby Vision kept (PT_DV_FIXTURES, F12_dv81.mkv)
+
+    private func f12URL() throws -> URL {
+        guard let folder = ProcessInfo.processInfo.environment["PT_DV_FIXTURES"], !folder.isEmpty else {
+            throw XCTSkip("set PT_DV_FIXTURES to a folder holding F12_dv81.mkv")
+        }
+        let url = URL(fileURLWithPath: folder).appendingPathComponent("F12_dv81.mkv")
+        guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("no F12_dv81.mkv in PT_DV_FIXTURES") }
+        return url
+    }
+
+    /// The whole file converted as the app does with `mode`, into a temporary folder.
+    private func convertedF12(_ mode: DolbyVisionPlaybackMode, hdr10Plus: Bool) throws -> (session: MKVToHLSRemuxSession, output: URL)? {
+        let url = try f12URL()
+        guard let files = temporaryInput(Data()) else { return nil }
+        var options = MKVToHLSRemuxSession.Options()
+        options.dolbyVisionMode = mode
+        options.hdr10PlusFromDolbyVision = hdr10Plus
+        let session = try MKVToHLSRemuxSession(inputFile: url, outputDirectory: files.output, options: options)
+        session.markInputComplete()
+        var result = session.prepare()
+        var tries = 0
+        while result == .needMoreData, tries < 50 { result = session.prepare(); tries += 1 }
+        guard result == .ready else { check(false, "F12 gets ready", "\(result)"); return nil }
+        var idle = 0, calls = 0
+        while idle < 3, calls < 10_000, session.writeFailure == nil {
+            let written = session.pump(maxNewSegments: 2)
+            calls += 1
+            idle = (written == 0 && !session.stoppedAtInputBudget) ? idle + 1 : 0
+        }
+        session.finish()
+        check(session.writeFailure == nil, "no write failure")
+        return (session, files.output)
+    }
+
+    /// HEVC NAL unit types of a length-prefixed (4 bytes) sample; nil when the prefixes don't tile it.
+    private func nalUnits(_ sample: Data) -> [[UInt8]]? {
+        let bytes = [UInt8](sample)
+        var units: [[UInt8]] = []
+        var at = 0
+        while at + 4 <= bytes.count {
+            let length = Int(bytes[at]) << 24 | Int(bytes[at + 1]) << 16 | Int(bytes[at + 2]) << 8 | Int(bytes[at + 3])
+            guard length > 0, at + 4 + length <= bytes.count else { return nil }
+            units.append(Array(bytes[(at + 4)..<(at + 4 + length)]))
+            at += 4 + length
+        }
+        return at == bytes.count ? units : nil
+    }
+
+    /// Every I-frame of the converted film: the keyframe opening its segment, byte for byte.
+    private func iFrameSamples(_ session: MKVToHLSRemuxSession, output: URL) -> [Data] {
+        let count = session.progress.segmentsWritten
+        var samples: [Data] = []
+        for k in 0..<count {
+            guard let read = RemuxIFrames.readKeyframe(segmentAt: output.appendingPathComponent("vseg\(k).m4s")) else { continue }
+            let fragment = RemuxIFrames.fragment(keyframe: read.keyframe, sample: read.sample, sequence: UInt32(k + 1))
+            guard let key = RemuxIFrames.firstKeyframe(inSegmentHeader: fragment) else { continue }
+            samples.append(fragment.subdata(in: key.dataOffset..<(key.dataOffset + key.size)))
+        }
+        return samples
+    }
+
+    /// HDR10+ made from the RPUs (the tvOS setting): the I-frames carry what the video segments
+    /// carry — no RPU / EL unit, one HDR10+ SEI — and the I-frame stream is announced with the
+    /// variant's CODECS, SUPPLEMENTAL-CODECS (…/cdm4) and VIDEO-RANGE=PQ.
+    func testHDR10PlusFromDolbyVisionIFramesCarryTheConvertedBitstream() throws {
+        guard let (session, output) = try convertedF12(.hdr10Plus, hdr10Plus: true), let video = session.video else { return }
+        eq(video.supplementalCodecs, video.codecs + "/cdm4", "HDR10+ signalled on the variant")
+        let samples = iFrameSamples(session, output: output)
+        check(samples.count >= 2, "F12 has I-frames", "\(samples.count)")
+        for (index, sample) in samples.enumerated() {
+            guard let units = nalUnits(sample) else { check(false, "iframe\(index): length prefixes tile the sample"); continue }
+            let types = units.map { ($0[0] >> 1) & 0x3F }
+            check(!types.contains(62) && !types.contains(63), "iframe\(index): no Dolby Vision RPU / EL", "\(types)")
+            eq(units.filter { RemuxCodecs.hevcNALHasHDR10Plus($0) }.count, 1, "iframe\(index): its HDR10+ SEI")
+            check(types.contains { (16...21).contains($0) }, "iframe\(index): an IRAP picture", "\(types)")
+        }
+        let master = HLSPlaylists.master(video: video, audio: session.audioRenditions, subtitles: [], external: [],
+                                         bandwidth: 20_000_000, iFrames: .init(bandwidth: 500_000, uri: RemuxIFrames.playlistName))
+        let lines = master.split(separator: "\n").map(String.init)
+        guard let variant = lines.first(where: { $0.hasPrefix("#EXT-X-STREAM-INF:") }),
+              let iFrames = lines.first(where: { $0.hasPrefix("#EXT-X-I-FRAME-STREAM-INF:") }) else {
+            return check(false, "a variant and an I-frame stream", master)
+        }
+        for attribute in ["SUPPLEMENTAL-CODECS=\"\(video.codecs)/cdm4\"", "VIDEO-RANGE=PQ", "RESOLUTION="] {
+            check(variant.contains(attribute) && iFrames.contains(attribute), "\(attribute) on both", "\(variant)\n\(iFrames)")
+        }
+        check(iFrames.contains("CODECS=\"\(video.codecs)\""), "the video's CODECS, without audio", iFrames)
+        let initSegment = (try? Data(contentsOf: output.appendingPathComponent("video_init.mp4"))) ?? Data()
+        check(initSegment.range(of: Data("dvvC".utf8)) == nil, "the shared init segment: no dvvC")
+    }
+
+    /// Dolby Vision kept: the I-frames keep their RPU, announced with the Dolby Vision pairing.
+    func testDolbyVisionIFramesKeepTheirRPU() throws {
+        guard let (session, output) = try convertedF12(.dolbyVision, hdr10Plus: false), let video = session.video else { return }
+        check(video.supplementalCodecs?.hasPrefix("dvh1.08.") == true, "Dolby Vision 8.1 signalled", "\(video.supplementalCodecs ?? "-")")
+        let samples = iFrameSamples(session, output: output)
+        check(samples.count >= 2, "F12 has I-frames", "\(samples.count)")
+        for (index, sample) in samples.enumerated() {
+            let types = (nalUnits(sample) ?? []).map { ($0[0] >> 1) & 0x3F }
+            check(types.contains(62), "iframe\(index): its Dolby Vision RPU", "\(types)")
+        }
+        let line = HLSPlaylists.iFrameStreamInf(video: video, stream: .init(bandwidth: 1, uri: RemuxIFrames.playlistName))
+        check(line.contains("SUPPLEMENTAL-CODECS=\"\(video.supplementalCodecs ?? "")\"") && line.contains("VIDEO-RANGE=PQ"),
+              "Dolby Vision on the I-frame stream", line)
+    }
 }
