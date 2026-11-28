@@ -458,6 +458,28 @@ struct PlayerTrackSummary {
         }
         return summaries
     }
+
+    /// What the stats overlays print after an audio track's format: Dolby
+    /// Atmos only when the rendition played is known to carry it (`isAtmos`:
+    /// the remux found E-AC-3 JOC in it); E-AC-3 alone is Dolby Digital Plus
+    /// — every E-AC-3 used to read « Atmos-capable », Atmos or not.
+    static func audioFormatLabel(fourCC: String, isAtmos: Bool?) -> String {
+        switch fourCC {
+        case "ec-3": return isAtmos == true ? "  → Dolby Atmos" : "  → Dolby Digital Plus"
+        case "ac-3": return "  → Dolby Digital"
+        default: return ""
+        }
+    }
+
+    /// Index, in the item's audible group, of the option being played (the
+    /// remux master lists its audio renditions in the session's order); nil
+    /// when the item has no audible group or nothing is selected.
+    @MainActor
+    static func playingAudioOptionIndex(of item: AVPlayerItem) async -> Int? {
+        guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+              let option = item.currentMediaSelection.selectedMediaOption(in: group) else { return nil }
+        return group.options.firstIndex(of: option)
+    }
 }
 
 /// The audio / subtitle choice of an item, re-applicable to a NEW item of

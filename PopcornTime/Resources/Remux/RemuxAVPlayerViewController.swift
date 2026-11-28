@@ -2938,6 +2938,22 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
 
     /// Formats AVPlayer resolved, refreshed asynchronously by the stats timer.
     private var trackSummaries: [PlayerTrackSummary] = []
+
+    /// The audio rendition played carries Dolby Atmos (remux route: its
+    /// E-AC-3 JOC); nil when unknown (direct route, nothing selected yet).
+    private var playingAudioIsAtmos: Bool?
+
+    /// Updates `playingAudioIsAtmos` from the item's selected audio option.
+    private func refreshPlayingAudioAtmos() {
+        guard let item = player?.currentItem, let renditions = remux?.session?.audioRenditions else {
+            playingAudioIsAtmos = nil
+            return
+        }
+        Task { @MainActor [weak self] in
+            let index = await PlayerTrackSummary.playingAudioOptionIndex(of: item)
+            self?.playingAudioIsAtmos = index.flatMap { renditions.indices.contains($0) ? renditions[$0].isAtmos : nil }
+        }
+    }
     private var isLoadingTrackSummaries = false
 
     private func reloadTrackSummaries() {
@@ -2958,14 +2974,15 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
     private func refreshStats() {
         guard !statsLabel.isHidden else { return }
         reloadTrackSummaries()
+        refreshPlayingAudioAtmos()
         var lines = ["Engine  \(engineLine)"]
         if player?.currentItem != nil {
             for track in trackSummaries {
                 if track.mediaType == .video {
                     lines.append("Video   \(track.fourCC)  \(track.width)×\(track.height)")
                 } else {
-                    let atmos = track.fourCC == "ec-3" ? "  → Dolby (Atmos-capable, Apple renderer)" : ""
-                    lines.append("Audio   \(track.fourCC)  \(track.channels) ch\(atmos)")
+                    let format = PlayerTrackSummary.audioFormatLabel(fourCC: track.fourCC, isAtmos: playingAudioIsAtmos)
+                    lines.append("Audio   \(track.fourCC)  \(track.channels) ch\(format)")
                 }
             }
         }
