@@ -48,6 +48,9 @@ final class SkipMarkerWatch: ObservableObject {
 
     /// The « next episode » card is on screen (the tests replace it).
     static var isUpNextCardUp: () -> Bool = { UpNextSession.current?.card != nil }
+    /// Where the credits that end the file start (nil: none), to the
+    /// episode's session at each tick (the tests replace it).
+    static var useCredits: (TimeInterval?) -> Void = { UpNextSession.current?.useCredits(at: $0) }
 
     /// A Matroska file still downloading: its chapters are asked again this often…
     static let retryInterval: TimeInterval = 10
@@ -94,9 +97,9 @@ final class SkipMarkerWatch: ObservableObject {
         // Never with the « next episode » card: they share a place.
         if offer != nil, Self.isUpNextCardUp() { offer = nil }
         show(offer)
-        if let credits = markers.creditsStart {
-            UpNextSession.current?.useCredits(at: credits)
-        }
+        // Credits taken back too (nil): read before the file's length, they
+        // seemed to end it, and the length now known says otherwise.
+        Self.useCredits(markers.creditsStart)
     }
 
     /// No button for now: a resume or a jump is on its way, the item is

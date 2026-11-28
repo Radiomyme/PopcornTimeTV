@@ -21,6 +21,7 @@ final class SkipMarkerWatchTests: XCTestCase {
     override func tearDown() async throws {
         SkipMarkerWatch.current?.stop()
         SkipMarkerWatch.isUpNextCardUp = { UpNextSession.current?.card != nil }
+        SkipMarkerWatch.useCredits = { UpNextSession.current?.useCredits(at: $0) }
         files.forEach { try? FileManager.default.removeItem(at: $0) }
         try await super.tearDown()
     }
@@ -93,6 +94,34 @@ final class SkipMarkerWatchTests: XCTestCase {
         // The credits that end the episode: the card's place, no button.
         watch.tick(position: 2600, duration: 2640)
         XCTAssertNil(watch.active)
+    }
+
+    func testCreditsTakenBackOnceTheLengthIsKnown() async throws {
+        // A Matroska file without Info Duration: « Credits » 41:40–43:20 seem to end it…
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("skip-\(UUID().uuidString).mkv")
+        let chapters = MatroskaChaptersTests.chapters([MatroskaChaptersTests.edition([
+            MatroskaChaptersTests.atom(60, 150, titles: ["Intro"]),
+            MatroskaChaptersTests.atom(150, titles: ["Act 1"]),
+            MatroskaChaptersTests.atom(2500, 2600, titles: ["Credits"]),
+        ], isDefault: true)])
+        try Data(MatroskaChaptersTests.file(between: chapters, duration: nil)).write(to: url)
+        files.append(url)
+        var forwarded: [TimeInterval?] = []
+        SkipMarkerWatch.useCredits = { forwarded.append($0) }
+        let watch = SkipMarkerWatch.watch(for: url, media: nil)
+        let deadline = Date().addingTimeInterval(10)
+        while watch.markers.isEmpty, Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(watch.markers.markers.map(\.kind), [.intro, .credits])
+        watch.tick(position: 10, duration: nil)
+        XCTAssertEqual(forwarded.last, 2500)
+        // … until the player knows the length: 40 s of story follow them, the card is not there.
+        watch.tick(position: 11, duration: 2640)
+        XCTAssertEqual(forwarded.last, .some(nil))
+        XCTAssertNil(watch.markers.creditsStart)
+        watch.tick(position: 2550, duration: 2640)
+        XCTAssertEqual(watch.active?.kind, .credits, "a button now, as for credits followed by a scene")
     }
 
     func testAnMP4WhoseMovieBoxIsNotDownloadedIsAskedAgain() async throws {

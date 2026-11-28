@@ -56,12 +56,14 @@ final class MatroskaChaptersTests: XCTestCase {
         el([0x10, 0x43, 0xA7, 0x70], editions.flatMap { $0 })
     }
 
-    /// EBML header, Segment (unknown size), [SeekHead], Info (duration), Tracks (one video
+    /// EBML header, Segment (unknown size), [SeekHead], Info (`duration`, nil: none), Tracks (one video
     /// track), `between`, a Cluster, `tail`.
-    static func file(between: [UInt8], tail: [UInt8] = [], seekToTail: Bool = false) -> [UInt8] {
+    static func file(between: [UInt8], tail: [UInt8] = [], seekToTail: Bool = false, duration: Double? = 2640) -> [UInt8] {
         let header = el([0x1A, 0x45, 0xDF, 0xA3], el([0x42, 0x82], Array("matroska".utf8)))
         var info = el([0x2A, 0xD7, 0xB1], uint(1_000_000))
-        info += el([0x44, 0x89], withUnsafeBytes(of: (2_640_000.0).bitPattern.bigEndian, Array.init))   // Duration: 2640 s in 1 ms ticks
+        if let duration = duration {   // Duration in 1 ms ticks
+            info += el([0x44, 0x89], withUnsafeBytes(of: (duration * 1000).bitPattern.bigEndian, Array.init))
+        }
         let infoElement = el([0x15, 0x49, 0xA9, 0x66], info)
         let track = el([0xAE], el([0xD7], [1]) + el([0x73, 0xC5], [1]) + el([0x83], [1]) + el([0x86], Array("V_MPEG4/ISO/AVC".utf8)))
         let tracks = el([0x16, 0x54, 0xAE, 0x6B], track)
