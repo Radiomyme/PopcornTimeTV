@@ -245,8 +245,15 @@ final class SpeechActivityDetectorTests: CheckedTestCase {
                 check(false, "\(file): Apple's \(codecID) decoder")
                 continue
             }
+            let clock = ContinuousClock.now
             for frame in frames { detector.decode(accessUnit: frame.data, presentationTime: frame.time) }
             detector.finish()
+            // The cost of the speech reference (decoding is all of it), for the log: seconds of
+            // audio per second of work, on this Mac, in this unoptimised bundle.
+            let elapsed = ContinuousClock.now - clock
+            let work = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+            print(String(format: "[SpeechCost] %@ (%@, %ld ch): %.0f s of audio in %.3f s, %.0fx real time", file, codecID, Int(track.channels),
+                         detector.activity().knownSeconds, work, detector.activity().knownSeconds / max(work, 1e-6)))
             eq(detector.channelSource, source, "\(file): the dialogue signal")
             eq(detector.accessUnitsRejected, 0, "\(file): every unit decodes")
             let span = (frames.last?.time ?? 0) - (frames.first?.time ?? 0)

@@ -7,7 +7,9 @@
 //  and downloaded subtitle are made independently from the same utterances, shifted by known
 //  offsets and frame-rate ratios. Positives must come back within 50 ms, negatives (unrelated
 //  films, noise, an offset beyond the search) must all be rejected. Films are 20 min here, not
-//  2 h, and fewer trials run: the test bundle is built without optimisation.
+//  2 h, and fewer trials run: the test bundle is built without optimisation. Then the timings of
+//  real OpenSubtitles files (Fixtures/Subtitles/Sync, text replaced): a telesync left alone, a
+//  web file found in sync, a 25 fps release found with and without the frame-rate prior.
 //
 
 import XCTest
@@ -282,6 +284,143 @@ final class SubtitleSyncAlignerTests: CheckedTestCase {
         check(!SubtitleSyncAligner.decision(for: kept, applied: first.transform, applications: 1).apply, "a later agreeing one is not")
         let rejected = SubtitleSyncEstimate.rejected("x", kind: .speech)
         eq(SubtitleSyncAligner.combine(first, rejected).transform, first.transform, "a later rejected estimate keeps the earlier one")
+    }
+
+    // MARK: Start-to-start refinement, several tracks, the ratio prior
+
+    /// One author shows each line until the next starts (contiguous cues, as on some streaming
+    /// services), the other leaves gaps: the whole-cue match was pulled by up to 0.5 s on real
+    /// files; lining starts up finds the offset.
+    func testStartsLineUpWhateverTheDisplayTimes() {
+        for seed: UInt64 in [11, 12] {
+            let film = F.film(seed: seed, duration: duration)
+            var contiguous = F.subtitles(film, seed: seed &+ 1, duration: duration)
+            for k in contiguous.indices.dropLast() where contiguous[k + 1].start - contiguous[k].end < 3 {
+                contiguous[k].end = contiguous[k + 1].start - 0.001
+            }
+            let reference = SubtitleSyncReference(cues: F.cues(contiguous), observed: [0...duration])
+            let gaps = F.subtitles(film, seed: seed &+ 2, duration: duration).map { Span(start: $0.start, end: $0.start + 0.6 * ($0.end - $0.start)) }
+            for offset in [-2.4, 1.7] {
+                let estimate = SubtitleSyncAligner.estimate(cues: F.cues(F.shift(gaps, ratio: 1, offset: offset)), reference: reference)
+                check(recovered(estimate, ratio: 1, offset: offset), "film \(seed), offset \(offset): starts lined up", estimate.summary)
+            }
+        }
+    }
+
+    private typealias Span = SubtitleSyncSpan
+
+    func testSeveralTracksMakeOneReference() {
+        let a = [Span(start: 1, end: 3), Span(start: 5, end: 6)], b = [Span(start: 2, end: 4)]
+        let both = SubtitleSyncReference(tracks: [a, b, []], observed: [0...10])
+        eq(both.trackCount, 2, "empty tracks left out")
+        eq(both.onsets, [1, 2, 5], "every track's starts")
+        eq(both.cueCount, 2, "the densest track's cues")
+        let value: (Double) -> Float = { both.values[Int($0 * SubtitleSyncReference.rate)] }
+        check(value(1.5) == 0.5 && value(2.5) == 1 && value(3.5) == 0.5 && value(4.5) == 0, "activity averaged",
+              "\(value(1.5)) \(value(2.5)) \(value(3.5)) \(value(4.5))")
+        eq(SubtitleSyncReference(cues: [], observed: [0...10]).onsets, [], "no cues, no starts")
+
+        eq(SubtitleAutoSyncPlan.referenceTracks(cueCounts: [300, 20, 250, 120]), [0, 2, 3], "a track under 40 % of the densest is left out, densest first")
+        eq(SubtitleAutoSyncPlan.referenceTracks(cueCounts: [0, 0]), [], "nothing yet")
+        eq(SubtitleAutoSyncPlan.referenceTracks(cueCounts: [12, 12]), [0, 1], "ties keep the track order")
+
+        // Two embedded tracks of different authors, both made from the film: aligned on together.
+        let film = F.film(seed: 21, duration: duration)
+        let first = SubtitleSyncAligner.speechSpans(from: F.cues(F.subtitles(film, seed: 211, duration: duration)))
+        let second = SubtitleSyncAligner.speechSpans(from: F.cues(F.subtitles(film, seed: 212, style: F.Style(jitter: 0.1), duration: duration)))
+        let reference = SubtitleSyncReference(tracks: [first, second], observed: [0...duration])
+        let external = F.cues(F.shift(F.subtitles(film, seed: 213, style: F.hard, duration: duration), ratio: 1, offset: 4.4))
+        let estimate = SubtitleSyncAligner.estimate(cues: external, reference: reference)
+        check(recovered(estimate, ratio: 1, offset: 4.4), "two tracks together", estimate.summary)
+    }
+
+    func testPriorRatios() {
+        typealias A = SubtitleSyncAligner
+        eq(A.priorRatios(subtitleFrameRate: 25, videoFrameRate: 23.976), [25 / 23.976], "a PAL release on a film-rate video")
+        eq(A.priorRatios(subtitleFrameRate: 23.976, videoFrameRate: 25), [23.976 / 25], "and the other way")
+        eq(A.priorRatios(subtitleFrameRate: 24, videoFrameRate: 23.976), [24 / 23.976], "the 1.001 pair")
+        eq(A.priorRatios(subtitleFrameRate: 23.98, videoFrameRate: 23.976), [], "the same rate written differently")
+        eq(A.priorRatios(subtitleFrameRate: 50, videoFrameRate: 25), [], "a field rate for a frame rate")
+        eq(A.priorRatios(subtitleFrameRate: 30, videoFrameRate: 23.976), [], "no candidate near 1.25")
+        eq(A.priorRatios(subtitleFrameRate: nil, videoFrameRate: 23.976), [], "nothing known")
+        eq(A.priorRatios(subtitleFrameRate: nil, videoFrameRate: nil, lastCue: 6300, duration: 6100), [23.976 / 25],
+           "a last cue past the end: the slower ratio that brings it inside")
+        eq(A.priorRatios(subtitleFrameRate: nil, videoFrameRate: nil, lastCue: 6120, duration: 6100), [], "within a minute: nothing")
+    }
+
+    /// Over a few minutes a 4 % ratio is just another offset curve: without prior support it is
+    /// only tried with 10 min of reference; with it, from the start.
+    func testRatioWithoutPriorWaitsForTenMinutes() {
+        let film = F.film(seed: 31, duration: duration)
+        let refSpans = F.subtitles(film, seed: 311, duration: duration)
+        let pal = F.cues(F.shift(F.subtitles(film, seed: 312, style: F.Style(jitter: 0.1), duration: duration), ratio: 25 / 23.976, offset: 1.3))
+        let early = SubtitleSyncReference(cues: F.cues(refSpans), observed: [0...300])
+        let none = SubtitleSyncAligner.estimate(cues: pal, reference: early)
+        check(!none.isConfident && none.transform.ratio == 1, "5 min, no prior: ratio 1 only, and rejected", none.summary)
+        var options = SubtitleSyncAligner.Options()
+        options.ratioPrior = SubtitleSyncAligner.priorRatios(subtitleFrameRate: 25, videoFrameRate: 23.976)
+        let supported = SubtitleSyncAligner.estimate(cues: pal, reference: early, options: options)
+        check(recovered(supported, ratio: 25 / 23.976, offset: 1.3, tolerance: 0.1), "5 min with the prior: found", supported.summary)
+        check(supported.summary.contains("(ratio 1: "), "the log gives ratio 1's best too", supported.summary)
+        let long = SubtitleSyncAligner.estimate(cues: pal, reference: SubtitleSyncReference(cues: F.cues(refSpans), observed: [0...700]))
+        check(recovered(long, ratio: 25 / 23.976, offset: 1.3, tolerance: 0.1), "11 min, no prior: found", long.summary)
+        // A resume or a seek: 11 min apart, but only 6 min 40 s known — not a long reference.
+        let holes = SubtitleSyncReference(cues: F.cues(refSpans), observed: [0...200, 500...700])
+        check(holes.knownSeconds < 600 && (holes.knownRange.map { $0.upperBound - $0.lowerBound } ?? 0) >= 600,
+              "(the span is long, the known reference is not)", "\(holes.knownSeconds)")
+        let gapped = SubtitleSyncAligner.estimate(cues: pal, reference: holes)
+        check(gapped.transform.ratio == 1 && !gapped.isConfident, "a long span with holes, no prior: ratio 1 only, and rejected", gapped.summary)
+        let filled = SubtitleSyncAligner.estimate(cues: pal, reference: SubtitleSyncReference(cues: F.cues(refSpans), observed: [0...300, 400...710]))
+        check(recovered(filled, ratio: 25 / 23.976, offset: 1.3, tolerance: 0.1), "10 min known, with a hole: found", filled.summary)
+    }
+
+    // MARK: Real timings (Fixtures/Subtitles/Sync)
+
+    /// Timings of real OpenSubtitles files, text replaced (Fixtures/Subtitles/Sync):
+    /// - an animated film: its Italian and English SDH tracks as the embedded references (first
+    ///   15 min), a French web file of the Italian's timing source, and the French telesync —
+    ///   the most downloaded French row, so most likely the one a real device played (its log
+    ///   did not name the row: « 25/23.976, −3.43 s », rejected); 1.6 % fast, no standard ratio
+    ///   fits. The ranking now puts it last (`SubtitleMatchingTests`); the sync leaves it alone;
+    /// - a film whose English file was made for a 25 fps release, against a French one at 23.976.
+    func testRealTimings() {
+        func load(_ name: String) -> [SubtitleCue] {
+            SubtitleConversion.parse(String(decoding: Fixtures.data("Subtitles/Sync/\(name).srt"), as: UTF8.self))
+        }
+        let web = load("animated-fr-web"), telesync = load("animated-fr-telesync")
+        let italian = load("animated-it"), sdh = load("animated-en-sdh")
+        let robotFrench = load("robot-fr"), robot25 = load("robot-en-25fps")
+        check(web.count > 100 && telesync.count > 100 && italian.count > 60 && sdh.count > 200 && robotFrench.count > 100 && robot25.count > 60,
+              "fixtures read", "\([web, telesync, italian, sdh, robotFrench, robot25].map(\.count))")
+        check(SubtitleSyncAligner.speechSpans(from: sdh).count < sdh.count - 50, "the SDH sound cues and the ad are left out")
+        func reference(_ tracks: [[SubtitleCue]], _ known: Double) -> SubtitleSyncReference {
+            SubtitleSyncReference(tracks: tracks.map { SubtitleSyncAligner.speechSpans(from: $0.filter { $0.start < known }) }, observed: [0...known])
+        }
+        var prior = SubtitleSyncAligner.Options()
+        prior.ratioPrior = SubtitleSyncAligner.priorRatios(subtitleFrameRate: 23.976, videoFrameRate: 25)
+        for known in [146.0, 240, 360, 480, 600, 900] {
+            let tracks = reference([italian, sdh], known)
+            let ts = SubtitleSyncAligner.estimate(cues: telesync, reference: tracks)
+            check(!ts.isConfident, "\(Int(known)) s: the telesync is left alone", ts.summary)
+            check(known >= 600 || ts.transform.ratio == 1, "\(Int(known)) s: no ratio without support before 10 min", ts.summary)
+            let inSync = SubtitleSyncAligner.estimate(cues: web, reference: tracks)
+            let late = SubtitleSyncAligner.estimate(cues: web.map { SubtitleCue(start: $0.start + 2.5, end: $0.end + 2.5, text: $0.text, settings: nil) },
+                                                    reference: tracks)
+            let robot = SubtitleSyncAligner.estimate(cues: robotFrench, reference: reference([robot25], known), options: prior)
+            let robotAlone = SubtitleSyncAligner.estimate(cues: robotFrench, reference: reference([robot25], known))
+            if known >= 360 {
+                check(recovered(inSync, ratio: 1, offset: 0, tolerance: 0.1), "\(Int(known)) s: the web file is in sync", inSync.summary)
+                check(recovered(late, ratio: 1, offset: -2.5, tolerance: 0.1), "\(Int(known)) s: 2.5 s late, found", late.summary)
+                check(recovered(robot, ratio: 23.976 / 25, offset: -1.94, tolerance: 0.1), "\(Int(known)) s: 23.976/25 with the prior", robot.summary)
+            } else {
+                check(!inSync.isConfident || recovered(inSync, ratio: 1, offset: 0, tolerance: 0.1), "\(Int(known)) s: rejected or right", inSync.summary)
+            }
+            if known >= 600 {
+                check(recovered(robotAlone, ratio: 23.976 / 25, offset: -1.94, tolerance: 0.1), "\(Int(known)) s: 23.976/25 without the prior", robotAlone.summary)
+            } else {
+                check(!robotAlone.isConfident, "\(Int(known)) s: without the prior, rejected", robotAlone.summary)
+            }
+        }
     }
 
     func testDegenerateInputsAreRejectedWithoutTrapping() {

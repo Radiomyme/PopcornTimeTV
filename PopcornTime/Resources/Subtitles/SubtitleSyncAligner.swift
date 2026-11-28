@@ -6,18 +6,21 @@ import Accelerate
 //
 // It finds the map t' = ratio·t + offset that lines a downloaded subtitle
 // up with the playing file, from what is known so far:
-//   - the reference is either another subtitle track of the same file (only
-//     its cue timings matter, so any language works) or a soft speech
-//     probability decoded from the audio, each with a known/unknown mask so
-//     a partly read file is not mistaken for silence;
+//   - the reference is either the other subtitle tracks of the same file
+//     (only their cue timings matter, so any language works; several tracks
+//     are averaged) or a soft speech probability decoded from the audio,
+//     each with a known/unknown mask so a partly read file is not mistaken
+//     for silence;
 //   - both sides become 0…1 activity signals; the score at each offset is
 //     the weighted Pearson correlation over the known overlap, so a few
 //     minutes of reference against a whole film still score on the same
 //     scale as a full reference;
 //   - a 20 Hz FFT cross-correlation (vDSP) of the high-passed signals scans
 //     ±60 s for each frame-rate ratio (scene-scale structure removed, since
-//     unrelated films share it), then a prefix-sum search on the 100 Hz
-//     reference refines the offset to 1 ms;
+//     unrelated films share it) — a ratio other than 1 only with prior
+//     support or 10 min of reference —, then the offset is refined to 1 ms
+//     by lining cue starts up with the reference's starts (subtitles) or
+//     with speech onsets (audio);
 //   - a confident result needs a clear, unique peak (peak-to-sidelobe and
 //     best/second-peak ratios); anything else is reported and left alone.
 // Stateless and thread-safe: every call works on its own buffers.
@@ -74,7 +77,8 @@ struct SubtitleSyncReference {
     /// 1 where the reference is known, 0 where it is not (not yet read,
     /// skipped by a seek): unknown must not count as silence.
     let weights: [Float]
-    /// Reference cues inside the observed ranges (0 for speech).
+    /// Reference cues inside the observed ranges (0 for speech); with
+    /// several tracks, those of the densest.
     let cueCount: Int
     /// Seconds of known reference.
     let knownSeconds: Double
@@ -83,6 +87,12 @@ struct SubtitleSyncReference {
     let activeSeconds: Double
     /// First…last known instant, nil when nothing is known.
     let knownRange: ClosedRange<Double>?
+    /// Where the reference cues start (every track's, sorted; none for
+    /// speech). Lines appear at their start, whatever each author's display
+    /// time: the fine pass lines starts up with starts.
+    let onsets: [Double]
+    /// Text tracks behind the reference (0 for speech).
+    let trackCount: Int
 
     /// Embedded text-subtitle cues of the same file. `observed` are the media
     /// time ranges the demuxer has read so far: only there does "no cue"
@@ -92,6 +102,14 @@ struct SubtitleSyncReference {
     }
 
     init(spans: [SubtitleSyncSpan], observed: [ClosedRange<Double>]) {
+        self.init(tracks: [spans], observed: observed)
+    }
+
+    /// Several text tracks of the same file (`speechSpans` of each): their
+    /// activity is averaged (a stretch only one track subtitles counts half),
+    /// their cue starts are all kept. Tracks of one timing source change
+    /// nothing; tracks of different authors add edges each one misses.
+    init(tracks: [[SubtitleSyncSpan]], observed: [ClosedRange<Double>]) {
         let rate = Self.rate
         let horizon = observed.map(\.upperBound).filter(\.isFinite).max().map { min($0, Self.maxDuration) } ?? 0
         let count = horizon > 0 ? Int((horizon * rate).rounded(.up)) : 0
@@ -99,16 +117,30 @@ struct SubtitleSyncReference {
         let known = SubtitleSyncAligner.merged(observed.map { SubtitleSyncSpan(start: $0.lowerBound, end: $0.upperBound) },
                                                limit: horizon)
         SubtitleSyncAligner.accumulate(known, rate: rate, into: &weights)
+        let tracks = tracks.filter { !$0.isEmpty }
         var values = [Float](repeating: 0, count: count)
-        let active = SubtitleSyncAligner.merged(spans, limit: horizon)
-        SubtitleSyncAligner.accumulate(active, rate: rate, into: &values)
+        var onsets: [Double] = []
+        var densest = 0
+        for spans in tracks {
+            var track = [Float](repeating: 0, count: count)
+            SubtitleSyncAligner.accumulate(SubtitleSyncAligner.merged(spans, limit: horizon), rate: rate, into: &track)
+            let share = 1 / Float(tracks.count)
+            for i in 0..<count { values[i] += min(1, track[i]) * share }
+            let inside = spans.filter { span in
+                span.start.isFinite && known.contains { $0.start <= span.start && span.start < $0.end }
+            }
+            densest = max(densest, inside.count)
+            onsets += inside.map(\.start)
+        }
         // Weights are coverage fractions: a sample half known is a
         // half-weight sample of the same value.
         for i in 0..<count { values[i] = min(1, values[i]); weights[i] = min(1, weights[i]) }
         self.kind = .subtitles
         self.values = values
         self.weights = weights
-        self.cueCount = spans.filter { span in known.contains { $0.start <= span.start && span.start < $0.end } }.count
+        self.cueCount = densest
+        self.onsets = onsets.sorted()
+        self.trackCount = tracks.count
         (knownSeconds, activeSeconds, knownRange) = Self.statistics(values, weights)
     }
 
@@ -136,6 +168,8 @@ struct SubtitleSyncReference {
         self.values = values
         self.weights = weights
         self.cueCount = 0
+        self.onsets = []
+        self.trackCount = 0
         (knownSeconds, activeSeconds, knownRange) = Self.statistics(values, weights)
     }
 
@@ -170,15 +204,20 @@ struct SubtitleSyncEstimate {
     var isConfident: Bool
     /// Why the estimate is not usable (nil when confident).
     var rejection: String?
+    /// When another ratio was chosen: ratio 1's best offset and its coarse
+    /// score / peak-to-sidelobe, for the log.
+    var ratioOne: (offset: Double, score: Double, peakToSidelobe: Double)?
 
     /// The map to apply, nil when the estimate must be left alone.
     var acceptedTransform: SubtitleSyncTransform? { isConfident ? transform : nil }
 
     /// "offset +0.84 s, ratio 1, confidence 0.62/14.1/3.2, overlap 240 s / 52
     /// cues" (score / peak-to-sidelobe / peak ratio): the shared part of the
-    /// "[SubSync]" log line.
+    /// "[SubSync]" log line. Another ratio adds ratio 1's best: "(ratio 1:
+    /// +3.21 s, 0.40/5.1)".
     var summary: String {
         String(format: "offset %+.2f s, ratio ", transform.offset) + SubtitleSyncAligner.ratioLabel(transform.ratio)
+            + (ratioOne.map { String(format: " (ratio 1: %+.2f s, %.2f/%.1f)", $0.offset, $0.score, $0.peakToSidelobe) } ?? "")
             + String(format: ", confidence %.2f/%.1f/%.1f, overlap %.0f s / %d cues",
                      score, peakToSidelobe, peakRatio, overlapSeconds, overlapCues)
     }
@@ -221,10 +260,24 @@ enum SubtitleSyncAligner {
         /// A ratio is only tried when it drifts at least this much (seconds)
         /// across the known reference: below that it is indistinguishable
         /// from an offset and would win on noise. The 1.001 pair thus waits
-        /// for ~17 min of reference; 25/23.976 is tried from the start.
+        /// for ~17 min of reference.
         var minRatioDrift: Double = 1
-        /// Score a ratio other than 1 must gain over ratio 1 to be chosen.
+        /// Ratios something says the subtitle was made at (`priorRatios`:
+        /// its release's frame rate against the video's, a last cue past the
+        /// film's end): tried as soon as they drift `minRatioDrift`.
+        var ratioPrior: [Double] = []
+        /// Known reference (s, `SubtitleSyncReference.knownSeconds`, not its
+        /// span) before a ratio WITHOUT prior support is tried. Over a few
+        /// minutes a 4 % ratio is just another offset curve, and the best of
+        /// several noisy curves beats the true one too often (a French file
+        /// came out as 25/23.976 over 146 s on a real device; a telesync's
+        /// 1.6 % speed-up does the same in the tests); over 10 min the drift
+        /// (25 s) is unmistakable.
+        var unsupportedRatioSeconds: Double = 600
+        /// Score a ratio other than 1 must gain over ratio 1 to be chosen:
+        /// with prior support, and without.
         var ratioMargin: Double = 0.02
+        var unsupportedRatioMargin: Double = 0.05
         /// Cue display time counted at most (reading-time tails and stuck
         /// cues otherwise smear the signal); ffsubsync uses 10 s.
         var maxCueDuration: Double = 10
@@ -243,6 +296,16 @@ enum SubtitleSyncAligner {
     static let detrendWindow: Double = 5
     /// Half-width of the onset windows of the speech refinement.
     static let onsetWindow: Double = 0.3
+    /// How far (s) the start-to-start refinement may move the coarse
+    /// whole-cue peak: display-time habits moved it by up to 0.5 s on real
+    /// files.
+    static let onsetReach: Double = 0.75
+    /// Width (σ, s) of the start-to-start match: two authors' starts for
+    /// one line differ by a few frames to ~0.2 s.
+    static let onsetSigma: Double = 0.1
+    /// Fewest subtitle starts over a known reference for the start-to-start
+    /// refinement (else the whole-cue correlation).
+    static let minOnsets = 10
 
     // MARK: - Estimating
 
@@ -276,11 +339,18 @@ enum SubtitleSyncAligner {
         let maxOffset = options.maxOffset.isFinite ? min(max(options.maxOffset, 1), 600) : 60
         let lagRadius = Int((maxOffset * coarseRate).rounded(.up))
 
-        // Ratio candidates that can be told apart from an offset here.
+        // Ratio candidates that can be told apart from an offset here (the
+        // drift across the known span); one nothing supports only once that
+        // much reference is KNOWN — a resume or a seek leaves holes, and a
+        // long span over a few minutes of reference is no long reference.
         let knownSpan = known.upperBound - known.lowerBound
         var ratios = [1.0]
+        var supported = Set<Int>()
         for ratio in options.ratios where ratio.isFinite && ratio > 0.5 && ratio < 2 && abs(ratio - 1) > 1e-9 {
+            let prior = options.ratioPrior.contains { abs($0 - ratio) < 1e-6 }
+            guard prior || reference.knownSeconds >= options.unsupportedRatioSeconds else { continue }
             if abs(ratio - 1) * knownSpan >= options.minRatioDrift, !ratios.contains(where: { abs($0 - ratio) < 1e-9 }) {
+                if prior { supported.insert(ratios.count) }
                 ratios.append(ratio)
             }
         }
@@ -300,21 +370,30 @@ enum SubtitleSyncAligner {
         let refSpectra = (x: correlator.spectrum(ref.coarseX), m: correlator.spectrum(ref.coarseM), x2: correlator.spectrum(ref.coarseX2))
 
         // Coarse pass: one ρ(offset) curve per ratio. Ratio 1 keeps the slot
-        // unless another ratio beats it by the margin.
+        // unless another ratio beats it by the margin (a wider one without
+        // prior support) with a peak at least as distinct.
         var unity: Curve?
-        var other: (ratio: Double, curve: Curve, top: Double)?
-        for ratio in ratios {
+        var other: (ratio: Double, curve: Curve, top: Double, supported: Bool)?
+        for (index, ratio) in ratios.enumerated() {
             let scaled = spans.map { SubtitleSyncSpan(start: $0.start * ratio, end: $0.end * ratio) }
             let curve = coarseCurve(scaled, ref: ref, refSpectra: refSpectra, correlator: correlator, lagRadius: lagRadius,
                                     horizon: horizon, minOverlap: gates.minOverlap)
             if ratio == 1 { unity = curve; continue }
             guard let peak = curve.peak, curve.values[peak] > (other?.top ?? -.infinity) else { continue }
-            other = (ratio, curve, curve.values[peak])
+            other = (ratio, curve, curve.values[peak], supported.contains(index))
         }
         var best: (ratio: Double, curve: Curve)?
+        var ratioOne: (offset: Double, score: Double, peakToSidelobe: Double)?
         if let unity = unity, let u = unity.peak {
             best = (1, unity)
-            if let other = other, other.top >= unity.values[u] + options.ratioMargin { best = (other.ratio, other.curve) }
+            if let other = other, let o = other.curve.peak,
+               other.top >= unity.values[u] + (other.supported ? options.ratioMargin : options.unsupportedRatioMargin) {
+                let unityShape = unity.shape(around: u, rate: coarseRate)
+                if other.curve.shape(around: o, rate: coarseRate).peakToSidelobe >= unityShape.peakToSidelobe {
+                    best = (other.ratio, other.curve)
+                    ratioOne = (Double(u - lagRadius) / coarseRate, unity.values[u], unityShape.peakToSidelobe)
+                }
+            }
         } else if let other = other {
             best = (other.ratio, other.curve)
         }
@@ -325,18 +404,32 @@ enum SubtitleSyncAligner {
         let shape = curve.shape(around: peak, rate: coarseRate)
 
         // Fine pass on the 100 Hz reference, 10 ms then 1 ms steps. Against
-        // subtitles both sides share the same conventions, so whole cues
-        // are matched; against speech only cue starts are, because the
-        // reading-time tail after each line would drag the whole-cue match
-        // early by about half its length.
+        // subtitles, cue STARTS are lined up with the reference's starts:
+        // a line appears at its start, while display times follow each
+        // author's habits (contiguous cues on one side, gaps on the other
+        // moved a whole-cue match by up to 0.5 s on real files). Against
+        // speech only cue starts are matched too, because the reading-time
+        // tail after each line would drag the whole-cue match early by about
+        // half its length. Too few starts over the known reference: the
+        // whole-cue correlation.
         let coarseOffset = Double(peak - lagRadius) / coarseRate
         let scorer = SpanScorer(spans: spans.compactMap { span -> SubtitleSyncSpan? in
             let scaled = SubtitleSyncSpan(start: span.start * ratio, end: span.end * ratio)
             return scaled.end + coarseOffset > origin - 1 && scaled.start + coarseOffset < known.upperBound + 1 ? scaled : nil
         }, ref: ref)
-        let objective: (Double) -> Double = kind == .subtitles ? { scorer.pearson(at: $0).rho } : { scorer.onsetContrast(at: $0) }
+        let onsetMatch = kind == .subtitles ? OnsetMatcher(starts: scorer.spans.map(\.start), onsets: reference.onsets, scorer: scorer,
+                                                           around: coarseOffset) : nil
+        let objective: (Double) -> Double
+        if let onsetMatch {
+            objective = { onsetMatch.score(at: $0) }
+        } else if kind == .subtitles {
+            objective = { scorer.pearson(at: $0).rho }
+        } else {
+            objective = { scorer.onsetContrast(at: $0) }
+        }
         var bestOffset = coarseOffset, bestValue = objective(coarseOffset)
-        for (step, reach) in [(0.01, kind == .subtitles ? 0.15 : 0.3), (0.001, 0.012)] {
+        let reach = onsetMatch != nil ? Self.onsetReach : (kind == .subtitles ? 0.15 : 0.3)
+        for (step, reach) in [(0.01, reach), (0.001, 0.012)] {
             let centre = bestOffset
             for k in -Int((reach / step).rounded())...Int((reach / step).rounded()) {
                 let candidate = centre + Double(k) * step
@@ -350,7 +443,7 @@ enum SubtitleSyncAligner {
             transform: SubtitleSyncTransform(ratio: ratio, offset: (bestOffset * 1000).rounded() / 1000),
             score: score, peakToSidelobe: shape.peakToSidelobe, peakRatio: shape.peakRatio,
             overlapSeconds: overlap, overlapCues: scorer.knownSpans(at: bestOffset),
-            referenceKind: kind, subtitleRange: range, isConfident: false, rejection: nil)
+            referenceKind: kind, subtitleRange: range, isConfident: false, rejection: nil, ratioOne: ratioOne)
         if overlap < gates.minOverlap {
             estimate.rejection = String(format: "overlap %.0f s < %.0f s", overlap, gates.minOverlap)
         } else if estimate.overlapCues < gates.minCues {
@@ -367,6 +460,36 @@ enum SubtitleSyncAligner {
             estimate.isConfident = true
         }
         return estimate
+    }
+
+    // MARK: - Ratio prior
+
+    /// The speed ratios (of `candidates`) something supports for a
+    /// downloaded subtitle, for `Options.ratioPrior`:
+    /// - the frame rate of the release it was made for (OpenSubtitles'
+    ///   MovieFPS) against the video's: 25 against 23.976 is the PAL
+    ///   speed-up, 25/23.976 — within 0.3 % of a candidate;
+    /// - its last cue more than a minute past the film's end: a slower
+    ///   ratio that brings it back inside the film.
+    /// A prior only lets a ratio be tried early; the alignment still decides.
+    static func priorRatios(subtitleFrameRate: Double?, videoFrameRate: Double?, lastCue: Double? = nil,
+                            duration: Double? = nil, candidates: [Double] = Options().ratios) -> [Double] {
+        var out: [Double] = []
+        func add(_ ratio: Double) { if !out.contains(where: { abs($0 - ratio) < 1e-9 }) { out.append(ratio) } }
+        if let sub = subtitleFrameRate, let video = videoFrameRate, sub.isFinite, video.isFinite, sub > 1, video > 1 {
+            var ratio = sub / video
+            // A field rate given for a frame rate (50 for 25): the same speed.
+            if ratio > 1.9 { ratio /= 2 } else if ratio < 0.55 { ratio *= 2 }
+            if abs(ratio - 1) > 5e-4,
+               let nearest = candidates.filter({ abs($0 - 1) > 1e-9 }).min(by: { abs($0 / ratio - 1) < abs($1 / ratio - 1) }),
+               abs(nearest / ratio - 1) < 0.003 {
+                add(nearest)
+            }
+        }
+        if let last = lastCue, let duration, last.isFinite, duration.isFinite, duration > 0, last > duration + 60 {
+            for ratio in candidates where ratio < 1 && last * ratio <= duration + 30 { add(ratio) }
+        }
+        return out
     }
 
     // MARK: - Progressive use
@@ -386,9 +509,12 @@ enum SubtitleSyncAligner {
     /// rebuild is not free).
     static let deadBand: Double = 0.15
     /// An applied correction is only replaced when the new one moves the
-    /// subtitle at least this much somewhere in its span.
-    static let minMove: Double = 0.3
-    static let maxApplications = 2
+    /// subtitle at least this much somewhere in its span. A first estimate
+    /// made on 3–8 min of reference was up to 0.27 s off on real files, and
+    /// 0.3 s let the refinements leave it there.
+    static let minMove: Double = 0.2
+    /// An early offset, a refinement, the 1.001 ratio found past ~30 min.
+    static let maxApplications = 3
 
     /// Whether `candidate` should be applied now, given the transform
     /// already applied (nil: none) and how many times one was. The reason
@@ -425,8 +551,18 @@ enum SubtitleSyncAligner {
             let end = min(cue.end, start + maxDuration)
             if end > start { spans.append(SubtitleSyncSpan(start: start, end: end)) }
         }
-        return spans
+        // Lines shown back to back (each until the next starts, as some
+        // services time them) would merge into one long block with no edge
+        // between them: each keeps a short gap before the next.
+        for i in spans.indices.dropLast() where spans[i + 1].start - spans[i].end < cueGap {
+            spans[i].end = max(min(spans[i].end, spans[i + 1].start - cueGap), spans[i].start + 0.5 * (spans[i + 1].start - spans[i].start))
+        }
+        return spans.filter { $0.end > $0.start }
     }
+
+    /// Gap kept between back-to-back lines (`speechSpans`): a few 50 ms
+    /// samples of the coarse pass.
+    static let cueGap: Double = 0.2
 
     static func isMetadata(_ payload: String, nearEnds: Bool) -> Bool {
         let text = stripTags(payload)
@@ -780,6 +916,11 @@ private struct SpanScorer {
         return total
     }
 
+    /// Whether the reference is known over all of [a, b].
+    func isKnown(from a: Double, to b: Double) -> Bool {
+        b > a && integral(ref.prefixM, a, b) >= 0.99 * (b - a) * SubtitleSyncReference.rate
+    }
+
     /// Σ of the 100 Hz series over [a, b) seconds, linear inside a sample.
     private func integral(_ prefix: [Double], _ a: Double, _ b: Double) -> Double {
         cumulative(prefix, b) - cumulative(prefix, a)
@@ -792,6 +933,46 @@ private struct SpanScorer {
         guard x < Double(n) else { return prefix[n] }
         let i = Int(x)
         return prefix[i] + (x - Double(i)) * (prefix[i + 1] - prefix[i])
+    }
+}
+
+/// Start-to-start match of the fine pass against subtitles: Σ over the
+/// subtitle's starts of a Gaussian of the distance to each reference start
+/// nearby. Its maximum is the most common start difference: where most lines
+/// appear together. Only the starts whose whole reach lies over known
+/// reference count, the same ones at every offset tried.
+private struct OnsetMatcher {
+    let starts: [Double]
+    let onsets: [Double]
+
+    init?(starts allStarts: [Double], onsets: [Double], scorer: SpanScorer, around offset: Double) {
+        let margin = SubtitleSyncAligner.onsetReach + 4 * SubtitleSyncAligner.onsetSigma
+        let starts = allStarts.filter { scorer.isKnown(from: $0 + offset - margin, to: $0 + offset + margin) }
+        guard starts.count >= SubtitleSyncAligner.minOnsets, onsets.count >= SubtitleSyncAligner.minOnsets else { return nil }
+        self.starts = starts
+        self.onsets = onsets
+    }
+
+    func score(at offset: Double) -> Double {
+        let sigma = SubtitleSyncAligner.onsetSigma, reach = 4 * sigma
+        let k = -1 / (2 * sigma * sigma)
+        var total = 0.0
+        for start in starts {
+            let t = start + offset
+            // First onset ≥ t − reach.
+            var lo = 0, hi = onsets.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if onsets[mid] < t - reach { lo = mid + 1 } else { hi = mid }
+            }
+            var i = lo
+            while i < onsets.count, onsets[i] <= t + reach {
+                let d = onsets[i] - t
+                total += exp(k * d * d)
+                i += 1
+            }
+        }
+        return total
     }
 }
 

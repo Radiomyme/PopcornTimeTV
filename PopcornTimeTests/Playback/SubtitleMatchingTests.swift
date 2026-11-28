@@ -249,6 +249,43 @@ final class SubtitleMatchingTests: CheckedTestCase {
               && !SubtitleMatching.sameFrameRateFamily(25, 23.976), "frame-rate families")
     }
 
+    /// The French rows of a recent animated film (OpenSubtitles, release names and download
+    /// counts as listed): the telesync's file is the most downloaded but drifts from every
+    /// other release. A file that names no source (a 2160p MKV) must not get it; a telesync
+    /// file still does.
+    func testCamAndTelesyncRowsAreDemoted() {
+        func row(_ id: String, _ release: String, downloads: Double, frameRate: Double, lastCue: Double) -> Subtitle {
+            Subtitle(language: "French", link: "https://example.invalid/\(id).srt", ISO639: "fr",
+                     rating: SubtitlesManager.score(format: "srt", hearingImpaired: false, flaggedBad: false, rating: 0, downloads: downloads),
+                     format: "srt", releaseName: release, frameRate: frameRate, lastCueTime: lastCue, fileId: id)
+        }
+        let rows = [
+            row("web", "The.Movie.2026.1080P.WEB.H264-POKE", downloads: 5928, frameRate: 23.976, lastCue: 5884),
+            row("bd1", "The.Movie.2026.MULTi.VFF.1080p.BluRay.REMUX", downloads: 333, frameRate: 23.976, lastCue: 5886),
+            row("ts", "The.Movie.2026.1080p.TELESYNC.V2.x264-Syn", downloads: 12621, frameRate: 23.98, lastCue: 5548),
+            row("bd2", "The.Movie.2026.MULTi.VFF.1080p.BluRay.REMUX", downloads: 165, frameRate: 23.976, lastCue: 5886),
+        ]
+        let list = [rows[2].with(alternates: [rows[0], rows[1], rows[3]])]
+        let played = SubtitleFileContext(releaseNames: ["The Movie (2026) 2160p H265 HDR DV iTA EnG AC3 Sub iTA EnG-GROUP.mkv"],
+                                         durationSeconds: 5_900, frameRate: 23.976)
+        let picked = SubtitleMatching.choose(list, file: played).first
+        eq(picked?.fileId, "web", "a file naming no source: the most downloaded row that is no telesync")
+        eq(picked.map { [$0.fileId] + $0.alternates.map(\.fileId) }, ["web", "bd1", "bd2", "ts"], "the telesync last")
+        eq(SubtitleMatching.reason(for: rows[2], file: played), "made for a cam / telesync release", "why, for the log")
+        eq(SubtitleMatching.choose(list, file: SubtitleFileContext()).first?.fileId, "web", "nothing known of the file: the same")
+        let telesync = SubtitleFileContext(releaseNames: ["The.Movie.2026.HDTS.x264-OTHER.mkv"])
+        eq(SubtitleMatching.choose(list, file: telesync).first?.fileId, "ts", "a telesync file keeps the telesync row")
+        for name in ["Movie.2026.HDTS.CLEAN.X264", "Movie.2026.HD-TS.x264", "Movie.2026.TS.XviD", "Movie.2026.HDCAM.x264",
+                     "Movie.2026.CAMRip", "Movie.2026.TELECINE"] {
+            check(SubtitleMatching.isCamRelease(Subtitle(language: "French", link: "x", ISO639: "fr", rating: 3e12, releaseName: name)), name)
+        }
+        for name in ["Movie.2026.1080p.WEB-DL.DDP5.1", "Movie.2026.MULTi.TRUEFRENCH.1080p.WEB.H264-SUPPLY", "Its.Showtime.2026.720p.BluRay"] {
+            check(!SubtitleMatching.isCamRelease(Subtitle(language: "French", link: "x", ISO639: "fr", rating: 3e12, releaseName: name)), name)
+        }
+        check(!SubtitleMatching.isCamRelease(Subtitle(language: "French", link: "x", ISO639: "fr", rating: 3e12, fileName: "Movie.2026.1080p.WEB.fre.ts")),
+              "a .ts extension is no telesync")
+    }
+
     func testHashRowsWinTheirLanguage() {
         let list = episodeList
         let hashRow = Subtitle(language: "French", link: "https://example.invalid/hash.srt", ISO639: "fr",

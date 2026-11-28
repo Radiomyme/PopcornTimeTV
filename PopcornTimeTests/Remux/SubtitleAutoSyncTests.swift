@@ -3,8 +3,8 @@
 //  PopcornTimeTests
 //
 //  The automatic subtitle sync around the aligner: the setting, the schedule of one downloaded
-//  subtitle (`SubtitleAutoSyncPlan`: when to estimate, the dead band, the re-apply threshold,
-//  two applications at most), the retimed WebVTT, the coordinator fed like the remux feeds it,
+//  subtitle (`SubtitleAutoSyncPlan`: when to estimate and retry, the dead band, the re-apply
+//  threshold, three applications at most), the retimed WebVTT, the coordinator fed like the remux feeds it,
 //  the material the remux session copies, the players' rebuild rule (`SubtitleRetimeWatch`) and,
 //  with PT_SUBSYNC_FIXTURES set to the folder of the format-coverage MKV fixtures, the whole
 //  remux on F05_subs.mkv: an OpenSubtitles file made from its English track, shifted, comes out
@@ -49,30 +49,39 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
 
     func testFirstEstimateWaitsForEnoughReference() {
         let plan = SubtitleAutoSyncPlan()
-        check(!plan.isDue(.init(kind: .subtitles, knownSeconds: 239, cues: 100)), "under 4 min: not yet")
-        check(!plan.isDue(.init(kind: .subtitles, knownSeconds: 600, cues: 39)), "under 40 cues: not yet")
-        check(plan.isDue(.init(kind: .subtitles, knownSeconds: 240, cues: 40)), "4 min and 40 cues: due")
+        check(!plan.isDue(.init(kind: .subtitles, knownSeconds: 119, cues: 100)), "under 2 min: not yet")
+        check(!plan.isDue(.init(kind: .subtitles, knownSeconds: 600, cues: 29)), "under 30 cues: not yet")
+        check(plan.isDue(.init(kind: .subtitles, knownSeconds: 120, cues: 30)), "2 min and 30 cues: due")
         check(!plan.isDue(.init(kind: .speech, knownSeconds: 600, speechSeconds: 89)), "under 90 s of speech: not yet")
         check(plan.isDue(.init(kind: .speech, knownSeconds: 200, speechSeconds: 90)), "90 s of speech: due")
     }
 
-    func testRefinementDeadBandAndTwoApplications() {
+    func testRefinementDeadBandAndThreeApplications() {
         var plan = SubtitleAutoSyncPlan()
         var outcome = plan.record(estimate(0.84), knownSeconds: 250)
         eq(outcome.transform, SubtitleSyncTransform(ratio: 1, offset: 0.84), "the first confident estimate is applied")
         check(outcome.verdict.hasPrefix("applied"), "logged as applied", outcome.verdict)
         check(!plan.isDue(.init(kind: .subtitles, knownSeconds: 900, cues: 300)), "the refinement waits for 12 more minutes")
         check(plan.isDue(.init(kind: .subtitles, knownSeconds: 970, cues: 300)), "then it is due")
-        outcome = plan.record(estimate(0.9), knownSeconds: 970)
-        check(outcome.transform == nil && outcome.verdict.hasPrefix("rejected (agrees"), "a move under 0.3 s is not re-applied", outcome.verdict)
-        check(plan.isSettled, "a confirmed estimate settles the subtitle")
+        outcome = plan.record(estimate(0.98), knownSeconds: 970)
+        check(outcome.transform == nil && outcome.verdict.hasPrefix("rejected (agrees"), "a move under 0.2 s is not re-applied", outcome.verdict)
+        check(!plan.isSettled, "refined, but on 16 min only: a 1.001 ratio could not show yet")
+        check(plan.isDue(.init(kind: .subtitles, knownSeconds: 1690, cues: 600)), "the next refinement 12 min later")
+        _ = plan.record(estimate(0.95), knownSeconds: 1690)
+        check(!plan.isDue(.init(kind: .subtitles, knownSeconds: 2399, cues: 900)), "not before 40 min")
+        check(plan.isDue(.init(kind: .subtitles, knownSeconds: 2400, cues: 900)),
+              "the last refinement at 40 min, not 12 min after the previous one (2410 s)")
+        _ = plan.record(estimate(0.95), knownSeconds: 2400)
+        check(plan.isSettled, "a refinement on 40 min settles the subtitle")
 
         var moving = SubtitleAutoSyncPlan()
         _ = moving.record(estimate(0.84), knownSeconds: 250)
-        outcome = moving.record(estimate(1.3), knownSeconds: 970)
-        eq(outcome.transform?.offset, 1.3, "a move of 0.3 s or more is re-applied")
-        eq(moving.applications, 2, "two applications")
-        check(moving.isSettled, "and no third")
+        outcome = moving.record(estimate(1.1), knownSeconds: 970)
+        eq(outcome.transform?.offset, 1.1, "a move of 0.2 s or more is re-applied")
+        outcome = moving.record(estimate(0.5, ratio: 24 / 23.976), knownSeconds: 1690)
+        eq(outcome.transform?.ratio, 24 / 23.976, "a 1.001 ratio found later: a third application")
+        eq(moving.applications, 3, "three applications")
+        check(moving.isSettled, "and no fourth")
 
         var small = SubtitleAutoSyncPlan()
         outcome = small.record(estimate(0.1), knownSeconds: 250)
@@ -89,8 +98,17 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
         eq(outcome.transform?.offset, 3, "the refinement applies")
 
         var stubborn = SubtitleAutoSyncPlan()
-        for known in [250.0, 970, 1690, 2410] { _ = stubborn.record(estimate(3, confident: false), knownSeconds: known) }
-        check(stubborn.isSettled, "four rejected estimates: given up")
+        var known = 120.0, tries: [Double] = []
+        while !stubborn.isSettled, known < 7200 {
+            if stubborn.isDue(.init(kind: .subtitles, knownSeconds: known, cues: 300)) {
+                tries.append(known)
+                _ = stubborn.record(estimate(3, confident: false), knownSeconds: known)
+            }
+            known += 30
+        }
+        eq(tries.count, 12, "twelve rejected estimates: given up")
+        eq(Array(tries.prefix(4)), [120, 210, 300, 390], "a retry every 90 s first")
+        check((tries.last ?? 0) > 1800 && (tries.last ?? 0) < 2700, "then a quarter more reference each time: the last past 30 min", "\(tries)")
     }
 
     // MARK: The retimed file
@@ -162,7 +180,7 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
             let sync = coordinator(applied)
             sync.register(key: "fr", language: "fr", cues: external)
             feed(sync, cues: embedded, until: duration, start: start)
-            check(applied.calls.count == 1, "start \(start): applied once (the refinement agrees)", applied.lines.joined(separator: " | "))
+            check(applied.calls.count == 1, "start \(start): applied once (the refinements agree)", applied.lines.joined(separator: " | "))
             if let call = applied.calls.first {
                 eq(call.key, "fr", "the key")
                 let moved = zip(external, call.cues).map { $1.start - $0.start }
@@ -170,10 +188,86 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
             }
             check(applied.lines.contains { $0.hasPrefix("[SubSync] fr: reference embedded track 2 (English), offset +2.3") && $0.contains("applied (moves") },
                   "the log line names the reference and says applied", applied.lines.joined(separator: " | "))
-            let plan = sync.plan(forKey: "fr")
-            eq(plan?.estimates, 2, "start \(start): the first estimate and the refinement")
-            check(plan?.isSettled == true && !sync.wantsMaterial, "settled: the remux stops copying")
+            var plan = sync.plan(forKey: "fr")
+            check((plan?.estimates ?? 0) >= 2 && plan?.isRefined == true, "start \(start): the first estimate and a refinement",
+                  applied.lines.joined(separator: " | "))
+            check(plan?.isSettled == false && sync.wantsMaterial, "a 25 min film: still watched for a 1.001 ratio")
+            let before = plan?.estimates ?? 0
+            sync.inputFinished(duration: duration)
+            sync.waitUntilIdle()
+            plan = sync.plan(forKey: "fr")
+            check((plan?.estimates ?? 0) <= before + 1 && plan?.isSettled == true && !sync.wantsMaterial,
+                  "read to the end: settled, the remux stops copying", applied.lines.joined(separator: " | "))
         }
+    }
+
+    /// The remux reaching the end of its input closes the plans only when the film is known:
+    /// after a resume the head was never read, the plan stays open and a seek back that reads
+    /// it is still used.
+    func testEndOfInputSettlesOnlyAFilmReadWhole() {
+        check(SubtitleAutoSyncPlan.readsWholeFilm(knownSeconds: 1425, duration: 1500)
+              && !SubtitleAutoSyncPlan.readsWholeFilm(knownSeconds: 1330, duration: 1500)
+              && !SubtitleAutoSyncPlan.readsWholeFilm(knownSeconds: 1500, duration: 0), "95 % of a known length")
+        let duration = 1500.0
+        let film = F.film(seed: 7, duration: duration)
+        let embedded = F.cues(F.subtitles(film, seed: 71, duration: duration))
+        let external = F.cues(F.shift(F.subtitles(film, seed: 72, style: F.Style(jitter: 0.1), duration: duration), ratio: 1, offset: 2.37))
+        let applied = Applied()
+        let sync = coordinator(applied)
+        sync.register(key: "fr", language: "fr", cues: external)
+        // Resumed at 170 s: read from there to the end.
+        feed(sync, cues: embedded, until: duration, from: 170)
+        sync.inputFinished(duration: duration)
+        sync.waitUntilIdle()
+        var plan = sync.plan(forKey: "fr")
+        check(plan?.isFinished == false && plan?.isSettled == false && sync.wantsMaterial,
+              "the end of the input after a resume: still open, the remux keeps copying", applied.lines.joined(separator: " | "))
+        // A seek back reads the head.
+        let before = plan?.estimates ?? 0
+        feed(sync, cues: embedded, until: 170)
+        plan = sync.plan(forKey: "fr")
+        check(plan?.isFinished == true && plan?.isSettled == true && !sync.wantsMaterial,
+              "the head read too: the film is known, settled", applied.lines.joined(separator: " | "))
+        check((plan?.estimates ?? 0) > before && (plan?.estimates ?? 0) <= before + 3,
+              "re-estimated as the head came (once a minute of it at most)", applied.lines.joined(separator: " | "))
+        check(applied.calls.count == 1 && applied.lines.contains { $0.contains("offset +2.3") && $0.contains("applied") },
+              "applied once", applied.lines.joined(separator: " | "))
+    }
+
+    /// A subtitle made for a 24 fps release on a 23.976 fps video, nothing saying so (no frame
+    /// rate on its row): the coordinator applies the offset early, finds the 1.001 ratio once
+    /// the drift shows (past ~17 min, only past 10 min known without prior support) and
+    /// applies it, then settles at 40 min of reference — the remux stops copying before the
+    /// end of a 50 min film. Every line ends within 100 ms.
+    func testTheOnePerMilleRatioIsFoundLaterAndApplied() {
+        let duration = 3000.0
+        let film = F.film(seed: 17, duration: duration)
+        let embedded = F.cues(F.subtitles(film, seed: 171, duration: duration))
+        let ratio = 24 / 23.976, offset = 1.5
+        let external = F.cues(F.shift(F.subtitles(film, seed: 172, style: F.Style(jitter: 0.1), duration: duration), ratio: ratio, offset: offset))
+        let applied = Applied()
+        let sync = coordinator(applied)
+        sync.register(key: "fr", language: "fr", cues: external)
+        var t = 0.0, stoppedAt: Double?
+        while t < duration {
+            feed(sync, cues: embedded, until: t + 30, from: t)
+            t += 30
+            if stoppedAt == nil, !sync.wantsMaterial { stoppedAt = t }
+        }
+        let log = applied.lines.joined(separator: " | ")
+        check(applied.calls.count >= 2, "applied early, then again", log)
+        let estimates = applied.lines.filter { $0.hasPrefix("[SubSync] fr: reference ") }
+        check(estimates.first(where: { $0.contains("applied") })?.contains("ratio 1,") == true, "the first application: an offset", log)
+        check(estimates.contains { $0.contains("ratio 24/23.976") && $0.contains("applied") }, "the 1.001 ratio applied later", log)
+        if let last = applied.calls.last {
+            let error = zip(external, last.cues).map { abs($1.start - (ratio * $0.start + offset)) }.max() ?? 99
+            check(error < 0.1, "every line within 100 ms at the end", String(format: "%.3f s", error))
+        }
+        let plan = sync.plan(forKey: "fr")
+        check(plan?.isSettled == true && (plan?.applications == SubtitleSyncAligner.maxApplications || (plan?.lastKnownSeconds ?? 0) >= 2400)
+              && (plan?.lastKnownSeconds ?? 9999) <= 2400,
+              "settled: three applications, or the refinement at 40 min at the latest", "\(plan?.lastKnownSeconds ?? -1) | \(log)")
+        check(stoppedAt.map { $0 < duration } == true, "the remux stops copying before the end", "\(stoppedAt ?? -1)")
     }
 
     func testCoordinatorLateSubtitleAndReferenceChoice() {
@@ -217,6 +311,46 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
         silent.ingest(material, timelineStart: 0)
         silent.waitUntilIdle()
         check(!silent.wantsAudio, "no decoder for it: no audio reference")
+    }
+
+    /// Every usable text track is the reference, together (an unflagged track far sparser than
+    /// the densest — signs, foreign parts — is left out); a ratio prior is logged at registration.
+    func testTextTracksAreTheReferenceTogether() {
+        let duration = 900.0
+        let film = F.film(seed: 13, duration: duration)
+        let english = F.cues(F.subtitles(film, seed: 131, duration: duration))
+        let italian = F.cues(F.subtitles(film, seed: 132, style: F.Style(jitter: 0.1), duration: duration))
+        let signs = Array(english.enumerated().filter { $0.offset % 8 == 0 }.map(\.element))
+        let applied = Applied()
+        let sync = SubtitleAutoSync(schedule: .standard) { applied.lines.append($0) }
+        sync.onApply = { key, _, cues in applied.calls.append((key, cues)) }
+        sync.configure(tracks: [.init(index: 0, name: "English", isForced: false), .init(index: 1, name: "Italiano", isForced: false),
+                                .init(index: 2, name: "Signs", isForced: false), .init(index: 3, name: "Forced", isForced: true)],
+                       audio: nil)
+        let external = F.cues(F.shift(F.subtitles(film, seed: 133, style: F.hard, duration: duration), ratio: 1, offset: -3.3))
+        sync.register(key: "fr", language: "fr", cues: external, ratioPrior: [25 / 23.976],
+                      source: "'Movie.2024.1080p.WEB-DL' (OpenSubtitles file 123)")
+        var t = 0.0
+        while t < duration {
+            var material = MKVToHLSRemuxSession.SyncMaterial()
+            for (index, cues) in [english, italian, signs, signs].enumerated() {
+                material.cues[index] = cues.filter { $0.start >= t && $0.start < t + 30 }
+            }
+            material.observed = [t...(t + 30)]
+            sync.ingest(material, timelineStart: 0)
+            t += 30
+        }
+        sync.waitUntilIdle()
+        check(applied.lines.contains("[SubSync] fr: syncing 'Movie.2024.1080p.WEB-DL' (OpenSubtitles file 123), \(external.count) cues"),
+              "the row synced is named", applied.lines.joined(separator: " | "))
+        check(applied.lines.contains { $0 == "[SubSync] fr: ratio 25/23.976 tried from the start (the file's frame rate or length)" },
+              "the prior is logged", applied.lines.joined(separator: " | "))
+        let estimates = applied.lines.filter { $0.hasPrefix("[SubSync] fr: reference embedded tracks ") }
+        check(!estimates.isEmpty && estimates.allSatisfy { $0.contains("1 (English)") && $0.contains("2 (Italiano)") && !$0.contains("Signs") },
+              "both dialogue tracks, not the sparse one", applied.lines.joined(separator: " | "))
+        check(estimates.contains { $0.contains("offset -3.") && $0.contains("applied") }, "applied", estimates.joined(separator: " | "))
+        let moved = applied.calls.first.map { zip(external, $0.cues).map { $1.start - $0.start } } ?? []
+        check(!moved.isEmpty && moved.allSatisfy { abs($0 + 3.3) < 0.05 }, "moved 3.3 s earlier", "\(moved.prefix(3))")
     }
 
     /// A commentary transcript is usually the densest text track, timed on the commentator's
@@ -287,19 +421,19 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
               "and the log says why", applied.lines.joined(separator: " | "))
     }
 
-    /// A film shorter than the refinement interval: once the remux has read all of it, one more
+    /// A film shorter than the retry interval: once the remux has read all of it, one more
     /// estimate with what it added — a first one that narrowly failed a gate is retried.
     func testFinalEstimateOnceTheWholeFileIsRead() {
         var plan = SubtitleAutoSyncPlan()
-        let first = SubtitleAutoSyncPlan.Reference(kind: .speech, knownSeconds: 230, speechSeconds: 95)
+        let first = SubtitleAutoSyncPlan.Reference(kind: .speech, knownSeconds: 300, speechSeconds: 95)
         check(plan.isDue(first), "the first estimate")
-        _ = plan.record(estimate(2, confident: false), knownSeconds: 230)
+        _ = plan.record(estimate(2, confident: false), knownSeconds: 300)
         let whole = SubtitleAutoSyncPlan.Reference(kind: .speech, knownSeconds: 360, speechSeconds: 140)
-        check(!plan.isDue(whole), "a 6 min film never reaches the 12 min refinement")
+        check(!plan.isDue(whole), "a 6 min film never reaches the next retry (90 s more)")
         check(plan.isDue(whole, isComplete: true), "but once the whole file is read, a last estimate is due")
-        let outcome = plan.record(estimate(2), knownSeconds: 360)
+        let outcome = plan.record(estimate(2), knownSeconds: 360, isComplete: true)
         eq(outcome.transform?.offset, 2, "and it can apply")
-        check(!plan.isDue(whole, isComplete: true), "only once: nothing more to read")
+        check(!plan.isDue(whole, isComplete: true) && plan.isSettled, "only once: nothing more to read")
 
         var barely = SubtitleAutoSyncPlan()
         _ = barely.record(estimate(2, confident: false), knownSeconds: 330)
@@ -307,7 +441,7 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
               "under a minute more reference: not worth another estimate")
 
         var short = SubtitleAutoSyncPlan()
-        let thin = SubtitleAutoSyncPlan.Reference(kind: .subtitles, knownSeconds: 200, cues: 30)
+        let thin = SubtitleAutoSyncPlan.Reference(kind: .subtitles, knownSeconds: 100, cues: 20)
         check(!short.isDue(thin), "a short film under the first thresholds")
         check(short.isDue(thin, isComplete: true), "gets its estimate once it is all read (the gates still decide)")
 
@@ -320,6 +454,7 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
         var schedule = SubtitleAutoSyncSchedule()
         schedule.firstReferenceSeconds = 100
         schedule.firstReferenceCues = 5
+        schedule.retryAfterSeconds = 10_000   // one estimate before the end, then the final one
         let applied = Applied()
         let sync = SubtitleAutoSync(schedule: schedule) { applied.lines.append($0) }
         sync.configure(tracks: [.init(index: 1, name: "English", isForced: false)], audio: nil)
@@ -329,11 +464,12 @@ final class SubtitleAutoSyncTests: RemuxSessionTestCase {
         let before = sync.plan(forKey: "fr")?.estimates ?? 0
         check(before == 1 && (sync.plan(forKey: "fr")?.lastKnownSeconds ?? 999) <= duration - 60,
               "(the first estimate came early enough)", applied.lines.joined(separator: " | "))
-        sync.inputFinished()
+        sync.inputFinished(duration: duration)
         sync.waitUntilIdle()
         let after = sync.plan(forKey: "fr")?.estimates ?? 0
         check(after == before + 1, "the remux's end: one more estimate", applied.lines.joined(separator: " | "))
-        sync.inputFinished()
+        check(sync.plan(forKey: "fr")?.isSettled == true, "the whole film known: settled")
+        sync.inputFinished(duration: duration)
         sync.waitUntilIdle()
         eq(sync.plan(forKey: "fr")?.estimates, before + 1, "told twice: still one")
     }

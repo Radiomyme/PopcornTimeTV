@@ -42,12 +42,17 @@ public struct SubtitleFileContext: Equatable {
 ///    edition: `releaseMatch`);
 /// 4. consistent: no last cue far past the film's end, no frame-rate family
 ///    clash (25 vs 23.976) — `inconsistency`;
-/// 5. the plain score's format / hearing-impaired / flagged tiers;
-/// 6. partial release match: same source (BluRay, WEB-DL…), resolution,
+/// 5. not made for a cam or telesync release (unless the file is one):
+///    filmed in a cinema, they run at their own speed with cuts of their own
+///    and drift from any other release — yet they are often the most
+///    downloaded rows of a recent film;
+/// 6. the plain score's format / hearing-impaired / flagged tiers;
+/// 7. partial release match: same source (BluRay, WEB-DL…), resolution,
 ///    edition — or a conflicting edition, below;
-/// 7. the plain score's popularity.
-/// With no hash rows and nothing known of the file, only 1, 5 and 7 differ
-/// between rows: exactly the plain score's order (ties: the first row).
+/// 8. the plain score's popularity.
+/// With no hash rows, nothing known of the file and no cam row, only 1, 6
+/// and 8 differ between rows: exactly the plain score's order (ties: the
+/// first row).
 /// Pure: the tests cover it.
 public enum SubtitleMatching {
 
@@ -92,7 +97,8 @@ public enum SubtitleMatching {
         // The file's names are read once; uninformative ones skip the
         // subtitles' names altogether.
         let fileTraits = informativeTraits(file.releaseNames)
-        let keys = all.map { key(for: $0, file: file, fileTraits: fileTraits, hashRows: hashRows) }
+        let fileIsCam = fileTraits.contains { $0.source == "cam" }
+        let keys = all.map { key(for: $0, file: file, fileTraits: fileTraits, fileIsCam: fileIsCam, hashRows: hashRows) }
         return all.indices.sorted { a, b in
             keys[a] != keys[b] ? keys[a] > keys[b] : a < b
         }.map { all[$0] }
@@ -104,6 +110,9 @@ public enum SubtitleMatching {
         if isHashMatch(row, hashRows: hashRows) { return "hash match" }
         if releaseMatch(row, names: file.releaseNames).isStrong { return "release match" }
         if let why = inconsistency(of: row, file: file) { return "inconsistent: \(why)" }
+        if isCamRelease(row), !informativeTraits(file.releaseNames).contains(where: { $0.source == "cam" }) {
+            return "made for a cam / telesync release"
+        }
         return file.durationSeconds != nil || file.frameRate != nil ? "consistent" : "score"
     }
 
@@ -193,7 +202,7 @@ public enum SubtitleMatching {
         static func < (lhs: Key, rhs: Key) -> Bool { lhs.values.lexicographicallyPrecedes(rhs.values) }
     }
 
-    private static func key(for row: Subtitle, file: SubtitleFileContext, fileTraits: [ReleaseTraits],
+    private static func key(for row: Subtitle, file: SubtitleFileContext, fileTraits: [ReleaseTraits], fileIsCam: Bool,
                             hashRows: [Subtitle]) -> Key {
         let match = releaseMatch(row, fileTraits: fileTraits)
         // `SubtitlesManager.score`: format rank × 1e12 + not HI × 1e11 +
@@ -204,10 +213,20 @@ public enum SubtitleMatching {
             isHashMatch(row, hashRows: hashRows) ? 1 : 0,
             match.isStrong ? 1 : 0,
             inconsistency(of: row, file: file) == nil ? 1 : 0,
+            fileIsCam || !isCamRelease(row) ? 1 : 0,
             tiers,
             Double(match.points),
             row.rating - tiers * 1e10,
         ])
+    }
+
+    /// Made for a cam or telesync release: its `MovieReleaseName` or
+    /// `SubFileName` says so ("….1080p.TELESYNC.x264", "….HDTS…", "….HD-TS…").
+    public static func isCamRelease(_ row: Subtitle) -> Bool {
+        [row.releaseName, row.fileName].compactMap { $0 }.contains { name in
+            let words = traits(of: name).words
+            return words.indices.contains { source(words[$0], next: $0 + 1 < words.count ? words[$0 + 1] : nil) == "cam" }
+        }
     }
 
     // MARK: Release names
@@ -216,7 +235,8 @@ public enum SubtitleMatching {
     public struct ReleaseTraits: Equatable {
         /// The release group, lowercased ("sparks", "yts").
         public var group: String?
-        /// "bluray", "webdl", "webrip", "hdtv", "dvd", "hdrip", "cam".
+        /// "bluray", "webdl", "webrip", "hdtv", "dvd", "hdrip", "cam" (cam,
+        /// telesync, telecine).
         public var source: String?
         /// "2160", "1080", "720", "sd".
         public var resolution: String?
@@ -359,7 +379,7 @@ public enum SubtitleMatching {
         case "hdtv", "pdtv", "dsr", "dsrip", "tvrip", "satrip", "hdtvrip": return "hdtv"
         case "dvdrip", "dvd", "dvdr", "dvd5", "dvd9", "dvdscr": return "dvd"
         case "hdrip": return "hdrip"
-        case "cam", "camrip", "hdcam", "telesync", "hdts": return "cam"
+        case "cam", "camrip", "hdcam", "hdcamrip", "telesync", "hdts", "hdtsrip", "ts", "tsrip", "telecine", "hdtc": return "cam"
         default: return nil
         }
     }

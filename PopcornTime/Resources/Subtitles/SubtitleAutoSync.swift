@@ -6,9 +6,10 @@ import Foundation
 // 25 / 23.976 frame-rate ratio. While the film plays, the remux copies what
 // it demuxes (MKVToHLSRemuxSession.SyncMaterial) and this class aligns each
 // downloaded file against:
-//   1. an embedded TEXT subtitle track of the same file (any language: only
-//      its timings matter), never a forced-only one (too few cues) nor a
-//      commentary transcript (timed on the commentator, not the film);
+//   1. the embedded TEXT subtitle tracks of the same file, together (any
+//      language: only their timings matter), never a forced-only one (too
+//      few cues) nor a commentary transcript (timed on the commentator, not
+//      the film);
 //   2. otherwise the speech activity of the DEFAULT audio track, decoded
 //      with Apple's decoders (SpeechActivityDetector: centre channel when
 //      the layout has one, else mid), for AC-3, E-AC-3 and AAC.
@@ -43,23 +44,37 @@ enum SubtitleAutoSyncPreference {
 /// When the automatic sync estimates, and with which aligner settings.
 struct SubtitleAutoSyncSchedule {
     /// Embedded-track reference: known seconds and cues before the first
-    /// estimate (fewer: thin material is mostly rejected anyway).
-    var firstReferenceSeconds: Double = 240
-    var firstReferenceCues = 40
+    /// estimate (fewer: the aligner's gates reject it anyway).
+    var firstReferenceSeconds: Double = 120
+    var firstReferenceCues = 30
     /// Speech reference: seconds of detected speech before the first estimate.
     var firstSpeechSeconds: Double = 90
-    /// More known reference (s) before each later estimate: the refinement,
-    /// which recovered every case the first estimate rejected in the
-    /// aligner's harness.
+    /// While no estimate was confident: more known reference (s) before the
+    /// next try — `retryAfterSeconds`, or `retryGrowth` of the reference
+    /// known at the last try when that is more (90 s up to 6 min, then a
+    /// quarter more each time: 12 tries reach ~36 min). The material grows
+    /// as the film is read; waiting 12 min for a second try left most
+    /// subtitles untouched for the first quarter hour on real files, where
+    /// 2–4 more minutes were usually enough.
+    var retryAfterSeconds: Double = 90
+    var retryGrowth: Double = 0.25
+    /// After a confident estimate: more known reference (s) before each
+    /// refinement, which checks it on a longer stretch.
     var refineAfterSeconds: Double = 720
+    /// Refinements go on until one is made with this much known reference
+    /// (s): a 1.001 ratio (23.976 vs 24 fps, 3.6 s an hour) only shows past
+    /// ~17 min, and is told from an offset with confidence past ~30. The
+    /// last refinement is made right there, not up to `refineAfterSeconds`
+    /// later: the remux stops copying (and, for a speech reference,
+    /// decoding) at 40 min of reference.
+    var settleAfterSeconds: Double = 2400
     /// Once the remux has read the whole file, one more estimate when the
     /// reference grew by this much (s) since the last one: a film shorter
-    /// than `refineAfterSeconds` would otherwise get a single attempt, and a
-    /// first estimate that narrowly failed a gate would never be retried.
+    /// than `refineAfterSeconds` would otherwise get no refinement, and an
+    /// estimate that narrowly failed a gate would never be retried.
     var finalGainSeconds: Double = 60
-    /// Estimates per subtitle at most; past the second, only while none was
-    /// confident.
-    var maxEstimates = 4
+    /// Estimates per subtitle at most.
+    var maxEstimates = 12
     /// An embedded track still under `firstReferenceCues` after this much
     /// known reference is not waited for: the speech reference takes over.
     var sparseTrackSeconds: Double = 600
@@ -76,7 +91,9 @@ struct SubtitleAutoSyncSchedule {
         schedule.firstReferenceSeconds = 10
         schedule.firstReferenceCues = 3
         schedule.firstSpeechSeconds = 3
+        schedule.retryAfterSeconds = 5
         schedule.refineAfterSeconds = 15
+        schedule.settleAfterSeconds = 15
         schedule.finalGainSeconds = 5
         schedule.sparseTrackSeconds = 60
         schedule.aligner.maxOffset = 10
@@ -113,25 +130,66 @@ struct SubtitleAutoSyncPlan {
     /// The map applied (nil: the file as downloaded).
     private(set) var applied: SubtitleSyncTransform?
     private(set) var applications = 0
+    /// An estimate followed a confident one: a refinement ran.
+    private(set) var isRefined = false
+    /// The whole film is known and its last estimate made: no more
+    /// reference will come.
+    private(set) var isFinished = false
 
     init(schedule: SubtitleAutoSyncSchedule = .standard) {
         self.schedule = schedule
     }
 
-    /// Nothing more to do for this subtitle: applied twice, out of
-    /// estimates, or a confident estimate confirmed by the refinement.
-    var isSettled: Bool {
-        applications >= SubtitleSyncAligner.maxApplications || estimates >= max(1, schedule.maxEstimates)
-            || (estimates >= 2 && best?.isConfident == true)
+    /// Which embedded text tracks (their speech-cue counts so far) the
+    /// reference is made of, densest first: all of them, aligned on
+    /// together (`SubtitleSyncReference(tracks:)`), except a track with
+    /// fewer than `minTrackShare` of the densest one's cues — a forced or
+    /// signs-only track not flagged as such, timed on something else than
+    /// the dialogue.
+    static func referenceTracks(cueCounts: [Int]) -> [Int] {
+        let densest = cueCounts.max() ?? 0
+        guard densest > 0 else { return [] }
+        return cueCounts.indices
+            .filter { cueCounts[$0] > 0 && Double(cueCounts[$0]) >= minTrackShare * Double(densest) }
+            .sorted { cueCounts[$0] > cueCounts[$1] || (cueCounts[$0] == cueCounts[$1] && $0 < $1) }
     }
 
+    static let minTrackShare = 0.4
+
+    /// Nothing more to do for this subtitle: applied `maxApplications`
+    /// times, out of estimates, a confident estimate checked by a
+    /// refinement made with `settleAfterSeconds` of reference, or the whole
+    /// film known (`readsWholeFilm`).
+    var isSettled: Bool {
+        applications >= SubtitleSyncAligner.maxApplications || estimates >= max(1, schedule.maxEstimates)
+            || (isRefined && lastKnownSeconds >= schedule.settleAfterSeconds) || isFinished
+    }
+
+    /// The whole film is known and nothing more is due (`isDue` with
+    /// `isComplete`): settled.
+    mutating func finish() {
+        isFinished = true
+    }
+
+    /// The reference covers the film: `knownSeconds` (the media read, on
+    /// the film's timeline) at least `wholeFilmShare` of its `duration`.
+    /// The remux reaching the end of its input is not enough: after a
+    /// resume or a jump the head was never read, and a later seek back may
+    /// still add it.
+    static func readsWholeFilm(knownSeconds: Double, duration: Double) -> Bool {
+        duration.isFinite && duration > 0 && knownSeconds >= wholeFilmShare * duration
+    }
+
+    static let wholeFilmShare = 0.95
+
     /// An estimate is due with `reference`: the first once there is enough
-    /// of it, each later one `refineAfterSeconds` of known reference later.
-    /// `isComplete` (the remux has read the whole file: no more reference
-    /// will come) also makes one last estimate due when the reference grew
-    /// by `finalGainSeconds` since the last one — the first one included,
-    /// for a short film under the first thresholds: the aligner's gates
-    /// still decide whether it is applied.
+    /// of it; then, while none was confident, each `retryAfterSeconds` of
+    /// known reference later; after a confident one, the refinement
+    /// `refineAfterSeconds` later. `isComplete` (the remux has read the
+    /// whole file: no more reference will come) also makes one last
+    /// estimate due when the reference grew by `finalGainSeconds` since the
+    /// last one — the first one included, for a short film under the first
+    /// thresholds: the aligner's gates still decide whether it is applied.
     func isDue(_ reference: Reference, isComplete: Bool = false) -> Bool {
         guard !isSettled else { return false }
         if isComplete, reference.knownSeconds >= lastKnownSeconds + schedule.finalGainSeconds {
@@ -145,13 +203,23 @@ struct SubtitleAutoSyncPlan {
                 return reference.speechSeconds >= schedule.firstSpeechSeconds
             }
         }
-        return reference.knownSeconds >= lastKnownSeconds + schedule.refineAfterSeconds
+        guard best?.isConfident == true else {
+            return reference.knownSeconds >= lastKnownSeconds + max(schedule.retryAfterSeconds, schedule.retryGrowth * lastKnownSeconds)
+        }
+        // The refinement that would pass `settleAfterSeconds` is made there.
+        var next = lastKnownSeconds + schedule.refineAfterSeconds
+        if lastKnownSeconds < schedule.settleAfterSeconds { next = min(next, schedule.settleAfterSeconds) }
+        return reference.knownSeconds >= next
     }
 
-    /// Takes `estimate` (made with `knownSeconds` of reference). Returns the
-    /// map to apply now (nil: leave the subtitle as it is) and the end of
-    /// the "[SubSync]" log line: "applied (…)" or "rejected (…)".
-    mutating func record(_ estimate: SubtitleSyncEstimate, knownSeconds: Double) -> (transform: SubtitleSyncTransform?, verdict: String) {
+    /// Takes `estimate` (made with `knownSeconds` of reference; `isComplete`:
+    /// the whole film is known, all the reference there will be). Returns the map to apply now (nil:
+    /// leave the subtitle as it is) and the end of the "[SubSync]" log line:
+    /// "applied (…)" or "rejected (…)".
+    mutating func record(_ estimate: SubtitleSyncEstimate, knownSeconds: Double,
+                         isComplete: Bool = false) -> (transform: SubtitleSyncTransform?, verdict: String) {
+        if best?.isConfident == true { isRefined = true }
+        if isComplete { isFinished = true }
         estimates += 1
         lastKnownSeconds = knownSeconds
         let candidate = SubtitleSyncAligner.combine(best, estimate)
@@ -195,6 +263,8 @@ final class SubtitleAutoSync {
         /// made from these, never from a retimed copy.
         let cues: [SubtitleCue]
         let spans: [SubtitleSyncSpan]
+        /// The schedule's aligner settings with this file's ratio prior.
+        let options: SubtitleSyncAligner.Options
         var plan: SubtitleAutoSyncPlan
     }
 
@@ -235,9 +305,11 @@ final class SubtitleAutoSync {
     /// downloaded files are timed from there.
     private var timelineStart: Double = 0
     private var externals: [String: External] = [:]
-    /// The remux has read the whole file: no more reference will come
-    /// (`inputFinished`).
+    /// The remux has reached the end of its input (`inputFinished`).
     private var isComplete = false
+    /// The film's length on the player's timeline (`inputFinished`; 0:
+    /// unknown).
+    private var filmDuration: Double = 0
     /// Access units the decoder refused in a row (`decode`).
     private var refusedInARow = 0
 
@@ -275,11 +347,15 @@ final class SubtitleAutoSync {
         }
     }
 
-    /// The remux has read the whole file (pump queue): what is known now is
-    /// all the reference there will be — one last estimate may be due
-    /// (`SubtitleAutoSyncPlan.isDue`).
-    func inputFinished() {
+    /// The remux has reached the end of its input (pump queue), `duration`
+    /// the film's length on the player's timeline (0: unknown): one more
+    /// estimate may be due (`SubtitleAutoSyncPlan.isDue`). The plans are
+    /// closed only once the reference covers the film
+    /// (`SubtitleAutoSyncPlan.readsWholeFilm`): after a resume or a jump
+    /// the head was never read, and a seek back may still bring it.
+    func inputFinished(duration: Double = 0) {
         queue.async { [self] in
+            if duration.isFinite, duration > 0 { filmDuration = duration }
             guard !isComplete else { return }
             isComplete = true
             evaluate()
@@ -306,14 +382,26 @@ final class SubtitleAutoSync {
     /// match) gets a fresh plan. `generation`: the remux's version of the
     /// key's file, handed back with its retimed cues (`onApply`); a lower one
     /// than the key's (a late call for a file already replaced) is ignored.
-    func register(key: String, language: String, cues: [SubtitleCue], generation: Int = 0) {
+    /// `ratioPrior`: the speed ratios something supports for this file
+    /// (`SubtitleSyncAligner.priorRatios`), tried from the first estimate.
+    /// `source`: which file it is, for the log ("'Movie.2024.1080p.WEB-DL'
+    /// (OpenSubtitles file 123)"), so an estimate can be traced to its row.
+    func register(key: String, language: String, cues: [SubtitleCue], generation: Int = 0, ratioPrior: [Double] = [],
+                  source: String? = nil) {
         queue.async { [self] in
             if let known = externals[key], known.generation > generation { return }
             if let known = externals[key], known.generation < generation {
                 log("[SubSync] \(language): another file replaces the one being synced — starting over")
             }
+            if let source { log("[SubSync] \(language): syncing \(source), \(cues.count) cues") }
             let spans = SubtitleSyncAligner.speechSpans(from: cues, maxDuration: schedule.aligner.maxCueDuration)
-            externals[key] = External(language: language, generation: generation, cues: cues, spans: spans,
+            var options = schedule.aligner
+            options.ratioPrior = ratioPrior
+            if !ratioPrior.isEmpty {
+                log("[SubSync] \(language): ratio " + ratioPrior.map(SubtitleSyncAligner.ratioLabel).joined(separator: ", ")
+                    + " tried from the start (the file's frame rate or length)")
+            }
+            externals[key] = External(language: language, generation: generation, cues: cues, spans: spans, options: options,
                                       plan: SubtitleAutoSyncPlan(schedule: schedule))
             evaluate()
         }
@@ -391,44 +479,62 @@ final class SubtitleAutoSync {
         defer { updateFlags() }
         let pending = externals.filter { !$0.value.plan.isSettled }.keys.sorted()
         guard !pending.isEmpty, let reference = currentReference() else { return }
+        let wholeFilm = isComplete && SubtitleAutoSyncPlan.readsWholeFilm(
+            knownSeconds: knownRanges().reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }, duration: filmDuration)
         var built: SubtitleSyncReference?
         for key in pending {
-            guard var external = externals[key], external.plan.isDue(reference.stats, isComplete: isComplete) else { continue }
+            guard var external = externals[key] else { continue }
+            guard external.plan.isDue(reference.stats, isComplete: isComplete) else {
+                // The whole film known, nothing more due: no more reference will come.
+                if wholeFilm {
+                    external.plan.finish()
+                    externals[key] = external
+                }
+                continue
+            }
             let ref = built ?? reference.build()
             built = ref
-            let estimate = SubtitleSyncAligner.estimate(spans: external.spans, reference: ref, options: schedule.aligner)
-            let (transform, verdict) = external.plan.record(estimate, knownSeconds: reference.stats.knownSeconds)
+            let estimate = SubtitleSyncAligner.estimate(spans: external.spans, reference: ref, options: external.options)
+            let (transform, verdict) = external.plan.record(estimate, knownSeconds: reference.stats.knownSeconds,
+                                                            isComplete: wholeFilm)
             externals[key] = external
             log("[SubSync] \(external.language): reference \(reference.name), \(estimate.summary), \(verdict)")
             if let transform { onApply?(key, external.generation, transform.apply(to: external.cues)) }
         }
     }
 
-    /// The reference to align on now: the embedded text track with the most
-    /// cues (not a forced one nor a commentary, not one too sparse to wait
-    /// for), else the
-    /// speech of the decoded audio. On the downloaded files' timeline.
-    private func currentReference() -> ReferenceNow? {
+    /// The reference to align on now: the embedded text tracks (neither
+    /// forced nor a commentary, none far sparser than the densest:
+    /// `SubtitleAutoSyncPlan.referenceTracks`), together — unless even the
+    /// densest is too sparse to wait for —, else the speech of the decoded
+    /// audio. On the downloaded files' timeline.
+    /// The media read so far, on the downloaded files' (the player's) timeline.
+    private func knownRanges() -> [ClosedRange<Double>] {
         let shift = timelineStart
-        let known = observed.compactMap { range -> ClosedRange<Double>? in
+        return observed.compactMap { range -> ClosedRange<Double>? in
             let lower = max(0, range.lowerBound - shift), upper = range.upperBound - shift
             return upper > lower ? lower...upper : nil
         }
+    }
+
+    private func currentReference() -> ReferenceNow? {
+        let shift = timelineStart
+        let known = knownRanges()
         let knownSeconds = known.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
-        var bestTrack: (track: EmbeddedTrack, spans: [SubtitleSyncSpan])?
-        for track in tracks where track.isReferenceCandidate {
-            let spans = spans(ofTrack: track.index)
-            if spans.count > (bestTrack?.spans.count ?? -1) { bestTrack = (track, spans) }
-        }
-        if let best = bestTrack,
-           !(knownSeconds >= schedule.sparseTrackSeconds && best.spans.count < schedule.firstReferenceCues) {
-            let shifted = best.spans.compactMap { span -> SubtitleSyncSpan? in
-                let start = max(0, span.start - shift), end = span.end - shift
-                return end > start ? SubtitleSyncSpan(start: start, end: end) : nil
+        let candidates = tracks.filter(\.isReferenceCandidate).map { ($0, spans(ofTrack: $0.index)) }
+        let chosen = SubtitleAutoSyncPlan.referenceTracks(cueCounts: candidates.map(\.1.count)).map { candidates[$0] }
+        if let densest = chosen.first,
+           !(knownSeconds >= schedule.sparseTrackSeconds && densest.1.count < schedule.firstReferenceCues) {
+            let shifted = chosen.map { _, spans in
+                spans.compactMap { span -> SubtitleSyncSpan? in
+                    let start = max(0, span.start - shift), end = span.end - shift
+                    return end > start ? SubtitleSyncSpan(start: start, end: end) : nil
+                }
             }
-            return ReferenceNow(stats: .init(kind: .subtitles, knownSeconds: knownSeconds, cues: shifted.count),
-                                name: "embedded track \(best.track.index + 1) (\(best.track.name))",
-                                build: { SubtitleSyncReference(spans: shifted, observed: known) })
+            let names = chosen.map { "\($0.0.index + 1) (\($0.0.name))" }
+            return ReferenceNow(stats: .init(kind: .subtitles, knownSeconds: knownSeconds, cues: shifted[0].count),
+                                name: (names.count > 1 ? "embedded tracks " : "embedded track ") + names.joined(separator: " + "),
+                                build: { SubtitleSyncReference(tracks: shifted, observed: known) })
         }
         guard let detector else { return nil }
         let activity = detector.activity()

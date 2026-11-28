@@ -2443,7 +2443,20 @@ final class RemuxPlayback {
                                                             failure: nil, link: subtitle.link)
                 // After the file is cached: a retimed version replaces it. A
                 // new row's file (`applyMovieHashMatches`) starts it over.
-                self.subtitleSync?.register(key: key, language: Self.bcp47(for: subtitle), cues: cues, generation: generation)
+                // A speed ratio the row supports (its release's frame rate
+                // against the video's, a last cue past the film's end) is
+                // tried from the first estimate; any other only once ten
+                // minutes of reference are known. Frame-based files (MicroDVD,
+                // most ".sub") were timed with the video's own rate above.
+                let length = self.session?.playlistDurationSeconds ?? 0
+                let frameBased = SubtitleConversion.format(fromHint: subtitle.format) == .microDVD
+                    || subtitle.format?.lowercased() == "sub"
+                let prior = SubtitleSyncAligner.priorRatios(subtitleFrameRate: frameBased ? nil : subtitle.frameRate,
+                                                            videoFrameRate: videoFrameRate,
+                                                            lastCue: cues.last?.start, duration: length > 0 ? length : nil)
+                self.subtitleSync?.register(key: key, language: Self.bcp47(for: subtitle), cues: cues, generation: generation,
+                                            ratioPrior: prior,
+                                            source: "'\(Self.releaseLabel(subtitle))'" + (subtitle.fileId.map { " (OpenSubtitles file \($0))" } ?? ""))
             }
         }
     }
@@ -3038,7 +3051,7 @@ final class RemuxPlayback {
             if inputComplete && idleTicks >= 3 && session.nextSegmentIndex == progress.segmentsWritten {
                 session.finish()
                 feedSubtitleSync(session)
-                subtitleSync?.inputFinished()
+                subtitleSync?.inputFinished(duration: session.playlistDurationSeconds)
                 // A jump whose keyframe the input never had (an index that lies
                 // about the last one): failed, not a film that ends there.
                 if haltIfJumpFailed(session) { return }
