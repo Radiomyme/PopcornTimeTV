@@ -173,6 +173,9 @@ final class LaunchIntroViewController: UIViewController {
         wordmark.axis = .horizontal
         wordmark.alignment = .center
         wordmark.spacing = 10
+        // A name in Latin letters: left to right in Arabic too (a stack
+        // view lays its letters out from the right there).
+        wordmark.semanticContentAttribute = .forceLeftToRight
         let font = UIFont.systemFont(ofSize: 76, weight: .black)
         for (index, character) in "POPCORN TIME".enumerated() {
             let label = UILabel()
@@ -180,6 +183,7 @@ final class LaunchIntroViewController: UIViewController {
             label.font = font
             label.textColor = index >= 8 ? Self.red : .white
             label.alpha = 0
+            label.semanticContentAttribute = .forceLeftToRight
             if character == " " { label.widthAnchor.constraint(equalToConstant: 22).isActive = true }
             letters.append(label)
             wordmark.addArrangedSubview(label)
