@@ -3399,11 +3399,14 @@ extension RemuxAVPlayerViewController {
 
     /// 1 Hz: where the file is, to the skip markers (a navigation still
     /// pending counts at its target). No button while a native resume or a
-    /// jump of the conversion is waited for, nor while the item loads.
+    /// jump of the conversion is waited for, nor while the item loads, nor
+    /// during a fast-forward or rewind scan (trick play: `wantedPosition()`
+    /// then holds the position from before it, not the picture shown).
     private func skipMarkersTick() {
         guard let watch = skipWatch, !isTornDown, !fallbackRequested, !isHandingOff else { return }
         guard !isResumingNatively, remux?.isJumpWaiting != true,
               let item = player?.currentItem, item.status == .readyToPlay,
+              !TrickPlayScanWatch.isScanning(rate: player?.rate ?? 0),
               let position = wantedPosition() else { return watch.hold() }
         var duration: Double? = item.duration.seconds
         if let known = duration, !known.isFinite || known <= 0 { duration = nil }

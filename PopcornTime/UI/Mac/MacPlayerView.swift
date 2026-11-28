@@ -1873,8 +1873,9 @@ final class MacPlayerController: ObservableObject {
         var duration = lastKnownDuration
         if duration == nil, !isDirectPlayback, let total = remux?.session?.totalDurationSeconds, total > 0 { duration = total }
         // « Skip Intro »: the same clock; no button while a native resume
-        // or a jump of the conversion is waited for.
-        if isResumingNatively || remux?.isJumpWaiting == true {
+        // or a jump of the conversion is waited for, nor during a J / L
+        // scan past 2× (trick play: the playhead runs over pictures only).
+        if isResumingNatively || remux?.isJumpWaiting == true || TrickPlayScanWatch.isScanning(rate: player?.rate ?? 0) {
             skipWatch?.hold()
         } else {
             skipWatch?.tick(position: position, duration: duration)
