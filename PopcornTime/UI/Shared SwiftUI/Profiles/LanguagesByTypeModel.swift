@@ -404,6 +404,9 @@ enum LanguagesLaunchPresenter {
 
     static var isShowing: Bool { presented != nil }
 
+    /// The screen is coming (or showing) for the active profile.
+    static var isScheduled: Bool { profileID != nil || presented != nil }
+
     /// Shows the screen once the root presents nothing, when the gate says so.
     static func schedule(in window: UIWindow, launchedFromURL: Bool, makeScreen: @escaping MakeScreen) {
         cancelWaiting()

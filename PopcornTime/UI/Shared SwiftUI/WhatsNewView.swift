@@ -269,6 +269,9 @@ private struct WhatsNewProminentButton: ViewModifier {
 enum WhatsNewPresenter {
     private static weak var presented: UIViewController?
 
+    /// The launch shows the notes (the opening titles then stay away).
+    private(set) static var presentsAtLaunch = false
+
     /// Launch hook (SceneDelegate, right after the Terms of Service gate):
     /// presents the notes once per version, never on a fresh install (the
     /// Terms of Service are the first screen then) and never when the app was
@@ -278,6 +281,7 @@ enum WhatsNewPresenter {
                                         launchedFromURL: Bool) {
         guard WhatsNewGate.checkAtLaunch(isFreshInstall: isFreshInstall,
                                          launchedFromURL: launchedFromURL) else { return }
+        presentsAtLaunch = true
         // Deferred like the Terms of Service: the window must be on screen.
         Task { @MainActor in present(from: presenter) }
     }

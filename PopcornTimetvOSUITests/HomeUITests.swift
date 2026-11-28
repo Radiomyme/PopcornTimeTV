@@ -494,6 +494,54 @@ final class HomeUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    // MARK: - The opening titles
+
+    /// The titles (`-PTDebugLaunchIntroAt`: stopped at 1.2 s) hold the
+    /// focus; a button ends them and stays there: Down does not move the
+    /// focus in Home under them. The focus is back in the app after them.
+    func testAButtonSkipsTheOpeningTitlesWithoutReachingTheApp() throws {
+        launch(["-PTDebugLaunchIntroAt", "1.2"])
+        XCTAssertTrue(element("LaunchIntro").waitForExistence(timeout: 10), "the opening titles never showed")
+        pause(2)
+        XCTAssertEqual(focusedIdentifier, "LaunchIntro", "the titles do not hold the focus: \(focusedLabel)")
+        press(.down)
+        pause(2)
+        XCTAssertFalse(element("LaunchIntro").exists, "a button did not skip the titles")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertEqual(selectedTab, "home")
+        XCTAssertTrue(tabBarHasFocus, "the press that skipped the titles reached Home: \(focusedLabel)")
+        press(.down)
+        pause(1.5)
+        XCTAssertEqual(focusedIdentifier, "Home.Play", "the app did not take the remote after the titles: \(focusedLabel)")
+    }
+
+    /// Menu during the titles skips them and never leaves the app; the
+    /// next Menu, on Home's tab, does.
+    func testMenuDuringTheOpeningTitlesStaysInTheApp() throws {
+        launch(["-PTDebugLaunchIntroAt", "1.2"])
+        XCTAssertTrue(element("LaunchIntro").waitForExistence(timeout: 10), "the opening titles never showed")
+        pause(2)
+        press(.menu)
+        pause(2)
+        XCTAssertEqual(app.state, .runningForeground, "Menu during the titles left the app")
+        XCTAssertFalse(element("LaunchIntro").exists, "Menu did not skip the titles")
+        XCTAssertTrue(tabBarHasFocus, "the focus is not on Home's tab after the titles: \(focusedLabel)")
+        press(.menu)
+        XCTAssertTrue(waitUntilLeft(), "Menu on Home's tab must go to the Home screen")
+    }
+
+    /// Played to the end, the titles go away and the app has the focus.
+    func testTheOpeningTitlesEndOnTheApp() throws {
+        launch(["-PTDebugLaunchIntro", "YES"])
+        XCTAssertTrue(element("Home.Play").waitForExistence(timeout: 20), "the billboard never showed")
+        pause(5)
+        XCTAssertFalse(element("LaunchIntro").exists, "the titles stayed")
+        XCTAssertTrue(tabBarHasFocus, "the focus is not in the app after the titles: \(focusedLabel)")
+        press(.down)
+        pause(1.5)
+        XCTAssertEqual(focusedIdentifier, "Home.Play", "the app did not take the remote after the titles: \(focusedLabel)")
+    }
+
     // MARK: - Helpers
 
     private func launch(_ arguments: [String] = []) {

@@ -5,8 +5,11 @@
 //
 // Shown in a window of its own, over the app's (which is built under it in
 // the meantime: Home's lists are asked during the titles). Any button skips
-// it; Menu skips it too, never leaves the app. Reduce Motion: a plain fade.
-// Never for a launch to open a link (the Top Shelf's Play).
+// it, and that press stays here: Menu never leaves the app. Reduce Motion: a
+// plain fade. When it plays: `LaunchIntroPolicy` (never over the Terms of
+// Service, What's New or « Vos langues », never for a link; after « Qui
+// regarde ? » and a profile's code, never over them). Settings >
+// « Animation d'ouverture » turns it off.
 import UIKit
 
 final class LaunchIntro {
@@ -14,24 +17,17 @@ final class LaunchIntro {
     /// The titles playing now; nil once the app is shown.
     private static var current: LaunchIntro?
 
-    /// `-launchIntroEnabled NO` (or the default set to false) turns the
-    /// titles off. DEBUG: never for the UI tests and the launch hooks.
-    static var isEnabled: Bool {
-        if UserDefaults.standard.object(forKey: "launchIntroEnabled") as? Bool == false { return false }
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains(where: { $0 == "-tosAccepted" || $0.hasPrefix("-PTDebug") }) { return false }
-        #endif
-        return true
-    }
-
     /// Plays the titles over `mainWindow`, which gets the focus back when
-    /// they end.
-    static func play(over mainWindow: UIWindow) {
-        guard isEnabled, current == nil, let scene = mainWindow.windowScene else { return }
+    /// they end. `fadesIn`: the window comes over a screen already shown
+    /// (« Qui regarde ? »), not over the launch screen.
+    static func play(over mainWindow: UIWindow, fadesIn: Bool = false) {
+        guard current == nil, let scene = mainWindow.windowScene else { return }
         let intro = LaunchIntro(scene: scene, mainWindow: mainWindow)
         current = intro
-        intro.start()
+        #if DEBUG
+        intro.controller.freezeTime = LaunchIntroPolicy.freezeTime(arguments: ProcessInfo.processInfo.arguments)
+        #endif
+        intro.start(fadesIn: fadesIn)
     }
 
     private let window: UIWindow
@@ -46,10 +42,16 @@ final class LaunchIntro {
         window.rootViewController = controller
     }
 
-    private func start() {
+    private func start(fadesIn: Bool) {
         controller.willReveal = { [weak self] in self?.handFocusBack() }
         controller.didFinish = { [weak self] in self?.finish() }
-        window.makeKeyAndVisible()
+        if fadesIn && !UIAccessibility.isReduceMotionEnabled {
+            window.alpha = 0
+            window.makeKeyAndVisible()
+            UIView.animate(withDuration: 0.3) { self.window.alpha = 1 }
+        } else {
+            window.makeKeyAndVisible()
+        }
     }
 
     /// The app takes the remote as soon as it shows through.
@@ -98,6 +100,15 @@ final class LaunchIntroViewController: UIViewController {
     private var hasStarted = false
     private var isRevealing = false
     private var isFinished = false
+    /// Stopped at `freezeTime` (DEBUG): nothing moves until a button.
+    private var isFrozen = false
+    /// A button ended the titles (no still after it).
+    private var isSkipped = false
+    #if DEBUG
+    /// `-PTDebugLaunchIntroAt <seconds>`: the titles stop at that moment
+    /// (screenshots, UI tests); a button then skips them as usual.
+    var freezeTime: TimeInterval?
+    #endif
 
     private static let red = UIColor(red: 0.89, green: 0.11, blue: 0.16, alpha: 1)
     private static let blue = UIColor(red: 0.24, green: 0.48, blue: 0.95, alpha: 1)
@@ -116,6 +127,9 @@ final class LaunchIntroViewController: UIViewController {
 
         catcher.frame = view.bounds
         catcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        catcher.isAccessibilityElement = true
+        catcher.accessibilityLabel = "Popcorn Time"
+        catcher.accessibilityIdentifier = "LaunchIntro"
         view.addSubview(catcher)
 
         stage.frame = view.bounds
@@ -205,7 +219,41 @@ final class LaunchIntroViewController: UIViewController {
         } else {
             play()
         }
+        #if DEBUG
+        if let freezeTime {
+            DispatchQueue.main.asyncAfter(deadline: .now() + freezeTime) { [weak self] in self?.freeze() }
+        }
+        #endif
     }
+
+    #if DEBUG
+    /// Every layer stays as it is shown now, without its animations (a
+    /// still picture: the UI tests' wait for the app to settle ends).
+    private func freeze() {
+        guard !isFinished, !isSkipped else { return }
+        isFrozen = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        func still(_ layer: CALayer) {
+            if let shown = layer.presentation() {
+                layer.opacity = shown.opacity
+                layer.transform = shown.transform
+                layer.position = shown.position
+                layer.bounds = shown.bounds
+            }
+            layer.removeAllAnimations()
+            layer.sublayers?.forEach(still)
+        }
+        still(view.layer)
+        CATransaction.commit()
+        // Stopped while the app was showing through: the button that ends
+        // the still comes here again.
+        if let window = view.window, !window.isKeyWindow {
+            window.isUserInteractionEnabled = true
+            window.makeKey()
+        }
+    }
+    #endif
 
     // MARK: - The titles
 
@@ -268,7 +316,7 @@ final class LaunchIntroViewController: UIViewController {
 
     /// The picture dives towards the viewer, the app comes out of the dark.
     private func dive() {
-        guard !isRevealing else { return }
+        guard !isRevealing, !isFrozen else { return }
         isRevealing = true
         UIView.animate(withDuration: 0.75, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
             self.stage.transform = CGAffineTransform(scaleX: 9, y: 9).translatedBy(x: 0, y: 8)
@@ -287,7 +335,7 @@ final class LaunchIntroViewController: UIViewController {
             self.glow.opacity = 1
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self, !self.isRevealing else { return }
+            guard let self, !self.isRevealing, !self.isFrozen else { return }
             self.isRevealing = true
             UIView.animate(withDuration: 0.3) { self.stage.alpha = 0 }
             self.reveal(after: 0.1, duration: 0.4)
@@ -296,11 +344,15 @@ final class LaunchIntroViewController: UIViewController {
 
     /// The black goes, the app shows through and takes the remote.
     private func reveal(after delay: TimeInterval, duration: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.willReveal?() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.isFrozen else { return }
+            self.willReveal?()
+        }
         UIView.animate(withDuration: duration, delay: delay, options: .curveEaseInOut) {
             self.backdrop.alpha = 0
         } completion: { [weak self] _ in
-            guard let self, !self.isFinished else { return }
+            // (Stopped by `freeze`: the titles stay until a button.)
+            guard let self, !self.isFinished, !self.isFrozen else { return }
             self.isFinished = true
             self.didFinish?()
         }
@@ -308,15 +360,21 @@ final class LaunchIntroViewController: UIViewController {
 
     /// Any button: straight to the app.
     private func skip() {
+        if isFrozen {
+            isFrozen = false
+            isRevealing = false
+        }
         guard !isRevealing else { return }
         isRevealing = true
+        isSkipped = true
         UIView.animate(withDuration: 0.25, delay: 0, options: .beginFromCurrentState) { self.stage.alpha = 0 }
         reveal(after: 0.05, duration: 0.3)
     }
 
     // MARK: - The remote
 
-    // All the presses stay here (Menu would leave the app).
+    // All the presses stay here: Menu would leave the app, and the app under
+    // the titles must not get the press that skips them.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

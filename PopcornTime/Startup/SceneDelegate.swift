@@ -20,6 +20,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
 
+    /// The system brought the scene back (a user activity, restoration):
+    /// no opening titles then.
+    private var restoresState = false
+
     func scene(_ scene: UIScene,
                willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
@@ -38,6 +42,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         AppDelegate.shared.window = window
 
         let launchURL = connectionOptions.urlContexts.first?.url
+        restoresState = !connectionOptions.userActivities.isEmpty || session.stateRestorationActivity != nil
         #if DEBUG
         // `-PTDebugProfilesPick <name>` (with `-PTDebugProfiles "Alex,Sam"`):
         // that profile answers the question at once (screenshots of the
@@ -64,9 +69,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             window.makeKeyAndVisible()
             installInterface(in: window, launchURL: launchURL, animated: false)
         }
-        // The opening titles, over the app being built under them; never
-        // for a launch to open a link.
-        if launchURL == nil { LaunchIntro.play(over: window) }
     }
 
     /// The tab bar from the storyboard, then what a launch shows over it.
@@ -142,6 +144,24 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         LanguagesLaunchPresenter.schedule(in: window,
                                           launchedFromURL: launchURL != nil || debugLaunchURL != nil || keptLink != nil,
                                           makeScreen: GlassLanguagesView.makeLaunchScreen)
+
+        // The opening titles, over the app being built under them
+        // (`LaunchIntroPolicy`): never over what the launch asks first (the
+        // Terms of Service, What's New, « Vos langues »), never for a link;
+        // after « Qui regarde ? » (`animated`), they come in over it.
+        var launch = LaunchIntroPolicy.Launch()
+        launch.isEnabled = LaunchIntroPolicy.isEnabled()
+        #if DEBUG
+        launch.isHarness = LaunchIntroPolicy.isHarness(arguments: ProcessInfo.processInfo.arguments)
+        launch.isForced = LaunchIntroPolicy.isForced(arguments: ProcessInfo.processInfo.arguments)
+        #endif
+        launch.opensLink = launchURL != nil || debugLaunchURL != nil || keptLink != nil
+        launch.restoresState = restoresState
+        launch.asksSomething = !UserDefaults.standard.bool(forKey: "tosAccepted")
+            || WhatsNewPresenter.presentsAtLaunch || LanguagesLaunchPresenter.isScheduled
+        if LaunchIntroPolicy.shouldPlay(launch) {
+            LaunchIntro.play(over: window, fadesIn: animated)
+        }
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

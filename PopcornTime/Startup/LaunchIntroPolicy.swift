@@ -1,0 +1,73 @@
+// LaunchIntroPolicy.swift — when the opening titles (`LaunchIntro`, tvOS)
+// play. Pure: the app and the unit tests (PopcornTimeTests) share it.
+import Foundation
+
+enum LaunchIntroPolicy {
+
+    /// Settings > « Animation d'ouverture » (on by default).
+    static let enabledKey = "launchIntroEnabled"
+
+    /// The setting. `bool(forKey:)` also reads `-launchIntroEnabled NO`
+    /// on the command line (a string there, not a Bool).
+    static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
+        return defaults.object(forKey: enabledKey) == nil || defaults.bool(forKey: enabledKey)
+    }
+
+    /// DEBUG launch arguments that ask for the titles (screenshots, UI
+    /// tests): `-PTDebugLaunchIntro YES` plays them, `-PTDebugLaunchIntroAt
+    /// <seconds>` stops them at that moment until a button is pressed.
+    static let forceArgument = "-PTDebugLaunchIntro"
+    static let freezeArgument = "-PTDebugLaunchIntroAt"
+
+    /// A UI test or a debug-hook run (`-tosAccepted`, any other
+    /// `-PTDebug…` argument): no titles, unless asked for.
+    static func isHarness(arguments: [String]) -> Bool {
+        return arguments.contains { argument in
+            argument == "-tosAccepted"
+                || (argument.hasPrefix("-PTDebug") && argument != forceArgument && argument != freezeArgument)
+        }
+    }
+
+    /// The titles are asked for (`-PTDebugLaunchIntro YES`,
+    /// `-PTDebugLaunchIntroAt <seconds>`).
+    static func isForced(arguments: [String]) -> Bool {
+        if let index = arguments.firstIndex(of: forceArgument), index + 1 < arguments.count {
+            return ["YES", "1", "true"].contains(arguments[index + 1])
+        }
+        return freezeTime(arguments: arguments) != nil
+    }
+
+    /// `-PTDebugLaunchIntroAt <seconds>`: the moment the titles stop at.
+    static func freezeTime(arguments: [String]) -> TimeInterval? {
+        guard let index = arguments.firstIndex(of: freezeArgument), index + 1 < arguments.count,
+              let seconds = TimeInterval(arguments[index + 1]), seconds >= 0 else { return nil }
+        return seconds
+    }
+
+    /// What a launch is about to show.
+    struct Launch: Equatable {
+        /// The setting.
+        var isEnabled = true
+        /// A UI test or debug-hook run (DEBUG builds only).
+        var isHarness = false
+        /// `-PTDebugLaunchIntro` (DEBUG builds only).
+        var isForced = false
+        /// Launched to open a link: the Top Shelf, another app, a kept
+        /// link after « Qui regarde ? », `-PTDebugLaunchURL`.
+        var opensLink = false
+        /// The system brings a scene back (a user activity, restoration).
+        var restoresState = false
+        /// The launch asks something first: the Terms of Service, What's
+        /// New, « Vos langues ». Never hidden or held back by the titles.
+        var asksSomething = false
+    }
+
+    /// The rule. « Qui regarde ? » and a profile's code come before
+    /// `SceneDelegate` asks (the titles then play once the profile is in).
+    static func shouldPlay(_ launch: Launch) -> Bool {
+        if launch.opensLink || launch.restoresState { return false }
+        if launch.isForced { return true }
+        if !launch.isEnabled || launch.isHarness { return false }
+        return !launch.asksSomething
+    }
+}

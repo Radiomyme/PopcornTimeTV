@@ -181,6 +181,7 @@
 		2F2CAE04B1070FA5F3FBE12E /* TopShelfLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2DB4760845DED36CBAD57A4 /* TopShelfLoader.swift */; };
 		2F7ED2CA63641F9E00D5947A /* UpNextPressGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32664411EB7F60470D4C699F /* UpNextPressGuard.swift */; };
 		3053F4D54E3DD9DA353721DF /* MatroskaDemuxer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2EC1C69555712A03A2CCA7 /* MatroskaDemuxer.swift */; };
+		309D13CABE55154A011F3ADB /* LaunchIntroPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294B494582BF19E983DC0793 /* LaunchIntroPolicy.swift */; };
 		30BEC24AFCD4BD1934CD4A4C /* CatalogSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3348FC6A7ED20AED8D59D4F /* CatalogSnapshots.swift */; };
 		30DA708533446E524E45A599 /* RemuxCodecs.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE7601285B6B25366D04FEF /* RemuxCodecs.swift */; };
 		30F64CBB6930370727E0A9EB /* WhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = 183512CDB2D5F647BC5011FB /* WhatsNew.swift */; };
@@ -250,6 +251,7 @@
 		4662246A4FFB09DBBD8B2932 /* Dictionary+Extension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DA42DD11DD8EF7A00933A10 /* Dictionary+Extension.swift */; };
 		47B4719BEE70F041913B00D0 /* ShowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0F9D081E6F296400860852 /* ShowManager.swift */; };
 		47F38E899AB0E538123969A7 /* DownloadsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2464A46F5144EEC990D42E0 /* DownloadsStore.swift */; };
+		4851854DAEEF4A6DC07EF5DC /* LaunchIntroPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 948729B0B78B78541187BA60 /* LaunchIntroPolicyTests.swift */; };
 		48B830EC7270C5FC30750018 /* JSONValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A5B2894233AEB853E7A1E1 /* JSONValue.swift */; };
 		48D1BD31031B5260E652CBA5 /* GlassSettingsHostingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75533C77215A85953E8365E9 /* GlassSettingsHostingController.swift */; };
 		4903B1470FE551F7A2A470BD /* DolbyVisionPlaybackModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 228B6390A26857F0A9144FB7 /* DolbyVisionPlaybackModeTests.swift */; };
@@ -543,8 +545,8 @@
 		70EBA1D4C0FFEE0000000003 /* TorrentioClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000001 /* TorrentioClient.swift */; };
 		70EBA1D4C0FFEE0000000011 /* Time4PopcornClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000010 /* Time4PopcornClient.swift */; };
 		70EBA1D4C0FFEE0000000012 /* Time4PopcornClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000010 /* Time4PopcornClient.swift */; };
-		70EBA1D4C0FFEE0000000031 /* LaunchIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */; };
 		70EBA1D4C0FFEE0000000021 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000020 /* SceneDelegate.swift */; };
+		70EBA1D4C0FFEE0000000031 /* LaunchIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */; };
 		711C8171C18C31368497F443 /* NextUp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0C07BEED2EFB88A103D17C /* NextUp.swift */; };
 		71CF26D1F800A74C19F3A95D /* ShowGuideCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ACD6DE5F1EFE9D2E3029B57 /* ShowGuideCache.swift */; };
 		71D2386F686F42AE8DD8BF2B /* MPMediaType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DFC20931EED7B8200016BA2 /* MPMediaType.swift */; };
@@ -954,6 +956,7 @@
 		F1D32C135F4735A62E7F833A /* IntroMarkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B5475970A77DF477604EAB1 /* IntroMarkers.swift */; };
 		F231214C37D086DB3421FC0E /* CinemetaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78E93FE7FC06148BF5498E30 /* CinemetaClient.swift */; };
 		F25164153D4D3EDFB7A76C48 /* HLSPlaylists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B349F9C64DEB0228DE4C1AD /* HLSPlaylists.swift */; };
+		F289EEF04799408B0522FD28 /* LaunchIntroPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294B494582BF19E983DC0793 /* LaunchIntroPolicy.swift */; };
 		F2E0F35924455A166602E0E6 /* ReleaseMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59807731FFF8D12E6AB6850E /* ReleaseMatching.swift */; };
 		F31309BC70C07F29630E8DE9 /* ReleaseMatching.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59807731FFF8D12E6AB6850E /* ReleaseMatching.swift */; };
 		F3307A40B7538186DA7C8EC7 /* WatchedlistManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0F9CFE1E6F296400860852 /* WatchedlistManager.swift */; };
@@ -1093,6 +1096,7 @@
 /* Begin PBXFileReference section */
 		002682111CD0B76200F51D31 /* TVServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = TVServices.framework; path = System/Library/Frameworks/TVServices.framework; sourceTree = SDKROOT; };
 		02D7D0E14C53B17CDA096237 /* SubtitleMatching.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SubtitleMatching.swift; path = PopcornKit/Managers/Playback/SubtitleMatching.swift; sourceTree = SOURCE_ROOT; };
+		035905B79E5DD4A240A877EF /* RemuxIFrames.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemuxIFrames.swift; path = PopcornTime/Resources/Remux/RemuxIFrames.swift; sourceTree = SOURCE_ROOT; };
 		03B916517EA8ED6FEB44589B /* DetailSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DetailSession.swift; path = PopcornKit/Managers/Detail/DetailSession.swift; sourceTree = SOURCE_ROOT; };
 		03CD9DEF74EAD6BFDDDF3B30 /* TopShelfReloaderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopShelfReloaderTests.swift; path = PopcornTimeTests/TopShelf/TopShelfReloaderTests.swift; sourceTree = SOURCE_ROOT; };
 		0672CB356732DF7D08526F83 /* TorrentCacheCleanup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TorrentCacheCleanup.swift; sourceTree = "<group>"; };
@@ -1152,6 +1156,7 @@
 		2421B9AF4982E4364E732997 /* PlaybackStartTiming.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PlaybackStartTiming.swift; path = PopcornTime/Resources/Playback/PlaybackStartTiming.swift; sourceTree = SOURCE_ROOT; };
 		287B85341C9873A200EEF5C8 /* PopcornTime.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PopcornTime.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		290B1ECDACAF4EF6D6DE8D2A /* ReleaseMatchingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReleaseMatchingTests.swift; path = PopcornTimeTests/Providers/ReleaseMatchingTests.swift; sourceTree = SOURCE_ROOT; };
+		294B494582BF19E983DC0793 /* LaunchIntroPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LaunchIntroPolicy.swift; path = PopcornTime/Startup/LaunchIntroPolicy.swift; sourceTree = SOURCE_ROOT; };
 		29830E89F12172BD5FBF6566 /* fr */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
 		299293FBAAA29EA01AECE10E /* TestSupport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TestSupport.swift; path = PopcornTimeTests/Support/TestSupport.swift; sourceTree = SOURCE_ROOT; };
 		29C42F25AA0AC5B17957BEB2 /* HomeStyle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HomeStyle.swift; path = "PopcornTime/UI/Shared SwiftUI/Home/HomeStyle.swift"; sourceTree = SOURCE_ROOT; };
@@ -1178,7 +1183,6 @@
 		350F6C7F58F22AFB73ABBC2A /* ContentRatingStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ContentRatingStore.swift; path = PopcornKit/Managers/Profiles/ContentRatingStore.swift; sourceTree = SOURCE_ROOT; };
 		363165FA3123CD7D400E756F /* TVMazeShowDirectory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TVMazeShowDirectory.swift; path = PopcornKit/Managers/Providers/TVMazeShowDirectory.swift; sourceTree = SOURCE_ROOT; };
 		363DDDA86D58159BE585DF55 /* SubtitleSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SubtitleSearch.swift; path = PopcornKit/Managers/Playback/SubtitleSearch.swift; sourceTree = SOURCE_ROOT; };
-		035905B79E5DD4A240A877EF /* RemuxIFrames.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemuxIFrames.swift; path = PopcornTime/Resources/Remux/RemuxIFrames.swift; sourceTree = SOURCE_ROOT; };
 		37627209580725FEBC094496 /* HomeCache.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HomeCache.swift; path = PopcornKit/Managers/Home/HomeCache.swift; sourceTree = SOURCE_ROOT; };
 		3773DD6D9D7B77DA65BB8AF2 /* RemuxJumpIdentityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemuxJumpIdentityTests.swift; path = PopcornTimeTests/Remux/RemuxJumpIdentityTests.swift; sourceTree = SOURCE_ROOT; };
 		37DACB023B19FBE420CFFCEA /* YTSEZTVProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = YTSEZTVProvider.swift; path = PopcornKit/Managers/Providers/YTSEZTVProvider.swift; sourceTree = SOURCE_ROOT; };
@@ -1469,8 +1473,8 @@
 		70E165C1159CD4ADC17E23CD /* CatalogGrid.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CatalogGrid.swift; path = PopcornTime/UI/iOS/CatalogGrid.swift; sourceTree = SOURCE_ROOT; };
 		70EBA1D4C0FFEE0000000001 /* TorrentioClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TorrentioClient.swift; path = PopcornKit/Managers/Providers/TorrentioClient.swift; sourceTree = SOURCE_ROOT; };
 		70EBA1D4C0FFEE0000000010 /* Time4PopcornClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Time4PopcornClient.swift; path = PopcornKit/Managers/Providers/Time4PopcornClient.swift; sourceTree = SOURCE_ROOT; };
-		70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntro.swift; sourceTree = "<group>"; };
 		70EBA1D4C0FFEE0000000020 /* SceneDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntro.swift; sourceTree = "<group>"; };
 		710A72E36F872A00A95B57B8 /* GlassRemoteImage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GlassRemoteImage.swift; sourceTree = "<group>"; };
 		717C3E1EA14F4FC413918108 /* AppLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppLink.swift; path = PopcornTime/UI/iOS/AppLink.swift; sourceTree = SOURCE_ROOT; };
 		71EE5C5CA27B03E546088AC5 /* SearchSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchSession.swift; path = PopcornKit/Managers/Catalog/SearchSession.swift; sourceTree = SOURCE_ROOT; };
@@ -1528,6 +1532,7 @@
 		92EA5B85F317F8FA490EF748 /* HomeShelfRow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HomeShelfRow.swift; path = "PopcornTime/UI/Shared SwiftUI/Home/HomeShelfRow.swift"; sourceTree = SOURCE_ROOT; };
 		92F800DAE6C2807753008E14 /* PersonGridView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PersonGridView.swift; path = PopcornTime/UI/iOS/PersonGridView.swift; sourceTree = SOURCE_ROOT; };
 		93A4CBBE36C30AE3F3835B20 /* BoundedStorageSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BoundedStorageSession.swift; sourceTree = "<group>"; };
+		948729B0B78B78541187BA60 /* LaunchIntroPolicyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LaunchIntroPolicyTests.swift; path = PopcornTimeTests/Startup/LaunchIntroPolicyTests.swift; sourceTree = SOURCE_ROOT; };
 		95DB120BCB1229D3EB25F091 /* VLCPlayheadWatchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VLCPlayheadWatchTests.swift; path = PopcornTimeTests/Playback/VLCPlayheadWatchTests.swift; sourceTree = SOURCE_ROOT; };
 		98AB3D698AB5ABC3DD81B257 /* ResumeStartTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ResumeStartTests.swift; path = PopcornTimeTests/Playback/ResumeStartTests.swift; sourceTree = SOURCE_ROOT; };
 		98BA6460B5D848FEE70AB440 /* UpNextPlannerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UpNextPlannerTests.swift; path = PopcornTimeTests/Playback/UpNextPlannerTests.swift; sourceTree = SOURCE_ROOT; };
@@ -1628,8 +1633,8 @@
 		D79E1E35558514D5FFA86CEF /* PirateBayTop100.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PirateBayTop100.swift; path = PopcornKit/Managers/Providers/PirateBayTop100.swift; sourceTree = SOURCE_ROOT; };
 		D89E46005A42C801577E9AD2 /* RemoteScriptUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemoteScriptUITests.swift; path = PopcornTimetvOSUITests/RemoteScriptUITests.swift; sourceTree = SOURCE_ROOT; };
 		DA20606C469E2F2113537B4E /* PosterViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PosterViews.swift; path = PopcornTime/UI/tvOS/Grid/PosterViews.swift; sourceTree = SOURCE_ROOT; };
-		DD2FEA3DACC18B70517AF669 /* SubtitleMatchingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SubtitleMatchingTests.swift; path = PopcornTimeTests/Playback/SubtitleMatchingTests.swift; sourceTree = SOURCE_ROOT; };
 		DA414DD7C37237AA20DC104C /* MacPersonGridView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacPersonGridView.swift; path = PopcornTime/UI/Mac/MacPersonGridView.swift; sourceTree = SOURCE_ROOT; };
+		DD2FEA3DACC18B70517AF669 /* SubtitleMatchingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SubtitleMatchingTests.swift; path = PopcornTimeTests/Playback/SubtitleMatchingTests.swift; sourceTree = SOURCE_ROOT; };
 		DDD496D346ADD1AB9B388BE8 /* HomeCollage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HomeCollage.swift; path = PopcornTime/UI/tvOS/Home/HomeCollage.swift; sourceTree = SOURCE_ROOT; };
 		DE894EFADC40F087D6B87A60 /* IndexFetcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IndexFetcher.swift; path = PopcornKit/Managers/Providers/IndexFetcher.swift; sourceTree = SOURCE_ROOT; };
 		DE96A3C033AAA0359ED427BC /* MediaProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaProvider.swift; path = PopcornKit/Managers/Providers/MediaProvider.swift; sourceTree = SOURCE_ROOT; };
@@ -2086,6 +2091,7 @@
 				5E7BD93307EB8292C6744A3C /* DeepLinkTests.swift */,
 				2F2C08034D9DD01BD448E297 /* AppLinkActionTests.swift */,
 				A47DF798DBDB5D58E50D53B3 /* WhatsNewTests.swift */,
+				948729B0B78B78541187BA60 /* LaunchIntroPolicyTests.swift */,
 			);
 			name = Startup;
 			sourceTree = "<group>";
@@ -2349,6 +2355,7 @@
 				70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */,
 				D4515989CCCD0F6AC1F4EE9C /* GCDWebServerLogging.swift */,
 				3884B0654D70EEF22BEF27E3 /* TopShelfReloader.swift */,
+				294B494582BF19E983DC0793 /* LaunchIntroPolicy.swift */,
 			);
 			path = Startup;
 			sourceTree = "<group>";
@@ -3678,6 +3685,8 @@
 				3982CEF48FC6ABC6FA4674C8 /* RemuxIFrames.swift in Sources */,
 				14515AEA60D33C2DFE6D4865 /* TrickPlayIFrameTests.swift in Sources */,
 				04725B93187C06247C33C760 /* TMDBDetailClientTests.swift in Sources */,
+				309D13CABE55154A011F3ADB /* LaunchIntroPolicy.swift in Sources */,
+				4851854DAEEF4A6DC07EF5DC /* LaunchIntroPolicyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3895,6 +3904,7 @@
 				B755C9E562B32BCCC35AEFC1 /* SkipMarkerWatch.swift in Sources */,
 				C8CA27FFD3310CC127357924 /* SkipMarkerTV.swift in Sources */,
 				071DEFBC31E781A8B759DBEF /* RemuxIFrames.swift in Sources */,
+				F289EEF04799408B0522FD28 /* LaunchIntroPolicy.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
