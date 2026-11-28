@@ -473,11 +473,7 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
         nativeEngineLine = engineLine
         let remux = RemuxPlayback(localFile: localFile, streamer: streamer, isAtmos: isAtmos)
         // DEFAULT audio / subtitle renditions follow the user's languages.
-        remux.preferredAudioLanguages = PlaybackLanguagePreferences.preferredAudioLanguageCode.map { [$0] } ?? []
-        // A learnt subtitle language only when the audio asked for is
-        // another (the subtitle controller decides on the audio heard).
-        remux.preferredSubtitleLanguages = PlaybackLanguagePreferences.preferredSubtitleLanguageCode(
-            whileHearing: PlaybackLanguagePreferences.preferredAudioLanguageCode).map { [$0] } ?? []
+        remux.followProfileLanguages()
         remux.releaseHintsHDR = releaseHintsHDR
         // Which OpenSubtitles row of each language is served: the one made
         // for this release (`SubtitleMatching`).

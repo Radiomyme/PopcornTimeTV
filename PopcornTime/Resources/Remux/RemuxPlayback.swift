@@ -192,6 +192,27 @@ final class RemuxPlayback {
     /// set before `start()`; drive the DEFAULT renditions.
     var preferredAudioLanguages: [String] = []
     var preferredSubtitleLanguages: [String] = []
+    /// Set before `start()`: the subtitle languages, decided from the
+    /// language the DEFAULT audio plays once the file's tracks are read — in
+    /// place of `preferredSubtitleLanguages` (`MKVToHLSRemuxSession.Options`).
+    var subtitleLanguagesWhileHearing: ((_ heard: String) -> [String])?
+
+    /// The profile's languages for the title playing, as the players set
+    /// them before `start()`: the preferred audio language, else the title's
+    /// original version (`PlaybackLanguagePreferences.preferredAudioLanguageCodes`);
+    /// the subtitles for the audio heard — assumed the preferred language
+    /// until the remux knows its DEFAULT.
+    func followProfileLanguages() {
+        preferredAudioLanguages = PlaybackLanguagePreferences.preferredAudioLanguageCodes
+        // A learnt subtitle language only when the audio asked for is
+        // another (the subtitle controller decides on the audio heard).
+        preferredSubtitleLanguages = PlaybackLanguagePreferences.preferredSubtitleLanguageCode(
+            whileHearing: PlaybackLanguagePreferences.preferredAudioLanguageCode).map { [$0] } ?? []
+        // Decided again from the DEFAULT audio once the file's tracks are
+        // read: the original version may play instead.
+        let subtitleRule = PlaybackLanguagePreferences.subtitleRule
+        subtitleLanguagesWhileHearing = { heard in subtitleRule.code(whileHearing: heard).map { [$0] } ?? [] }
+    }
     /// Release name carried HDR / DV tags (last-resort VIDEO-RANGE hint).
     var releaseHintsHDR = false
 
@@ -2007,7 +2028,8 @@ final class RemuxPlayback {
         #else
         let injected: String? = nil
         #endif
-        let preferred = (injected ?? preferredSubtitleLanguages.first).flatMap { MKVToHLSRemuxSession.normalizedLanguage($0) }
+        let languages = session?.preferredSubtitleLanguages ?? preferredSubtitleLanguages
+        let preferred = (injected ?? languages.first).flatMap { MKVToHLSRemuxSession.normalizedLanguage($0) }
         var defaultTaken = !defaultAllowed && injected == nil
         let failed = vttLock.withLock { Set(vttFailures.filter { $0.value.kind == .definitive }.keys) }
         let advertised = stateLock.withLock { lockedAdvertisedExternalKeys }
@@ -2719,7 +2741,8 @@ final class RemuxPlayback {
 
     // MARK: - Pump
 
-    private func makeOptions() -> MKVToHLSRemuxSession.Options {
+    /// The session's options (internal for the tests).
+    func makeOptions() -> MKVToHLSRemuxSession.Options {
         var options = MKVToHLSRemuxSession.Options()
         options.releaseTaggedAtmos = isAtmos
         options.releaseHintsHDR = releaseHintsHDR
@@ -2738,6 +2761,9 @@ final class RemuxPlayback {
         }
         options.preferredAudioLanguages = preferredAudioLanguages
         options.preferredSubtitleLanguages = preferredSubtitleLanguages
+        options.subtitleLanguagesWhileHearing = subtitleLanguagesWhileHearing
+        // An untagged audio track named "VFF" is French (`defaultAudio`).
+        options.trackNameLanguage = { PlaybackLanguagePreferences.languageCode(inTrackName: $0) }
         return options
     }
 
