@@ -26,7 +26,13 @@ final class SkipMarkerOverlayViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        var configuration = UIButton.Configuration.filled()
+        // The Glass of the app's other UIKit buttons (`GridChrome`).
+        var configuration: UIButton.Configuration
+        if #available(tvOS 26.0, *) {
+            configuration = .glass()
+        } else {
+            configuration = .gray()
+        }
         configuration.image = UIImage(systemName: "forward.end.fill")
         configuration.imagePadding = 12
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 34, bottom: 18, trailing: 34)
@@ -39,7 +45,8 @@ final class SkipMarkerOverlayViewController: UIViewController {
         view.addSubview(button)
         NSLayoutConstraint.activate([
             button.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-            button.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -40),
+            // Above the player's progress bar and its times, shown or not.
+            button.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -150),
         ])
     }
 

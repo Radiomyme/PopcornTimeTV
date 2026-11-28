@@ -1345,6 +1345,9 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
         autoSelectAudioTrackIfNeeded() // one-shot; waits until VLC has listed the tracks
         
 #if os(tvOS)
+        // Every film, with an episode's session or without (a movie, the
+        // last episode).
+        skipMarkersTick()
         if upNextSession != nil {
             if resumeWait == nil { upNextTick(isPlaying: true) }
             return
@@ -1900,7 +1903,6 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
         let position = (mediaplayer.time.value?.doubleValue ?? 0) / 1000
         let duration = streamDuration > 0 ? Double(streamDuration) / 1000 : nil
         guard position.isFinite, position >= 0 else { return }
-        skipWatch?.tick(position: position, duration: duration)
         guard let session = upNextSession else { return }
         upNextLastPosition = position
         if let duration = duration { upNextLastDuration = duration }
@@ -1965,6 +1967,16 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
         present(overlay, animated: true)
     }
 
+    /// « Skip Intro »: where the file is, from VLC's time ticks. No button
+    /// while a resume is on its way (VLC's clock is not the picture's then).
+    private func skipMarkersTick() {
+        guard let watch = skipWatch, !isClosing, didReceiveTimeTick else { return }
+        guard resumeWait == nil else { return watch.hold() }
+        let position = (mediaplayer.time.value?.doubleValue ?? 0) / 1000
+        guard position.isFinite, position >= 0 else { return }
+        watch.tick(position: position, duration: streamDuration > 0 ? Double(streamDuration) / 1000 : nil)
+    }
+
     /// The skip button follows the watch: presented while it offers a part
     /// (not over another presentation: tried again in a second), gone after.
     private func reconcileSkipButton() {
@@ -1990,7 +2002,8 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
             return
         }
         let overlay = SkipMarkerOverlayViewController(watch: watch)
-        overlay.onPlayPause = { [weak self] in self?.playandPause() }
+        // The user's press: one toggle (`VLCPlayPauseGate`).
+        overlay.onPlayPause = { [weak self] in self?.remotePlayPause() }
         skipOverlay = overlay
         present(overlay, animated: true)
     }
