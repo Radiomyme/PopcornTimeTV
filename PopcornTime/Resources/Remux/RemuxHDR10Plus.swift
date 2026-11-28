@@ -11,7 +11,17 @@ import Foundation
 // below is a documented heuristic: statistics derived from L1 (min / avg / max
 // PQ codes), a Profile B tone curve that is the identity (Samsung's "bypass")
 // when the scene fits the target display, and a knee + Bezier roll-off
-// otherwise.
+// otherwise. The levels go through `SceneHold` first: a scene sends one set of
+// levels on a coarse grid, so the metadata follows the cuts, not the jitter of a
+// frame-by-frame measurement.
+//
+// Why Profile B, with a curve per scene: it is what Samsung-authored HDR10+
+// carries (FFmpeg's FATE sample, the HDR10+ deck: anchors "used in all Samsung TV
+// implementations"). A single film-level curve with per-scene statistics would not
+// be steadier: the curve's s = 1 is the scene's MaxSCL, so its meaning changes with
+// every scene anyway, and with MaxSCL frozen too it would be static HDR10 again.
+// Profile A (no curve, the TV's own tone mapping) stays untested on a real TV. What
+// makes Profile B safe is that its inputs only change with the scene.
 //
 // Specs and references followed: SMPTE ST 2094-40:2020 (§8.3-8.7), the
 // ITU-T T.35 header of HDR10+ (country 0xB5, provider 0x003C, oriented code
@@ -317,6 +327,226 @@ extension RemuxHDR10Plus {
         }
         raised.append(points[n])
         return raised
+    }
+}
+
+// MARK: - Scenes
+
+extension RemuxHDR10Plus {
+
+    /// Steady HDR10+ scenes from levels that move picture by picture.
+    ///
+    /// Why: a TV re-tone-maps whenever the dynamic metadata changes. RPUs measured
+    /// frame by frame (hybrid releases, community tools: F12 sets scene_refresh_flag
+    /// on every picture while its L1 avg wanders by a few codes) would send a new
+    /// curve, average and distribution every few pictures — a visible flicker on an
+    /// HDR10+ TV that plain HDR10 (static metadata) never shows.
+    ///
+    /// Two ways, the same scenes:
+    ///
+    /// - `plan(_:)`, what the remux uses: the whole keyframe interval is known (the
+    ///   segment writer holds it), so a scene sends the levels of all its pictures
+    ///   put on a grid (`Tuning.step`): the lowest min, the mean avg, the highest
+    ///   max (rounded up). No picture's peak is clipped, a peak that rises within a
+    ///   scene doesn't open a new one, and two keyframe intervals of one shot send
+    ///   the same bytes unless the shot's mean avg or peak sits within a few codes
+    ///   of a grid edge (then one grid step changes, see the tests for numbers).
+    /// - `levels(for:)`, picture by picture, when nothing is planned: a scene sends
+    ///   its opening picture's levels on the grid, and a picture brighter than that
+    ///   peak (beyond `peakTolerance`) opens a new scene at once. After a reset the
+    ///   opening picture's own jitter decides the grid cell, so a jittery shot can
+    ///   change its SEI at a keyframe (see the tests for numbers).
+    ///
+    /// Scenes: a picture belongs to a scene when its L1 avg and max are within `cut`
+    /// of the opening picture's and its static levels (L6, target) are the scene's
+    /// (picture by picture, the max must also stay under the peak sent). Otherwise a
+    /// new scene opens — but not before the current one has lasted
+    /// `minimumPictures`, unless the change is large (`largeCut`), the static levels
+    /// differ, or the peak rises by more than `cut` (more than `peakTolerance` picture
+    /// by picture): a darkening fade, or one whose peak holds, becomes steps at
+    /// least a second apart. A brightening fade opens a scene each time its peak has
+    /// risen by `cut`, so that no highlight is clipped.
+    ///
+    /// Decode order: the pictures come in decode order, so pictures shown before a
+    /// cut can be decoded after the first picture of the new shot (B-frames). The
+    /// scenes of the current keyframe interval are remembered and a picture goes to
+    /// the one it fits — the previous picture's first, then the newest — so those
+    /// pictures return to their own scene's bytes instead of opening a third one or
+    /// swinging back and forth.
+    ///
+    /// Restart: a keyframe interval starts from nothing (`reset()` at every IRAP
+    /// picture, `plan(_:)` one interval at a time), as a jump or a restarted session
+    /// (which start at a keyframe) does: a segment has the same bytes either way.
+    ///
+    /// Not thread-safe: one instance per generator, on its serial queue.
+    final class SceneHold {
+
+        struct Tuning: Equatable {
+            /// Grid of the levels a scene sends, 12-bit PQ codes (32 ≈ 0.8 % of the
+            /// range): near-identical scenes send byte-identical SEI.
+            var step = 32
+            /// L1 avg / max change that makes a new scene: 3 % of the PQ range, the
+            /// scene-change threshold libplacebo's peak detection uses (mapping.md §2).
+            var cut = 123
+            /// A change that makes a new scene even within the minimum duration (9 %).
+            var largeCut = 369
+            /// Pictures a scene lasts at least (1 s at 24 i/s) before a moderate change
+            /// opens another.
+            var minimumPictures = 24
+            /// Picture by picture (`levels(for:)`): how far a picture's L1 max may exceed
+            /// the peak its scene sends (half a step, under 2 % in cd/m²: L1 max is
+            /// already a 2×2-averaged value). Planned scenes send their highest max.
+            var peakTolerance = 16
+            /// Scenes remembered within one keyframe interval.
+            var memory = 16
+        }
+
+        private struct Scene {
+            var opening: Levels
+            var sent: Levels
+            var pictures = 0
+        }
+
+        let tuning: Tuning
+        private var scenes: [Scene] = []
+        /// The scene of the previous picture (index in `scenes`).
+        private var previous: Int?
+        /// Scenes opened, and pictures kept in a scene they don't fit (minimum
+        /// duration), since the start.
+        private(set) var opened = 0
+        private(set) var absorbed = 0
+
+        init(tuning: Tuning = Tuning()) {
+            self.tuning = tuning
+        }
+
+        /// Forgets every scene (an IRAP picture, a fresh pass).
+        func reset() {
+            scenes.removeAll(keepingCapacity: true)
+            previous = nil
+        }
+
+        /// The levels to send for a picture whose own levels are `levels`.
+        func levels(for levels: Levels) -> Levels {
+            let order = ([previous].compactMap { $0 }) + scenes.indices.reversed().filter { $0 != previous }
+            if let match = order.first(where: { fits(levels, scenes[$0]) }) {
+                return assign(match)
+            }
+            if let current = previous, absorbs(levels, scenes[current]) {
+                absorbed += 1
+                return assign(current)
+            }
+            if scenes.count >= max(1, tuning.memory) {
+                scenes.removeFirst()
+                previous = previous.map { $0 - 1 }.flatMap { $0 >= 0 ? $0 : nil }
+            }
+            scenes.append(Scene(opening: levels, sent: Self.sent(for: levels, step: tuning.step)))
+            opened += 1
+            return assign(scenes.count - 1)
+        }
+
+        private func assign(_ index: Int) -> Levels {
+            scenes[index].pictures += 1
+            previous = index
+            return scenes[index].sent
+        }
+
+        /// The levels to send for each picture of one whole keyframe interval, given in
+        /// decode order (see the type): the scenes are assigned as picture by picture,
+        /// then each sends the levels of all its pictures on the grid. Starts from
+        /// nothing and leaves nothing behind.
+        func plan(_ interval: [Levels]) -> [Levels] {
+            reset()
+            var members: [[(levels: Levels, fits: Bool)]] = []
+            var assignment: [Int] = []
+            assignment.reserveCapacity(interval.count)
+            for levels in interval {
+                let order = ([previous].compactMap { $0 }) + scenes.indices.reversed().filter { $0 != previous }
+                let index: Int
+                var fits = true
+                if let match = order.first(where: { joins(levels, scenes[$0], limit: tuning.cut) }) {
+                    index = match
+                } else if let current = previous, scenes[current].pictures < tuning.minimumPictures,
+                          joins(levels, scenes[current], limit: tuning.largeCut) {
+                    absorbed += 1
+                    index = current
+                    fits = false
+                } else {
+                    scenes.append(Scene(opening: levels, sent: levels))
+                    members.append([])
+                    opened += 1
+                    index = scenes.count - 1
+                }
+                scenes[index].pictures += 1
+                previous = index
+                members[index].append((levels, fits))
+                assignment.append(index)
+            }
+            let sent = members.map { pictures in
+                Self.sent(for: Self.combined(pictures.map(\.levels), averageOf: pictures.filter(\.fits).map(\.levels)), step: tuning.step)
+            }
+            reset()
+            return assignment.map { sent[$0] }
+        }
+
+        /// The levels of a scene's pictures as one: the lowest min, the mean avg of
+        /// `averageOf` (the pictures that fit the scene: one held for the
+        /// minimum duration doesn't move its average; all of them when empty), the
+        /// highest max; the static levels are the first picture's (a scene's pictures
+        /// share L6 and the target).
+        static func combined(_ pictures: [Levels], averageOf: [Levels] = []) -> Levels {
+            guard var levels = pictures.first else { return Levels(minPQ: 0, avgPQ: 0, maxPQ: 0) }
+            levels.minPQ = pictures.map(\.minPQ).min() ?? levels.minPQ
+            levels.maxPQ = pictures.map(\.maxPQ).max() ?? levels.maxPQ
+            let averages = (averageOf.isEmpty ? pictures : averageOf).map(\.avgPQ)
+            levels.avgPQ = Int((Double(averages.reduce(0, +)) / Double(averages.count)).rounded())
+            return levels
+        }
+
+        /// Planned: a picture within `limit` of a scene's opening picture (avg, and max
+        /// below it), its peak no more than `cut` above (the scene's peak includes it).
+        private func joins(_ levels: Levels, _ scene: Scene, limit: Int) -> Bool {
+            sameStatics(levels, scene.opening)
+                && levels.maxPQ <= scene.opening.maxPQ + tuning.cut
+                && levels.maxPQ >= scene.opening.maxPQ - limit
+                && abs(levels.avgPQ - scene.opening.avgPQ) <= limit
+        }
+
+        /// The levels a scene opened by `levels` sends: on the grid, the peak rounded up.
+        static func sent(for levels: Levels, step: Int) -> Levels {
+            let step = max(1, step)
+            func clamped(_ code: Int) -> Int { min(max(code, 0), 4095) }
+            var sent = levels
+            let maxPQ = clamped(levels.maxPQ)
+            sent.maxPQ = min(4095, (maxPQ + step - 1) / step * step)
+            sent.avgPQ = min(4095, Int((Double(clamped(levels.avgPQ)) / Double(step)).rounded()) * step)
+            sent.minPQ = clamped(levels.minPQ) / step * step
+            return sent
+        }
+
+        /// L6 and the target display: a change is a new scene. source_max_pq is left
+        /// out: it only bounds the peak, a scene keeps its opening picture's.
+        private func sameStatics(_ a: Levels, _ b: Levels) -> Bool {
+            a.maxContentLightLevel == b.maxContentLightLevel && a.masteringDisplayPeak == b.masteringDisplayPeak
+                && a.targetDisplayNits == b.targetDisplayNits
+        }
+
+        private func fits(_ levels: Levels, _ scene: Scene) -> Bool {
+            sameStatics(levels, scene.opening)
+                && levels.maxPQ <= scene.sent.maxPQ + tuning.peakTolerance
+                && levels.maxPQ >= scene.opening.maxPQ - tuning.cut
+                && abs(levels.avgPQ - scene.opening.avgPQ) <= tuning.cut
+        }
+
+        /// A picture the current scene keeps although it doesn't fit: the scene is
+        /// younger than the minimum, the change is not large and the peak holds.
+        private func absorbs(_ levels: Levels, _ scene: Scene) -> Bool {
+            scene.pictures < tuning.minimumPictures
+                && sameStatics(levels, scene.opening)
+                && levels.maxPQ <= scene.sent.maxPQ + tuning.peakTolerance
+                && levels.maxPQ >= scene.opening.maxPQ - tuning.largeCut
+                && abs(levels.avgPQ - scene.opening.avgPQ) <= tuning.largeCut
+        }
     }
 
     /// The curve of `toneMapping` at s (normalised scene light, 1 = the peak) in

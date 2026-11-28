@@ -197,10 +197,19 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         units(frame, lengthSize: lengthSize).filter { RemuxCodecs.hevcNALHasHDR10Plus($0) }
     }
 
-    /// The HDR10+ metadata the mapping gives for an RPU.
-    private func expectedMetadata(_ rpu: [UInt8]) -> H.Metadata? {
+    /// The levels of an RPU (nil without L1).
+    private func rpuLevels(_ rpu: [UInt8]) -> H.Levels? {
         guard let parsed = DolbyVisionRPU.parse(nal: Data(rpu)), let level1 = parsed.level1 else { return nil }
-        return H.metadata(for: Generator.levels(level1: level1, level6: parsed.level6, sourceMaxPQ: parsed.sourceMaxPQ))
+        return Generator.levels(level1: level1, level6: parsed.level6, sourceMaxPQ: parsed.sourceMaxPQ)
+    }
+
+    /// The levels a scene opened by `levels` sends (the scene grid).
+    private func sent(_ levels: H.Levels) -> H.Levels { H.SceneHold.sent(for: levels, step: H.SceneHold.Tuning().step) }
+
+    /// The HDR10+ metadata the generator gives for an RPU that opens a scene: the mapping of
+    /// its levels put on the scene grid.
+    private func expectedMetadata(_ rpu: [UInt8]) -> H.Metadata? {
+        rpuLevels(rpu).map { H.metadata(for: sent($0)) }
     }
 
     private func dvRecord(profile: Int, compat: Int) -> Data {
@@ -521,10 +530,15 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
             eq(m.profile, .b, "\(levels): Profile B")
             eq(m.consistencyViolations, [], "\(levels): rules")
         }
-        // Through the generator too: the escaped unit is what goes in the sample.
+        // Through the generator too: the escaped unit is what goes in the sample (the levels
+        // of the scene grid, 288 / 704 / 1824).
         let rpu = Self.syntheticRPU(v29: [Block(level: 1, bits: [(309, 12), (1812, 12), (698, 12)], lengthBytes: 5)])
         let out = Generator(lengthSize: 4).transform(sample([idrSlice, rpu]))
-        eq(units(out).first.map(hex), vectors[0].1, "the generator writes the escaped unit")
+        guard let written = units(out).first, let levels = rpuLevels(rpu) else { return check(false, "an SEI") }
+        eq(written, H.seiNAL(for: sent(levels)), "the generator writes the escaped unit of the scene's levels")
+        var zeros = 0, emulation = false
+        for byte in written { if zeros >= 2, byte <= 2 { emulation = true }; zeros = byte == 0 ? zeros + 1 : 0 }
+        check(!emulation, "no 00 00 0x (x ≤ 2) in the written unit", hex(written))
     }
 
     func testTheMappingOverManyInputs() {
@@ -649,6 +663,8 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         guard let transform = plan.transform else { return check(false, "a transform") }
         check(plan.transformReport?().hasPrefix("HDR10+ from Dolby Vision: 0 sample(s)") == true, "a report for the session log",
               plan.transformReport?() ?? "nil")
+        check(plan.prepare != nil, "the segment writer can hand it a segment first")
+        eq(plan.probeNote, nil, "no HDR10+ of the file to count")
 
         let out = transform(sample([clliSEI, idrSlice, Self.realRPU]))
         eq(types(out), [39, 39, 19], "the file's SEI, the HDR10+ SEI, the slice; no RPU")
@@ -806,7 +822,8 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         eq(generator.withoutHDR10Plus, 3, "frames without HDR10+")
         eq(generator.withNativeHDR10Plus, 0, "frames with HDR10+ of their own")
         eq(generator.report, "HDR10+ from Dolby Vision: 3 sample(s) from their own RPU, 5 from an earlier one, "
-           + "3 without (HDR10), 0 with the file's own · 2 SEI built, 6 reused", "the line the session logs")
+           + "3 without (HDR10), 0 with the file's own · 2 SEI built, 6 reused · 3 scene(s), 0 picture(s) held, 0 planned · "
+           + "4 HDR10+ change(s), 4 after fewer than 12 samples", "the line the session logs")
 
         // A pass that starts at the CRA (a jump, a restart) writes the same bytes from there on.
         let fresh = Generator(lengthSize: 4)
@@ -830,15 +847,18 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         let level1 = DolbyVisionRPU.Level1(minPQ: 7, maxPQ: 3696, avgPQ: 2400)
         let l6 = DolbyVisionRPU.Level6(maxDisplayMasteringLuminance: 1000, minDisplayMasteringLuminance: 50,
                                        maxContentLightLevel: 800, maxFrameAverageLightLevel: 400)
-        let bySource = H.seiNAL(for: Generator.levels(level1: level1, level6: nil, sourceMaxPQ: 3079))
-        let byL6 = H.seiNAL(for: Generator.levels(level1: level1, level6: l6, sourceMaxPQ: 3696))
-        let unbounded = H.seiNAL(for: Generator.levels(level1: level1, level6: nil))
+        let bySource = H.seiNAL(for: sent(Generator.levels(level1: level1, level6: nil, sourceMaxPQ: 3079)))
+        let byL6 = H.seiNAL(for: sent(Generator.levels(level1: level1, level6: l6, sourceMaxPQ: 3696)))
+        let unbounded = H.seiNAL(for: sent(Generator.levels(level1: level1, level6: nil)))
+        // The grid rounds the 3696 peak up to 3712 (4118 cd/m²): only a static bound keeps it lower.
+        let unboundedMaxSCL = H.parse(seiNAL: unbounded)?.maxscl.max() ?? -1
+        check(unboundedMaxSCL > 39997 && unboundedMaxSCL < 42000, "unbounded: the grid's peak", "\(unboundedMaxSCL)")
         let stream: [(Data, [UInt8], Int, String)] = [
             (sample([idrSlice, source1000]), bySource, 10006, "no L6: source_max_pq bounds the 4000 cd/m² L1"),
             (sample([trailSlice, compressedWithL6]), bySource, 10006, "compressed DM: its L6 is ignored, the source peak stays"),
             (sample([trailSlice, withL6]), byL6, 8000, "L6 MaxCLL 800"),
             (sample([trailSlice, compressed]), byL6, 8000, "compressed DM: the last L6 stays"),
-            (sample([craSlice, compressed]), unbounded, 39997, "IRAP: static levels forgotten, a compressed DM brings none"),
+            (sample([craSlice, compressed]), unbounded, unboundedMaxSCL, "IRAP: static levels forgotten, a compressed DM brings none"),
         ]
         let generator = Generator(lengthSize: 4)
         for (input, expected, maxscl, label) in stream {
@@ -900,6 +920,438 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         check(master.contains("CODECS=\"\(plan.codecsString)\""), "CODECS", master)
     }
 
+    // MARK: - Scenes (steady HDR10+ from moving levels)
+
+    /// The SEI a scene model sends for a sequence of levels (decode order, no IRAP).
+    private func sceneSEIs(_ levels: [H.Levels], hold: H.SceneHold = H.SceneHold()) -> [[UInt8]] {
+        levels.map { H.seiNAL(for: hold.levels(for: $0)) }
+    }
+
+    private func changeIndexes(_ units: [[UInt8]]) -> [Int] {
+        units.indices.dropFirst().filter { units[$0] != units[$0 - 1] }
+    }
+
+    func testJitterIsAbsorbed() {
+        // One shot measured frame by frame: avg ± 40 codes, max up to 30 codes below 3000, min ± 3.
+        var rng = SplitMix(state: 0x2094_5CE0)
+        let shot = (0..<600).map { _ in
+            H.Levels(minPQ: 5 + rng.int(0...6) - 3, avgPQ: 1500 + rng.int(0...80) - 40, maxPQ: 3000 - rng.int(0...30))
+        }
+        let before = shot.map { H.seiNAL(for: $0) }
+        let hold = H.SceneHold()
+        let after = sceneSEIs(shot, hold: hold)
+        let old = Self.emission(before), new = Self.emission(after)
+        print("HDR10P-MEASURE synthetic jitter (600 pictures): before \(old), after \(new)")
+        check(old.decodeChanges > 500, "the raw mapping changes almost every picture", "\(old)")
+        check(new.decodeChanges <= 1 && hold.opened <= 2, "at most one change (a peak rounded up once)", "\(new), \(hold.opened) scene(s)")
+        eq(new.shortRuns, 0, "no short run")
+        for (index, levels) in shot.enumerated() {
+            guard let parsed = H.parse(seiNAL: after[index]) else { check(false, "picture \(index) parses"); break }
+            if !parsed.consistencyViolations.isEmpty { check(false, "picture \(index): rules", "\(parsed.consistencyViolations)"); break }
+            let floor = H.rawStatistic(nits: H.nits(pqCode: levels.maxPQ - H.SceneHold.Tuning().peakTolerance))
+            if parsed.maxscl[0] < floor { check(false, "picture \(index): peak \(parsed.maxscl[0]) under \(floor)"); break }
+        }
+    }
+
+    func testRealCutsAreKept() {
+        // Five shots of 48 pictures, each jittering by ± 20 codes; the cuts are 300+ codes apart.
+        var rng = SplitMix(state: 0xC075)
+        let shots: [(avg: Int, max: Int)] = [(1200, 2900), (2000, 3300), (1500, 2600), (2600, 3500), (900, 2400)]
+        var levels: [H.Levels] = []
+        for shot in shots {
+            for _ in 0..<48 { levels.append(.init(minPQ: 0, avgPQ: shot.avg + rng.int(0...40) - 20, maxPQ: shot.max - rng.int(0...20))) }
+        }
+        let hold = H.SceneHold()
+        let units = sceneSEIs(levels, hold: hold)
+        eq(changeIndexes(units), [48, 96, 144, 192], "one change per cut, on the cut")
+        eq(hold.opened, 5, "five scenes")
+        eq(Set(units).count, 5, "five SEI")
+    }
+
+    func testAModerateChangeWaitsForTheMinimumDuration() {
+        let tuning = H.SceneHold.Tuning()
+        // 10 pictures at avg 1500, then 40 at 1700 (200 codes: more than a cut, less than a large one).
+        let moderate = (0..<50).map { H.Levels(minPQ: 0, avgPQ: $0 < 10 ? 1500 : 1700, maxPQ: 3000) }
+        let hold = H.SceneHold()
+        eq(changeIndexes(sceneSEIs(moderate, hold: hold)), [tuning.minimumPictures], "the new scene once the first has lasted its minimum")
+        eq(hold.absorbed, tuning.minimumPictures - 10, "the pictures held in the first scene")
+        // A large change (700 codes) is a new scene at once.
+        let large = (0..<50).map { H.Levels(minPQ: 0, avgPQ: $0 < 5 ? 1500 : 2200, maxPQ: 3000) }
+        eq(changeIndexes(sceneSEIs(large)), [5], "a large change: at once")
+        // A brighter peak never waits (it would clip): 3000 → 3100 after 5 pictures.
+        let brighter = (0..<50).map { H.Levels(minPQ: 0, avgPQ: 1500, maxPQ: $0 < 5 ? 3000 : 3100) }
+        eq(changeIndexes(sceneSEIs(brighter)), [5], "a brighter peak: at once")
+        // Static levels (L6) that change are a new scene at once too.
+        let statics = (0..<50).map { H.Levels(minPQ: 0, avgPQ: 1500, maxPQ: 3000, maxContentLightLevel: $0 < 5 ? 1000 : 800) }
+        eq(changeIndexes(sceneSEIs(statics)), [5], "new static levels: at once")
+        // A fade (avg +15 codes a picture over 100 pictures): steps of at least the minimum duration.
+        let fade = (0..<100).map { H.Levels(minPQ: 0, avgPQ: 1000 + 15 * $0, maxPQ: 3300) }
+        let steps = changeIndexes(sceneSEIs(fade))
+        check(!steps.isEmpty && zip([0] + steps, steps).allSatisfy { $1 - $0 >= tuning.minimumPictures }, "fade: steps a second apart", "\(steps)")
+    }
+
+    func testPicturesShownBeforeACutKeepTheirScene() {
+        // Decode order around a cut coded as a P picture: P(new) then the B pictures shown before it.
+        let a = H.Levels(minPQ: 0, avgPQ: 1200, maxPQ: 2900), b = H.Levels(minPQ: 0, avgPQ: 2200, maxPQ: 3400)
+        let decodeOrder = [a, a, a, a, b, a, a, a, b, b, b, b, b, b]
+        let hold = H.SceneHold()
+        let units = sceneSEIs(decodeOrder, hold: hold)
+        eq(hold.opened, 2, "two scenes, not a third for the B pictures")
+        eq(Set(units).count, 2, "two SEI")
+        eq(units[5], units[0], "a B picture of the old shot gets the old shot's bytes")
+        eq(units[8], units[4], "the new shot keeps its bytes")
+    }
+
+    func testTheGridAndARestart() {
+        let step = H.SceneHold.Tuning().step
+        var rng = SplitMix(state: 0x6121D)
+        for _ in 0..<2000 {
+            let levels = H.Levels(minPQ: rng.int(0...200), avgPQ: rng.int(0...4095), maxPQ: rng.int(0...4095))
+            let grid = H.SceneHold.sent(for: levels, step: step)
+            if grid.maxPQ < levels.maxPQ || grid.maxPQ % step != 0 && grid.maxPQ != 4095 || grid.avgPQ % step != 0 && grid.avgPQ != 4095
+                || grid.minPQ > levels.minPQ || abs(grid.avgPQ - levels.avgPQ) > step / 2 + 1 {
+                check(false, "grid of \(levels): \(grid)"); break
+            }
+            let m = H.metadata(for: grid)
+            if !m.consistencyViolations.isEmpty { check(false, "rules for \(grid): \(m.consistencyViolations)"); break }
+        }
+        // After a reset, the same pictures give the same bytes (a jump, a restarted session).
+        let pictures = (0..<80).map { H.Levels(minPQ: 0, avgPQ: 1400 + ($0 * 37) % 300, maxPQ: 3000 + ($0 * 11) % 90) }
+        let hold = H.SceneHold()
+        let first = sceneSEIs(pictures, hold: hold)
+        hold.reset()
+        eq(sceneSEIs(pictures, hold: hold), first, "the same bytes after a reset")
+        eq(sceneSEIs(pictures), first, "the same bytes from a new model")
+    }
+
+    /// Through the generator: RPUs whose L1 jitters give one byte-stable SEI per scene, valid
+    /// HDR10+, and the same bytes again from the next IRAP on.
+    func testTheGeneratorSendsOneSEIPerScene() {
+        var rng = SplitMix(state: 0xD0B1)
+        func rpu(avg: Int, max: Int) -> [UInt8] {
+            Self.syntheticRPU(usePrev: false, v29: [Block(level: 1, bits: [(5, 12), (UInt64(max), 12), (UInt64(avg), 12)], lengthBytes: 5)])
+        }
+        var stream: [Data] = []
+        for index in 0..<96 {
+            // Jitter kept within one grid cell (avg ± 12 around a multiple of 32, max up to 25 under
+            // one), so the scene the CRA opens again sends the same bytes.
+            let shot = index < 48 ? (avg: 1504, max: 3008) : (avg: 2304, max: 3392)
+            let slice = index == 0 ? idrSlice : (index == 72 ? craSlice : trailSlice)
+            stream.append(sample([slice, rpu(avg: shot.avg + rng.int(0...24) - 12, max: shot.max - rng.int(0...25))]))
+        }
+        let generator = Generator(lengthSize: 4)
+        let seis = stream.map { generator.transform($0) }.map { hdr10PlusUnits($0).first ?? [] }
+        eq(changeIndexes(seis), [48], "one change, at the cut")
+        eq(Set(seis).count, 2, "two SEI")
+        for sei in Set(seis) {
+            let parsed = H.parse(seiNAL: sei)
+            eq(parsed?.consistencyViolations ?? ["nil"], [], "rules")
+            eq(parsed?.profile, .b, "Profile B")
+        }
+        check(generator.report.hasSuffix("3 scene(s), 0 picture(s) held, 0 planned · 1 HDR10+ change(s), 0 after fewer than 12 samples"),
+              "the report counts scenes (the CRA opens one again) and changes", generator.report)
+        // From the CRA on, a fresh pass writes the same bytes.
+        let fresh = Generator(lengthSize: 4)
+        for index in 72..<96 { eq(hdr10PlusUnits(fresh.transform(stream[index])).first, seis[index], "frame \(index) after a jump") }
+    }
+
+    /// testJitterIsAbsorbed's shot: avg ± 40 codes, max up to 30 codes below 3000, min ± 3.
+    private func jitteryShot(_ count: Int, rng: inout SplitMix, avg: Int = 1500, max: Int = 3000) -> [H.Levels] {
+        (0..<count).map { _ in H.Levels(minPQ: 5 + rng.int(0...6) - 3, avgPQ: avg + rng.int(0...80) - 40, maxPQ: max - rng.int(0...30)) }
+    }
+
+    /// The SEI of keyframe intervals, picture by picture (a reset at each) and planned.
+    private func byInterval(_ intervals: [[H.Levels]]) -> (online: [[UInt8]], planned: [[UInt8]], plannedLevels: [H.Levels]) {
+        let hold = H.SceneHold()
+        var online: [[UInt8]] = []
+        for interval in intervals {
+            hold.reset()
+            online += interval.map { H.seiNAL(for: hold.levels(for: $0)) }
+        }
+        let plannedLevels = intervals.flatMap { hold.plan($0) }
+        return (online, plannedLevels.map { H.seiNAL(for: $0) }, plannedLevels)
+    }
+
+    func testKeyframesInAJitteryShot() {
+        // The shot of testJitterIsAbsorbed, with a keyframe every 48 pictures (2 s).
+        var rng = SplitMix(state: 0x2094_5CE0)
+        let shot = jitteryShot(600, rng: &rng)
+        let intervals = stride(from: 0, to: shot.count, by: 48).map { Array(shot[$0..<min($0 + 48, shot.count)]) }
+        let (online, planned, plannedLevels) = byInterval(intervals)
+        let old = Self.emission(online), new = Self.emission(planned)
+        print("HDR10P-MEASURE jitter, a keyframe every 48 pictures (600): picture by picture \(old), planned \(new)")
+        check(old.decodeChanges >= 6, "picture by picture: most of the 12 keyframes change the SEI", "\(old)")
+        eq(new.decodeChanges, 0, "planned: one SEI across every keyframe")
+        for (index, levels) in shot.enumerated() {
+            let sent = plannedLevels[index]
+            if sent.maxPQ < levels.maxPQ || sent.minPQ > levels.minPQ { check(false, "picture \(index): \(sent) doesn't cover \(levels)"); break }
+        }
+
+        // Over many shots (avg anywhere on the grid): how often a keyframe inside a shot changes the SEI.
+        var keyframes = 0, onlineChanges = 0, plannedChanges = 0
+        for _ in 0..<200 {
+            let shot = jitteryShot(480, rng: &rng, avg: rng.int(600...2600), max: rng.int(2400...3600))
+            let intervals = stride(from: 0, to: shot.count, by: 48).map { Array(shot[$0..<($0 + 48)]) }
+            let (online, planned, _) = byInterval(intervals)
+            for start in stride(from: 48, to: shot.count, by: 48) {
+                keyframes += 1
+                if online[start] != online[start - 1] { onlineChanges += 1 }
+                if planned[start] != planned[start - 1] { plannedChanges += 1 }
+            }
+        }
+        let onlineRate = Double(onlineChanges) / Double(keyframes), plannedRate = Double(plannedChanges) / Double(keyframes)
+        print(String(format: "HDR10P-MEASURE keyframes inside a jittery shot that change the SEI (%d): picture by picture %.0f %%, planned %.0f %%",
+                     keyframes, 100 * onlineRate, 100 * plannedRate))
+        check(onlineRate > 0.5, "picture by picture: more than half", "\(onlineRate)")
+        // Measured: 75 % picture by picture, 12 % planned (a shot whose mean avg or peak sits within a
+        // few codes of a grid edge; the change is then one grid step).
+        check(plannedRate < 0.2, "planned: under one in five", "\(plannedRate)")
+    }
+
+    func testARisingPeak() {
+        // Peak jitter above a peak on the grid (3008, −10…+30) with avg ± 40: one interval of 96 pictures.
+        var rng = SplitMix(state: 0x9EA4)
+        let upward = (0..<96).map { _ in H.Levels(minPQ: 0, avgPQ: 1500 + rng.int(0...80) - 40, maxPQ: 3008 + rng.int(0...40) - 10) }
+        let hold = H.SceneHold()
+        let online = sceneSEIs(upward, hold: hold)
+        let onlineScenes = hold.opened
+        let plannedLevels = H.SceneHold().plan(upward)
+        let planned = plannedLevels.map { H.seiNAL(for: $0) }
+        let old = Self.emission(online), new = Self.emission(planned)
+        print("HDR10P-MEASURE peak jitter above the grid (96): picture by picture \(old) (\(onlineScenes) scenes), planned \(new)")
+        eq(new.decodeChanges, 0, "planned: one SEI")
+        eq(plannedLevels.first?.maxPQ, 3040, "its peak covers the brightest picture (3038 → 3040)")
+
+        // A brightening fade: avg +40 and max +60 codes a picture over 40 pictures.
+        let fade = (0..<40).map { H.Levels(minPQ: 0, avgPQ: 600 + 40 * $0, maxPQ: 1500 + 60 * $0) }
+        let fadeHold = H.SceneHold()
+        let fadeOnline = sceneSEIs(fade, hold: fadeHold)
+        let fadePlannedLevels = H.SceneHold().plan(fade)
+        let fadeOld = Self.emission(fadeOnline), fadeNew = Self.emission(fadePlannedLevels.map { H.seiNAL(for: $0) })
+        print("HDR10P-MEASURE brightening fade (40): picture by picture \(fadeOld), planned \(fadeNew)")
+        check(fadeOld.decodeChanges >= 30, "picture by picture: a change almost every picture (the peak rises past the one sent)", "\(fadeOld)")
+        check(fadeNew.decodeChanges <= 14, "planned: a change every third picture at most (the peak rises 180 codes)", "\(fadeNew)")
+        for (index, levels) in fade.enumerated() where fadePlannedLevels[index].maxPQ < levels.maxPQ {
+            check(false, "fade picture \(index): its peak is clipped"); break
+        }
+        // Picture by picture, a peak is never clipped by more than the tolerance either.
+        for (index, levels) in fade.enumerated() {
+            guard let parsed = H.parse(seiNAL: fadeOnline[index]) else { check(false, "fade picture \(index) parses"); break }
+            let floor = H.rawStatistic(nits: H.nits(pqCode: levels.maxPQ - H.SceneHold.Tuning().peakTolerance))
+            if parsed.maxscl[0] < floor { check(false, "fade picture \(index): peak \(parsed.maxscl[0]) under \(floor)"); break }
+        }
+    }
+
+    func testPlannedScenes() {
+        let tuning = H.SceneHold.Tuning()
+        // Real cuts: as picture by picture.
+        var rng = SplitMix(state: 0xC075)
+        let shots: [(avg: Int, max: Int)] = [(1200, 2900), (2000, 3300), (1500, 2600), (2600, 3500), (900, 2400)]
+        var levels: [H.Levels] = []
+        for shot in shots {
+            for _ in 0..<48 { levels.append(.init(minPQ: 0, avgPQ: shot.avg + rng.int(0...40) - 20, maxPQ: shot.max - rng.int(0...20))) }
+        }
+        let hold = H.SceneHold()
+        let units = hold.plan(levels).map { H.seiNAL(for: $0) }
+        eq(changeIndexes(units), [48, 96, 144, 192], "one change per cut, on the cut")
+        eq(Set(units).count, 5, "five SEI")
+        eq(hold.opened, 5, "five scenes counted")
+        eq(hold.plan(levels).map { H.seiNAL(for: $0) }, units, "the same bytes again (nothing kept from one plan to the next)")
+        // A moderate change waits for the minimum duration; a large one, or new static levels, doesn't.
+        let moderate = (0..<50).map { H.Levels(minPQ: 0, avgPQ: $0 < 10 ? 1500 : 1700, maxPQ: 3000) }
+        eq(changeIndexes(H.SceneHold().plan(moderate).map { H.seiNAL(for: $0) }), [tuning.minimumPictures], "moderate: after the minimum")
+        let large = (0..<50).map { H.Levels(minPQ: 0, avgPQ: $0 < 5 ? 1500 : 2200, maxPQ: 3000) }
+        eq(changeIndexes(H.SceneHold().plan(large).map { H.seiNAL(for: $0) }), [5], "large: at once")
+        let statics = (0..<50).map { H.Levels(minPQ: 0, avgPQ: 1500, maxPQ: 3000, maxContentLightLevel: $0 < 5 ? 1000 : 800) }
+        eq(changeIndexes(H.SceneHold().plan(statics).map { H.seiNAL(for: $0) }), [5], "new static levels: at once")
+        // B pictures decoded after a cut and shown before it keep their scene.
+        let a = H.Levels(minPQ: 0, avgPQ: 1200, maxPQ: 2900), b = H.Levels(minPQ: 0, avgPQ: 2200, maxPQ: 3400)
+        let decodeOrder = [a, a, a, a, b, a, a, a, b, b, b, b, b, b]
+        let around = H.SceneHold().plan(decodeOrder).map { H.seiNAL(for: $0) }
+        eq(Set(around).count, 2, "two SEI")
+        eq(around[5], around[0], "a B picture of the old shot gets the old shot's bytes")
+        // A scene sends the lowest min, the mean avg, the highest max, on the grid.
+        let scene = [H.Levels(minPQ: 9, avgPQ: 1490, maxPQ: 2950), .init(minPQ: 3, avgPQ: 1530, maxPQ: 3001), .init(minPQ: 7, avgPQ: 1500, maxPQ: 2990)]
+        eq(H.SceneHold.combined(scene), .init(minPQ: 3, avgPQ: 1507, maxPQ: 3001), "combined: the mean avg")
+        eq(H.SceneHold.combined(scene, averageOf: [scene[0]]).avgPQ, 1490, "the avg of the pictures that fit only")
+        eq(Set(H.SceneHold().plan(scene)), [.init(minPQ: 0, avgPQ: 1504, maxPQ: 3008)], "on the grid, one set for the scene")
+        eq(H.SceneHold().plan([]), [], "an empty interval")
+    }
+
+    /// Through the generator as the segment writer runs it (`prepare`, then each sample): a
+    /// jittery shot keeps one SEI across its keyframes, a jump writes the same bytes, and a
+    /// sample that isn't the one planned falls back to scenes made picture by picture.
+    func testTheGeneratorPlansEachKeyframeInterval() {
+        var rng = SplitMix(state: 0x5E6)
+        func rpu(avg: Int, max: Int) -> [UInt8] {
+            Self.syntheticRPU(usePrev: false, v29: [Block(level: 1, bits: [(5, 12), (UInt64(max), 12), (UInt64(avg), 12)], lengthBytes: 5)])
+        }
+        // One shot (avg ± 40, max up to 30 under 3000) with a CRA every 48 pictures, then a cut at 192.
+        var stream: [Data] = []
+        for index in 0..<240 {
+            let shot = index < 192 ? (avg: 1500, max: 3000) : (avg: 2300, max: 3400)
+            let slice = index == 0 ? idrSlice : (index % 48 == 0 ? craSlice : trailSlice)
+            stream.append(sample([slice, rpu(avg: shot.avg + rng.int(0...80) - 40, max: shot.max - rng.int(0...30))]))
+        }
+        let segments = [0..<96, 96..<192, 192..<240]
+        let generator = Generator(lengthSize: 4)
+        var seis: [[UInt8]] = []
+        for range in segments {
+            generator.prepare(Array(stream[range]))
+            seis += stream[range].map { hdr10PlusUnits(generator.transform($0)).first ?? [] }
+        }
+        eq(changeIndexes(seis), [192], "one change, at the cut")
+        check(generator.report.contains("240 planned"), "every sample planned", generator.report)
+        for sei in Set(seis) { eq(H.parse(seiNAL: sei)?.consistencyViolations ?? ["nil"], [], "rules") }
+
+        let online = Generator(lengthSize: 4)
+        let onlineSEIs = stream.map { hdr10PlusUnits(online.transform($0)).first ?? [] }
+        print("HDR10P-MEASURE generator, a CRA every 48 pictures: picture by picture changes at \(changeIndexes(onlineSEIs)), planned at \(changeIndexes(seis))")
+        check(changeIndexes(onlineSEIs).count > 1, "picture by picture, keyframes change it too", "\(changeIndexes(onlineSEIs))")
+
+        // A jump to the second segment.
+        let jumped = Generator(lengthSize: 4)
+        jumped.prepare(Array(stream[96..<192]))
+        eq(stream[96..<192].map { hdr10PlusUnits(jumped.transform($0)).first ?? [] }, Array(seis[96..<192]), "the same bytes after a jump")
+
+        // A sample other than the one planned ends the plan: picture by picture from there, as without one.
+        let mismatch = Generator(lengthSize: 4)
+        mismatch.prepare(Array(stream[0..<48]))
+        let other = sample([idrSlice, rpu(avg: 1500, max: 3000), trailSlice])
+        let reference = Generator(lengthSize: 4)
+        eq(mismatch.transform(other), reference.transform(other), "the other sample")
+        eq(stream[1..<48].map { mismatch.transform($0) }, stream[1..<48].map { reference.transform($0) }, "the samples after it")
+        check(mismatch.report.contains(", 0 planned"), "nothing planned used", mismatch.report)
+    }
+
+    // MARK: - The file's own HDR10+ on every sample
+
+    private func nativeSEI(_ value: Int) -> [UInt8] {
+        var m = H.metadata(for: .init(minPQ: 0, avgPQ: 1200 + value, maxPQ: 3000))
+        m.fractionBrightPixels = 1
+        return H.seiNAL(m)
+    }
+
+    func testTheFilesOwnHDR10PlusReachesEverySample() {
+        let a = nativeSEI(0), b = nativeSEI(400)
+        let tid2Slice: [UInt8] = [0x02, 0x02, 0xD0, 0x11]
+        // x265 --dhdr10-opt: the SEI on IRAP pictures and where it changes.
+        let stream: [(Data, [UInt8]?)] = [
+            (sample([clliSEI, a, idrSlice]), a),        // its own
+            (sample([trailSlice]), a),                   // given the previous one
+            (sample([tid2Slice]), a),                    // with its TemporalId
+            (sample([b, trailSlice]), b),                // a new one
+            (sample([trailSlice, trailSlice]), b),       // before the first slice only
+            (sample([craSlice]), nil),                   // IRAP without one: memory cleared
+            (sample([trailSlice]), nil),
+            (sample([a, craSlice]), a),
+            (sample([trailSlice]), a),
+        ]
+        let persistence = RemuxCodecs.HDR10PlusPersistence(lengthSize: 4)
+        var outputs: [Data] = []
+        for (index, (input, expected)) in stream.enumerated() {
+            let out = persistence.transform(input)
+            outputs.append(out)
+            let found = hdr10PlusUnits(out)
+            if let expected {
+                eq(found.count, 1, "frame \(index): one HDR10+ SEI")
+                eq(found.first.flatMap { H.parse(seiNAL: $0) }, H.parse(seiNAL: expected), "frame \(index): its metadata")
+                let firstVCL = units(out).firstIndex { ($0[0] >> 1) & 0x3F < 32 }
+                let sei = units(out).firstIndex { RemuxCodecs.hevcNALHasHDR10Plus($0) }
+                check(sei != nil && firstVCL != nil && sei! < firstVCL!, "frame \(index): the SEI before the first slice")
+            } else {
+                eq(found.count, 0, "frame \(index): no HDR10+")
+            }
+            if hdr10PlusUnits(input).isEmpty == false { eq(out, input, "frame \(index): a sample with its own is untouched") }
+        }
+        eq(units(outputs[2]).first?.prefix(2).map { $0 }, [0x4E, 0x02], "the picture's TemporalId")
+        eq(types(outputs[4]), [39, 1, 1], "one SEI, before the first slice")
+        eq(units(outputs[1]).first, a, "a lone HDR10+ message is carried byte for byte")
+        eq(persistence.withOwn, 3, "samples with their own")
+        eq(persistence.carried, 4, "samples given the previous one")
+        eq(persistence.without, 2, "samples without")
+        eq(persistence.report, "HDR10+ of the file: 3 sample(s) with their own, 4 given the previous one, 2 without · "
+           + "3 HDR10+ change(s), 3 after fewer than 12 samples", "the line the session logs")
+        // A jump to the CRA writes the same bytes from there on.
+        let fresh = RemuxCodecs.HDR10PlusPersistence(lengthSize: 4)
+        for index in 5..<stream.count { eq(fresh.transform(stream[index].0), outputs[index], "frame \(index) after a jump") }
+
+        // x265 puts several messages in one SEI: only the HDR10+ one is carried.
+        let both = seiNAL([(144, clliPayload), (4, H.t35Payload(H.metadata(for: .init(minPQ: 0, avgPQ: 1500, maxPQ: 3000))))])
+        let mixed = RemuxCodecs.HDR10PlusPersistence(lengthSize: 2)
+        _ = mixed.transform(sample([both, idrSlice], lengthSize: 2))
+        let carried = mixed.transform(sample([trailSlice], lengthSize: 2))
+        eq(types(carried, lengthSize: 2), [39, 1], "2-byte lengths: SEI, slice")
+        let messages = RemuxCodecs.seiMessages(rbsp: H.removingEmulation(units(carried, lengthSize: 2)[0], from: 2))
+        eq(messages?.count, 1, "only the HDR10+ message")
+        check(messages.map { $0.allSatisfy(RemuxCodecs.isHDR10PlusMessage) } == true, "and it is HDR10+")
+
+        // Before any HDR10+, and broken samples: untouched.
+        let plain = sample([trailSlice])
+        eq(RemuxCodecs.HDR10PlusPersistence(lengthSize: 4).transform(plain), plain, "nothing to carry yet")
+        let broken = Data(sample([a, idrSlice]).dropLast(2))
+        eq(RemuxCodecs.HDR10PlusPersistence(lengthSize: 4).transform(broken), broken, "a broken layout stays")
+    }
+
+    func testThePlanCarriesTheFilesOwnHDR10Plus() {
+        let native = seiNAL([(4, hdr10PlusPayload), (144, clliPayload)])
+        let frames = [sample([native, idrSlice, Self.realRPU])] + (0..<3).map { _ in sample([trailSlice, Self.realRPU]) }
+        // Dolby Vision 8.1 played as HDR10+ (the device log's « HDR10+ (Dolby Vision 8.1 ignoré) »).
+        guard let plan = plan(.hdr10Plus, generate: true, frames: frames), let transform = plan.transform else { return }
+        check(plan.summary.hasPrefix("HDR10+ (Dolby Vision 8.1 ignoré)"), "summary", plan.summary)
+        // Logged with the summary: decides at once whether the file has it on every picture.
+        eq(plan.probeNote, "HDR10+ of the file in 1 of the first 4 frame(s)", "how many of the first frames hold it")
+        check(plan.prepare == nil, "nothing to plan")
+        _ = transform(frames[0])
+        let later = transform(frames[1])
+        eq(types(later), [39, 1], "a later sample: the file's HDR10+ carried, no RPU")
+        check(RemuxCodecs.hevcNALHasHDR10Plus(units(later)[0]), "HDR10+")
+        check(plan.transformReport?().hasPrefix("HDR10+ of the file: 1 sample(s) with their own, 1 given the previous one") == true,
+              "the report", plan.transformReport?() ?? "nil")
+        // HDR10 still drops it everywhere.
+        guard let hdr10 = self.plan(.hdr10, generate: true, frames: frames) else { return }
+        eq(hdr10Plus(in: hdr10.transform?(frames[1])), 0, "HDR10: nothing carried")
+        check(hdr10.transformReport == nil, "HDR10: nothing to report")
+        // Plain HEVC with HDR10+ of its own (every platform).
+        guard case .success(let plain) = RemuxCodecs.makeVideoPlan(track: track(dolbyVision: false),
+                                                                    sampleFrames: [sample([native, idrSlice])] + [sample([trailSlice])],
+                                                                    releaseHintsHDR: false),
+              let plainTransform = plain.transform else { return check(false, "plain HEVC: a transform") }
+        _ = plainTransform(sample([native, idrSlice]))
+        eq(hdr10Plus(in: plainTransform(sample([trailSlice]))), 1, "plain HEVC: carried too")
+        // Dolby Vision kept: untouched (no carrying).
+        guard let dv = self.plan(.dolbyVision, generate: true, frames: frames) else { return }
+        check(dv.transformReport == nil, "Dolby Vision: no carrying")
+    }
+
+    /// The scene model on the levels of every Dolby Vision fixture's RPUs (decode order, reset
+    /// at IRAP pictures): what 5.5.1 sent (one SEI per picture's own levels) and what it sends now.
+    func testTheDolbyVisionFixturesBeforeAndAfter() throws {
+        _ = try fixtureURL("F12_dv81.mkv")
+        for name in ["F12_dv81.mkv", "F12a_dv84_hlg_real.mkv", "F12b_dv5.mkv", "F12c_dv7.mkv"] {
+            guard let url = try? fixtureURL(name), let loaded = videoFrames(url) else { continue }
+            let lengthSize = (RemuxCodecs.HvcCRecord(bytes: [UInt8](loaded.track.codecPrivate))?.lengthSize) ?? 4
+            let hold = H.SceneHold()
+            var before: [[UInt8]?] = [], after: [[UInt8]?] = []
+            var last: H.Levels?
+            for frame in loaded.frames {
+                if units(frame.data, lengthSize: lengthSize).contains(where: { (16...23).contains(($0[0] >> 1) & 0x3F) }) { hold.reset() }
+                if let range = DolbyVisionRPU.rpuNALRange(in: frame.data, lengthSize: lengthSize),
+                   let levels = rpuLevels([UInt8](frame.data[range])) { last = levels }
+                before.append(last.map(H.seiNAL(for:)))
+                after.append(last.map { H.seiNAL(for: hold.levels(for: $0)) })
+            }
+            guard after.contains(where: { $0 != nil }) else { print("HDR10P-MEASURE \(name): no L1"); continue }
+            let presentation = loaded.frames.indices.sorted { loaded.frames[$0].timestamp < loaded.frames[$1].timestamp }
+            let old = Self.emission(before, presentation: presentation), new = Self.emission(after, presentation: presentation)
+            let planned = Self.emission(plannedReferenceMetadata(loaded.frames.map(\.data), lengthSize: lengthSize).map { $0.map { H.seiNAL($0) } },
+                                        presentation: presentation)
+            print("HDR10P-MEASURE \(name) (\(loaded.frames.count) frames, \(hold.opened) scene(s) opened): before \(old), after \(new), planned \(planned)")
+            check(new.presentationChanges <= old.presentationChanges && new.distinct <= old.distinct, "\(name): never more changes", "\(old) → \(new)")
+            check(planned.presentationChanges <= old.presentationChanges, "\(name): planned, never more changes", "\(old) → \(planned)")
+        }
+    }
+
     // MARK: - F12_dv81.mkv (PT_DV_FIXTURES)
 
     private func fixtureURL(_ name: String) throws -> URL {
@@ -926,9 +1378,42 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         return (video, frames)
     }
 
+    /// What the generator must write for each frame, in decode order: the scene model fed with
+    /// each frame's own levels, starting over at every IRAP picture (every F12 RPU has its L1).
+    private func referenceMetadata(_ inputs: [Data], lengthSize: Int) -> [H.Metadata?] {
+        let hold = H.SceneHold()
+        return inputs.map { input in
+            if units(input, lengthSize: lengthSize).contains(where: { (16...23).contains(($0[0] >> 1) & 0x3F) }) { hold.reset() }
+            guard let range = DolbyVisionRPU.rpuNALRange(in: input, lengthSize: lengthSize),
+                  let levels = rpuLevels([UInt8](input[range])) else { return nil }
+            return H.metadata(for: hold.levels(for: levels))
+        }
+    }
+
+    /// The same, as the segment writer runs the generator: each keyframe interval planned whole.
+    private func plannedReferenceMetadata(_ inputs: [Data], lengthSize: Int) -> [H.Metadata?] {
+        var result = [H.Metadata?](repeating: nil, count: inputs.count)
+        var intervals: [[(index: Int, levels: H.Levels)]] = [[]]
+        for (index, input) in inputs.enumerated() {
+            if units(input, lengthSize: lengthSize).contains(where: { (16...23).contains(($0[0] >> 1) & 0x3F) }), !(intervals.last?.isEmpty ?? true) {
+                intervals.append([])
+            }
+            guard let range = DolbyVisionRPU.rpuNALRange(in: input, lengthSize: lengthSize),
+                  let levels = rpuLevels([UInt8](input[range])) else { continue }
+            intervals[intervals.count - 1].append((index, levels))
+        }
+        let hold = H.SceneHold()
+        for interval in intervals where !interval.isEmpty {
+            for (picture, sent) in zip(interval, hold.plan(interval.map(\.levels))) { result[picture.index] = H.metadata(for: sent) }
+        }
+        return result
+    }
+
     /// What an output sample must be for its input: its units minus RPU / EL, one HDR10+ SEI
-    /// right before the first slice, holding the mapping of the input's own RPU. nil = right.
-    private func problem(output: Data, input: Data, lengthSize: Int) -> String? {
+    /// right before the first slice, holding `expected` (the scene model's levels for the
+    /// input's RPU), with a peak that never clips the RPU's own by more than the model's
+    /// tolerance. nil = right.
+    private func problem(output: Data, input: Data, lengthSize: Int, expected: H.Metadata?) -> String? {
         let inUnits = units(input, lengthSize: lengthSize), outUnits = units(output, lengthSize: lengthSize)
         let outTypes = outUnits.map { ($0[0] >> 1) & 0x3F }
         if outTypes.contains(62) || outTypes.contains(63) { return "RPU / EL left" }
@@ -938,10 +1423,14 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         var rest = outUnits
         rest.remove(at: seiIndex)
         if rest != inUnits.filter({ let t = ($0[0] >> 1) & 0x3F; return t != 62 && t != 63 }) { return "other units changed" }
-        guard let range = DolbyVisionRPU.rpuNALRange(in: input, lengthSize: lengthSize) else { return "no RPU in the input" }
-        let expected = expectedMetadata([UInt8](input[range]))
-        guard let parsed = H.parse(seiNAL: outUnits[seiIndex]), parsed == expected else { return "SEI ≠ mapping of the frame's RPU" }
+        guard let range = DolbyVisionRPU.rpuNALRange(in: input, lengthSize: lengthSize),
+              let own = rpuLevels([UInt8](input[range])) else { return "no RPU with L1 in the input" }
+        guard let parsed = H.parse(seiNAL: outUnits[seiIndex]), parsed == expected else { return "SEI ≠ the scene model's levels for the frame" }
         if !parsed.consistencyViolations.isEmpty { return "rules: \(parsed.consistencyViolations)" }
+        let ownPeak = H.metadata(for: .init(minPQ: own.minPQ, avgPQ: own.avgPQ, maxPQ: own.maxPQ - H.SceneHold.Tuning().peakTolerance,
+                                            maxContentLightLevel: own.maxContentLightLevel, masteringDisplayPeak: own.masteringDisplayPeak,
+                                            sourceMaxPQ: own.sourceMaxPQ)).maxscl[0]
+        if parsed.maxscl[0] < ownPeak { return "peak \(parsed.maxscl[0]) clips the frame's \(ownPeak)" }
         return nil
     }
 
@@ -963,9 +1452,16 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         var problems: [String] = []
         var averagePQ: [Int] = []
         var seis = Set<[UInt8]>()
+        let reference = referenceMetadata(samples, lengthSize: lengthSize)
+        var before: [[UInt8]?] = [], after: [[UInt8]?] = []
         for (index, input) in samples.enumerated() {
             let output = transform(input)
-            if let problem = problem(output: output, input: input, lengthSize: lengthSize) { problems.append("frame \(index): \(problem)") }
+            if let problem = problem(output: output, input: input, lengthSize: lengthSize, expected: reference[index]) {
+                problems.append("frame \(index): \(problem)")
+            }
+            // What 5.5.1 wrote (the mapping of the frame's own RPU), and what is written now.
+            before.append(DolbyVisionRPU.rpuNALRange(in: input, lengthSize: lengthSize).flatMap { rpuLevels([UInt8](input[$0])) }.map(H.seiNAL(for:)))
+            after.append(hdr10PlusUnits(output, lengthSize: lengthSize).first)
             if let range = DolbyVisionRPU.rpuNALRange(in: input, lengthSize: lengthSize),
                let level1 = DolbyVisionRPU.parse(nal: input[range])?.level1 {
                 averagePQ.append(Int(level1.avgPQ))
@@ -975,14 +1471,52 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
                 if let parsed = H.parse(seiNAL: sei), parsed.maxscl != [10006, 10006, 10006] { problems.append("frame \(index): MaxSCL \(parsed.maxscl)") }
             }
         }
-        check(problems.isEmpty, "every sample: no RPU, one HDR10+ SEI before the first slice, the mapping of its RPU",
+        check(problems.isEmpty, "every sample: no RPU, one HDR10+ SEI before the first slice, the scene model's levels, no clipped peak",
               problems.prefix(5).joined(separator: "; "))
-        // L1 avg_pq moves within 1148…1156 at frames 97, 99, 100, 145…; each sample got the SEI of its own.
+        // L1 avg_pq moves within 1148…1156 at frames 97, 99, 100, 145…, with scene_refresh_flag on every
+        // picture: one scene now, one SEI for the whole clip.
         eq(averagePQ.count, 719, "an L1 in every RPU")
         let changes = averagePQ.indices.dropFirst().filter { averagePQ[$0] != averagePQ[$0 - 1] }
         eq(Array(changes.prefix(4)), [97, 99, 100, 145], "L1 change points")
         eq(Set(averagePQ).count, 9, "nine distinct L1 averages")
-        check((1...9).contains(seis.count), "one SEI per distinct L1 at most", "\(seis.count)")
+        let presentation = frames.indices.sorted { frames[$0].timestamp < frames[$1].timestamp }
+        let old = Self.emission(before, presentation: presentation), new = Self.emission(after, presentation: presentation)
+        print("HDR10P-MEASURE F12_dv81 (719 frames): before \(old), after \(new)")
+        eq(new.distinct, 1, "one SEI for the whole clip")
+        eq(new.decodeChanges, 0, "no change in decode order")
+        eq(new.presentationChanges, 0, "no change in presentation order")
+        check(old.presentationChanges > new.presentationChanges, "fewer changes than before", "\(old) → \(new)")
+        eq(seis.count, 1, "one SEI")
+    }
+
+    /// How a sequence of SEI (nil = none) changes: distinct units, changes in decode and in
+    /// presentation order, and the runs shorter than 12 pictures in presentation order.
+    struct Emission: CustomStringConvertible {
+        var distinct = 0, decodeChanges = 0, presentationChanges = 0, shortRuns = 0
+        var description: String {
+            "\(distinct) distinct SEI, \(decodeChanges) change(s) in decode order, \(presentationChanges) in presentation order, "
+                + "\(shortRuns) run(s) under 12 pictures"
+        }
+    }
+
+    static func emission(_ sequence: [[UInt8]?], presentation: [Int]? = nil) -> Emission {
+        // The TemporalId byte of the header follows the picture: not a change of metadata.
+        let units = sequence.map { $0.map { unit -> [UInt8] in var copy = unit; if copy.count > 1 { copy[1] = 1 }; return copy } }
+        var result = Emission()
+        result.distinct = Set(units.compactMap { $0 }).count
+        result.decodeChanges = units.indices.dropFirst().filter { units[$0] != units[$0 - 1] }.count
+        let shown = (presentation ?? Array(units.indices)).map { units[$0] }
+        var run = 1
+        for index in shown.indices.dropFirst() {
+            if shown[index] == shown[index - 1] {
+                run += 1
+            } else {
+                result.presentationChanges += 1
+                if run < 12 { result.shortRuns += 1 }
+                run = 1
+            }
+        }
+        return result
     }
 
     func testTheOtherDolbyVisionFixtures() throws {
@@ -1054,8 +1588,9 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         }
         check(samples.count >= frames.count, "every frame is in the segments", "\(samples.count) samples for \(frames.count) frames")
         var problems: [String] = []
+        let reference = plannedReferenceMetadata(frames.map(\.data), lengthSize: lengthSize)
         for (index, frame) in frames.enumerated() where index < samples.count {
-            if let problem = problem(output: samples[index], input: frame.data, lengthSize: lengthSize) {
+            if let problem = problem(output: samples[index], input: frame.data, lengthSize: lengthSize, expected: reference[index]) {
                 problems.append("sample \(index): \(problem)")
             }
         }
@@ -1063,8 +1598,11 @@ final class DolbyVisionToHDR10PlusTests: CheckedTestCase {
         for index in frames.count..<max(frames.count, samples.count) where hdr10PlusUnits(samples[index], lengthSize: lengthSize).count != 1 {
             problems.append("filler \(index): no HDR10+")
         }
-        check(problems.isEmpty, "every written sample: no RPU, one HDR10+ SEI before the first slice, the mapping of its RPU",
+        check(problems.isEmpty, "every written sample: no RPU, one HDR10+ SEI before the first slice, the planned scenes' levels",
               problems.prefix(5).joined(separator: "; "))
+        let written = Self.emission(frames.indices.filter { $0 < samples.count }.map { hdr10PlusUnits(samples[$0], lengthSize: lengthSize).first })
+        print("HDR10P-MEASURE F12_dv81 whole session (planned): \(written)")
+        eq(written.distinct, 1, "one SEI for the whole clip")
 
         guard temporary == nil else { return }
         // The dump: what the HLS server serves, plus what other tools read.
