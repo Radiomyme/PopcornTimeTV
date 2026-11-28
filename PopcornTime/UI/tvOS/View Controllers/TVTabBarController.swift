@@ -189,8 +189,10 @@ class TVTabBarController: UITabBarController {
     /// nothing presented and nothing being pushed or popped. Home's own Menu
     /// (and the second press, once on Home) still leaves the app, as on every
     /// tvOS app. Playback, cards and sheets are presented: they keep theirs.
+    /// Without a Home tab Menu is the system's (it leaves the app).
     private var menuGoesHome: Bool {
-        guard let selected = selectedViewController, name(of: selected) != .home,
+        guard viewController(for: .home) != nil,
+              let selected = selectedViewController, name(of: selected) != .home,
               presentedViewController == nil, selected.presentedViewController == nil else { return false }
         guard let navigation = selected as? UINavigationController else { return true }
         return navigation.viewControllers.count == 1 && navigation.transitionCoordinator == nil
@@ -224,7 +226,8 @@ class TVTabBarController: UITabBarController {
     /// Disney+ do: the next Menu (nothing below takes it in the tab bar on
     /// Home) leaves the app.
     func goHome() {
-        // (Without a Home tab: the focus on the tab shown, never a dead Menu.)
+        // (Without a Home tab: the focus on the tab shown; Menu there is the
+        // system's, `menuGoesHome`.)
         if let home = viewController(for: .home) { selectedViewController = home }
         focusSelectedTab()
     }
