@@ -7,13 +7,13 @@ import Foundation
 // show the button `IntroMarkers.skip(at:)` returns, and the « next episode »
 // card comes at `creditsStart` (`UpNextCountdown.useCredits`).
 //
-// A chapter counts by its title, in the six languages of the app and the
-// usual anime / scene names (« OP », « ED »), within bounds that keep a
-// mislabelled chapter from skipping the episode: an intro or a recap in the
-// first half (or the first 15 min) and at most 5 min long, credits in the
-// second half and at most 15 min long. An ambiguous name (« Générique »,
-// « Sigla », « Credits », « Theme ») is an intro before the middle of the
-// file, credits after it.
+// A chapter counts by its title — in English, French, German, Italian,
+// Spanish, Portuguese and Arabic — and by the usual anime / scene names
+// (« OP », « ED »), within bounds that keep a mislabelled chapter from
+// skipping the episode: an intro or a recap in the first half (or the
+// first 15 min) and at most 5 min long, credits in the second half and at
+// most 15 min long. An ambiguous name (« Générique », « Sigla », « Credits »,
+// « Theme ») is an intro before the middle of the file, credits after it.
 
 /// A chapter of the file played: its title (nil: none), where it starts and
 /// ends (seconds of the file; nil end: where the next one starts).
@@ -199,6 +199,7 @@ public struct IntroMarkers: Equatable {
         "riassunto", "nelle puntate precedenti", "ricapitolando",
         "resumen", "anteriormente", "anteriormente en", "previamente", "en capitulos anteriores",
         "resumo", "anteriormente em", "nos episodios anteriores",
+        "ملخص", "الملخص", "سابقا", "الحلقة السابقة",
     ]
     private static let previewPhrases = [
         "preview", "next episode", "next time", "next week", "coming up", "sneak peek",
@@ -206,15 +207,17 @@ public struct IntroMarkers: Equatable {
         "vorschau", "nachste folge", "nachstes mal",
         "anteprima", "prossimo episodio", "prossimamente",
         "proximo episodio", "adelanto", "en el proximo", "no proximo",
+        "الحلقة القادمة", "الحلقة التالية",
     ]
     private static let creditsPhrases = [
-        "end credits", "ending credits", "closing credits", "ending", "ending theme", "ending song", "outro",
+        "end credits", "ending credits", "closing credits", "ending theme", "ending song", "outro",
         "credits end", "end titles", "end title", "final credits",
         "generique de fin", "generique fin", "credits de fin",
         "abspann", "nachspann", "schlusstitel", "abspannlied",
         "titoli di coda", "sigla finale", "sigla di chiusura",
         "creditos finales", "creditos de cierre", "tema de cierre",
         "creditos finais", "encerramento", "tema de encerramento",
+        "شارة النهاية", "تتر النهاية", "تترات النهاية",
     ]
     private static let introPhrases = [
         "intro", "opening", "opening credits", "opening theme", "opening song",
@@ -224,6 +227,7 @@ public struct IntroMarkers: Equatable {
         "sigla iniziale", "sigla di apertura",
         "cabecera", "creditos iniciales",
         "abertura", "creditos iniciais", "vinheta de abertura",
+        "مقدمة", "المقدمة", "شارة البداية", "تتر البداية",
     ]
     /// The story itself, whatever else the title says (« Post-Credits Scene »).
     private static let contentPhrases = [
@@ -232,6 +236,7 @@ public struct IntroMarkers: Equatable {
     ]
     private static let themePhrases = [
         "generique", "sigla", "credits", "credit", "creditos",
+        "شارة", "الشارة", "تتر", "التتر",
     ]
 
     /// The label of a chapter's title; nil for a plain chapter (« Chapter 3 »,
@@ -249,9 +254,11 @@ public struct IntroMarkers: Equatable {
             return word
         }.filter { !$0.allSatisfy(\.isNumber) }
         guard !unnumbered.isEmpty else { return nil }
-        // « OP » / « ED » alone (« Ed » inside a title is a name).
+        // « OP » / « ED » alone (« Ed » inside a title is a name), « Ending »
+        // alone (« The Ending », « Alternate Ending » are the story: credits
+        // that end the file start the next episode on their own).
         if unnumbered == ["op"] { return .kind(.intro) }
-        if unnumbered == ["ed"] { return .kind(.credits) }
+        if unnumbered == ["ed"] || unnumbered == ["ending"] { return .kind(.credits) }
         if matches(unnumbered, contentPhrases) { return nil }
         if matches(unnumbered, previewPhrases) { return .kind(.preview) }
         if matches(unnumbered, recapPhrases) { return .kind(.recap) }
@@ -261,12 +268,15 @@ public struct IntroMarkers: Equatable {
         return nil
     }
 
-    /// The title's words, lowercased, without accents, split on anything
-    /// that is not a letter or a digit.
+    /// The title's words, lowercased, without accents (nor Arabic vowel
+    /// marks: « سابقاً »), split on anything that is not a letter or a digit.
     static func normalizedWords(_ title: String) -> [String] {
         let folded = title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
             .lowercased()
-        return folded.split { !($0.isLetter || $0.isNumber) }.map(String.init)
+        let bare = String(String.UnicodeScalarView(folded.unicodeScalars.filter {
+            $0.properties.generalCategory != .nonspacingMark
+        }))
+        return bare.split { !($0.isLetter || $0.isNumber) }.map(String.init)
     }
 
     /// One of `phrases` appears in `words` as consecutive whole words.

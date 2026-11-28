@@ -40,6 +40,9 @@ final class IntroMarkersTests: XCTestCase {
 
         XCTAssertEqual(kind("End Credits"), .kind(.credits))
         XCTAssertEqual(kind("Ending"), .kind(.credits))
+        XCTAssertEqual(kind("Ending 2"), .kind(.credits))
+        XCTAssertEqual(kind("Ending Theme"), .kind(.credits))
+        XCTAssertEqual(kind("Ending Credits"), .kind(.credits))
         XCTAssertEqual(kind("ED"), .kind(.credits))
         XCTAssertEqual(kind("ED 1"), .kind(.credits))
         XCTAssertEqual(kind("Générique de fin"), .kind(.credits))
@@ -56,13 +59,24 @@ final class IntroMarkersTests: XCTestCase {
         XCTAssertEqual(kind("Credits"), .theme)
         XCTAssertEqual(kind("Sigla"), .theme)
 
+        // Arabic.
+        XCTAssertEqual(kind("المقدمة"), .kind(.intro))
+        XCTAssertEqual(kind("شارة البداية"), .kind(.intro))
+        XCTAssertEqual(kind("ملخص"), .kind(.recap))
+        XCTAssertEqual(kind("سابقاً"), .kind(.recap))
+        XCTAssertEqual(kind("شارة النهاية"), .kind(.credits))
+        XCTAssertEqual(kind("الحلقة القادمة"), .kind(.preview))
+        XCTAssertEqual(kind("الشارة"), .theme)
+
         // Several languages in one title (MKV ChapterDisplay): « Intro / Générique ».
         XCTAssertEqual(kind("Intro / Générique"), .kind(.intro))
     }
 
     func testPlainChaptersAreNotMarkers() {
         for title in ["Chapter 1", "Chapitre 03", "00:12:04.000", "Ed's Return", "The Operation", "Introducing Mr. Smith",
-                      "Prologue", "", "   ", "12"] {
+                      "Prologue", "", "   ", "12",
+                      // The story's ending, not credits: the next episode must not start there.
+                      "The Ending", "Alternate Ending", "Happy Ending", "Ending of the War"] {
             XCTAssertNil(kind(title), title)
         }
         XCTAssertNil(M.label(ofChapterTitle: nil))
