@@ -2046,10 +2046,15 @@ final class RemuxPlayback {
         func start(_ k: Int) -> Double { list.prefix(k).reduce(0, +) }
         for k in RemuxIFrames.sourceOrder(requested: requested, count: min(list.count, max(written, 1))) {
             guard k < written, !missing.contains(k), !isPruned(k) else { continue }
-            // Opened under `fileLock` (deletions take it); once open, a
-            // deletion no longer matters.
+            // Opened under `fileLock` (deletions take it), read outside it:
+            // once open, a deletion no longer matters, and a large keyframe
+            // read during a fast scan never delays the media segments or a
+            // pruning waiting for that lock.
             let url = outputDir.appendingPathComponent("vseg\(k).m4s")
-            guard let read = fileLock.withLock({ RemuxIFrames.readKeyframe(segmentAt: url) }) else { continue }
+            guard let handle = fileLock.withLock({ try? FileHandle(forReadingFrom: url) }) else { continue }
+            let keyframe = RemuxIFrames.readKeyframe(from: handle)
+            try? handle.close()
+            guard let read = keyframe else { continue }
             let decodeTime = k == requested ? read.keyframe.baseDecodeTime
                 : RemuxIFrames.movedDecodeTime(read.keyframe.baseDecodeTime, sourceStart: start(k),
                                                 targetStart: start(requested), timescale: timescale)

@@ -168,6 +168,12 @@ final class TrickPlayIFrameTests: RemuxSessionTestCase {
         guard let read = RemuxIFrames.readKeyframe(segmentAt: url) else { return check(false, "read from the file") }
         eq(read.sample, gop[0].data, "the keyframe's bytes")
         eq(read.keyframe.baseDecodeTime, 540_000, "its tfdt")
+        // Opened, then deleted (a pruning once `RemuxPlayback` let go of its file lock): still read.
+        let handle = try FileHandle(forReadingFrom: url)
+        try FileManager.default.removeItem(at: url)
+        let afterDeletion = RemuxIFrames.readKeyframe(from: handle)
+        try? handle.close()
+        eq(afterDeletion?.sample, gop[0].data, "an open segment deleted meanwhile: its keyframe still read")
         // Truncated inside the keyframe (never on this server: segments are written atomically).
         let whole = styp + segment(samples: gop)
         try whole.prefix(whole.count - 1_200).write(to: url)

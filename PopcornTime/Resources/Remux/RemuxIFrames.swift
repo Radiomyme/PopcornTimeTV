@@ -116,6 +116,13 @@ enum RemuxIFrames {
     static func readKeyframe(segmentAt url: URL) -> (keyframe: Keyframe, sample: Data)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
+        return readKeyframe(from: handle)
+    }
+
+    /// The same from a segment file already open (read from its start; the
+    /// caller closes it): `RemuxPlayback` opens it under its file lock and
+    /// reads it outside — a file deleted once open stays readable.
+    static func readKeyframe(from handle: FileHandle) -> (keyframe: Keyframe, sample: Data)? {
         guard var head = try? handle.read(upToCount: 64 << 10), !head.isEmpty else { return nil }
         guard let moofEnd = bytesThroughFirstMoof(head), moofEnd <= 16 << 20 else { return nil }
         if moofEnd > head.count {
