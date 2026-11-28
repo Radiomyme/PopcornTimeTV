@@ -976,7 +976,6 @@
 "Profiles.Kid.Footer.NoKey" = "بدون مفتاح TMDB قلّما تكون للعناوين تصنيفات؛ ضع أيضًا رمز PIN لملفات البالغين.";
 "Profiles.MaxRating" = "التصنيف الأقصى";
 "Profiles.MaxRating.G" = "لجميع الأعمار";
-"Profiles.MaxRating.G.Short" = "لجميع الأعمار";
 "Profiles.MaxRating.PG" = "حتى PG";
 "Profiles.MaxRating.PG13" = "حتى PG-13";
 "Profiles.On" = "نعم";

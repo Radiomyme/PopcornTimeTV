@@ -476,10 +476,6 @@ enum ProfileRatingText {
         }
     }
 
-    /// Short, for the Apple TV's button: « PG-13 ».
-    static func short(_ rating: ContentRating) -> String {
-        rating == .allAges ? profilesLocalized("Profiles.MaxRating.G.Short") : rating.rawValue
-    }
 }
 
 // MARK: - « Who's Watching? »
@@ -1420,24 +1416,26 @@ struct ProfileEditorView: View {
     private var kidsAndPINRow: some View {
         HStack(spacing: 24) {
             SwiftUI.Button { draft.isKid.toggle() } label: {
+                // The check says on or off: « Profil Enfant : Oui » did not
+                // fit beside the other two in French.
                 Label {
-                    Text(verbatim: String(format: profilesLocalized("Profiles.ValueFormat"), profilesLocalized("Profiles.Kid"),
-                                         profilesLocalized(draft.isKid ? "Profiles.On" : "Profiles.Off")))
+                    Text(verbatim: profilesLocalized("Profiles.Kid"))
                 } icon: {
                     Image(systemName: draft.isKid ? "checkmark.circle.fill" : "circle")
                 }
             }
             .glassActionStyle()
+            .accessibilityValue(Text(verbatim: profilesLocalized(draft.isKid ? "Profiles.On" : "Profiles.Off")))
             .accessibilityIdentifier("Profiles.Editor.Kid")
             if draft.isKid {
                 SwiftUI.Button {
                     let all = ContentRating.allCases
                     draft.maxRating = all[((all.firstIndex(of: draft.maxRating) ?? 0) + 1) % all.count]
                 } label: {
-                    Text(verbatim: String(format: profilesLocalized("Profiles.ValueFormat"), profilesLocalized("Profiles.MaxRating"),
-                                         ProfileRatingText.short(draft.maxRating)))
+                    Text(verbatim: ProfileRatingText.name(draft.maxRating))
                 }
                 .glassActionStyle()
+                .accessibilityLabel(Text(verbatim: profilesLocalized("Profiles.MaxRating")))
                 .accessibilityValue(Text(verbatim: ProfileRatingText.name(draft.maxRating)))
                 .accessibilityIdentifier("Profiles.Editor.MaxRating")
             }

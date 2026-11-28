@@ -973,7 +973,6 @@
 "Profiles.Kid.Footer.NoKey" = "Senza chiave TMDB pochi titoli hanno una classificazione; metti anche un PIN ai profili degli adulti.";
 "Profiles.MaxRating" = "Classificazione massima";
 "Profiles.MaxRating.G" = "Per tutti";
-"Profiles.MaxRating.G.Short" = "Per tutti";
 "Profiles.MaxRating.PG" = "Fino a PG";
 "Profiles.MaxRating.PG13" = "Fino a PG-13";
 "Profiles.On" = "Sì";

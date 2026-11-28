@@ -675,7 +675,6 @@
 "Profiles.Kid.Footer.NoKey" = "Without a TMDB key few titles have a rating; also give the grown-ups’ profiles a PIN.";
 "Profiles.MaxRating" = "Maximum Rating";
 "Profiles.MaxRating.G" = "All Ages";
-"Profiles.MaxRating.G.Short" = "All Ages";
 "Profiles.MaxRating.PG" = "Up to PG";
 "Profiles.MaxRating.PG13" = "Up to PG-13";
 "Profiles.On" = "On";

@@ -458,7 +458,7 @@ final class ProfilesUITests: XCTestCase {
         typePIN("2580")
         XCTAssertTrue(element("Profiles.Editor.Name").waitForExistence(timeout: 10), "the parent's PIN did not open the editor")
         pause(1)
-        XCTAssertEqual(element("Profiles.Editor.Kid").label, "Kids Profile: On", "Sam is not shown a kids profile")
+        XCTAssertEqual(element("Profiles.Editor.Kid").value as? String, "On", "Sam is not shown a kids profile")
     }
 
     /// Types `pin` on the keypad with the remote, from the key in focus.
