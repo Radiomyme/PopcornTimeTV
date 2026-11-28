@@ -919,7 +919,11 @@ final class VLCPlayerViewController: UIViewController, VLCMediaPlayerDelegate, U
         let tracks = player.audioTracks
         guard !tracks.isEmpty else { return } // not known yet
         didAutoSelectAudio = true
-        guard tracks.count > 1, let code = PlaybackLanguagePreferences.preferredAudioLanguageCode else { return }
+        // The preferred language, else — the file lacks it — the title's
+        // original version, else the file's own default.
+        let pick = PlaybackLanguagePreferences.audioPick(tracks: tracks.map { [$0.language, $0.trackName] })
+        PlaybackLanguagePreferences.noteAudioPick(pick)
+        guard tracks.count > 1, let code = pick.code else { return }
         let matching = tracks.filter {
             PlaybackLanguagePreferences.matches($0.language, code: code)
                 || PlaybackLanguagePreferences.matches($0.trackName, code: code)

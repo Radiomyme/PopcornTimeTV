@@ -111,6 +111,13 @@ final class MKVToHLSRemuxSession {
         var preferredAudioLanguages: [String] = []
         /// Preferred subtitle languages, ISO 639-1 / BCP 47, priority order.
         var preferredSubtitleLanguages: [String] = []
+        /// When set, the subtitle languages are decided once the DEFAULT
+        /// audio is, from the language it plays (`heard`), in place of
+        /// `preferredSubtitleLanguages`; not when that language is unknown.
+        var subtitleLanguagesWhileHearing: ((_ heard: String) -> [String])?
+        /// The language an audio track's Name says ("VFF", "AC3 5.1 iTA"),
+        /// ISO 639-1, nil when it says none; nil: names are not read.
+        var trackNameLanguage: ((String) -> String?)?
         /// Base segment target: the width of the first grid slots, and the
         /// session target unless the stream's keyframes are further apart
         /// (see `targetDuration`).
@@ -614,6 +621,12 @@ final class MKVToHLSRemuxSession {
     var video: VideoRendition? { lock.withLock { lockedVideo } }
     var audioRenditions: [AudioRendition] { lock.withLock { lockedAudio } }
     var subtitleRenditions: [SubtitleRendition] { lock.withLock { lockedSubtitles } }
+    /// The subtitle languages the DEFAULT subtitle is picked for: decided
+    /// from the DEFAULT audio once the tracks are read
+    /// (`Options.subtitleLanguagesWhileHearing`), else the options' own.
+    var preferredSubtitleLanguages: [String] {
+        lock.withLock { lockedSubtitleLanguages } ?? options.preferredSubtitleLanguages
+    }
 
     /// Actual durations (seconds) of the segments cut so far, by index.
     func segmentDurations() -> [Double] { lock.withLock { lockedDurations } }
@@ -1465,6 +1478,7 @@ final class MKVToHLSRemuxSession {
     private var lockedVideo: VideoRendition?
     private var lockedAudio: [AudioRendition] = []
     private var lockedSubtitles: [SubtitleRendition] = []
+    private var lockedSubtitleLanguages: [String]?
     private var lockedHeaderParsed = false
     private var lockedDuration = 0.0
     /// Seconds the segment count is computed from (`segmentCountSeconds`):
@@ -2101,7 +2115,8 @@ final class MKVToHLSRemuxSession {
         }
 
         // Pick DEFAULT, cap to 8 renditions (file order kept).
-        var defaultChoice = chooseDefaultAudio(choices)
+        let defaultAudio = chooseDefaultAudio(choices)
+        var defaultChoice = defaultAudio.index
         if choices.count > Self.maxAudioRenditions {
             let keep = Set(rankForCap(choices, defaultIndex: defaultChoice).prefix(Self.maxAudioRenditions))
             let kept = choices.indices.filter { keep.contains($0) }
@@ -2147,6 +2162,15 @@ final class MKVToHLSRemuxSession {
         // Subtitles -------------------------------------------------------
         var subtitleRenditions: [SubtitleRendition] = []
         var subtitleOutputs: [SubtitleOutput] = []
+        // The subtitles follow the audio the DEFAULT plays, once known (an
+        // unknown one keeps the options' own languages).
+        if let missing = defaultAudio.missing {
+            log("audio: \(missing) not in this file → original \(defaultAudio.heard ?? "?") (DEFAULT)")
+        }
+        if let decide = options.subtitleLanguagesWhileHearing, let heard = defaultAudio.heard {
+            let languages = decide(heard)
+            lock.withLock { lockedSubtitleLanguages = languages }
+        }
         let defaultSubtitle = chooseDefaultSubtitle(subtitleCandidates)
         var subtitleNames: [String] = []
         for (index, track) in subtitleCandidates.enumerated() {
@@ -3749,18 +3773,77 @@ final class MKVToHLSRemuxSession {
 
     /// First preferred language with a (non commentary / description) track
     /// → its best-quality track; else the FlagDefault track; else the first.
-    private func chooseDefaultAudio(_ choices: [AudioChoice]) -> Int {
-        let eligible = choices.indices.filter { !choices[$0].isCommentary && !choices[$0].isAudioDescription }
-        for preferred in options.preferredAudioLanguages {
-            guard let wanted = Self.normalizedLanguage(preferred) else { continue }
-            var best: Int?
-            for index in eligible where Self.normalizedLanguage(choices[index].track.bcp47Language) == wanted {
-                if best == nil || quality(choices[index]) > quality(choices[best!]) { best = index }
-            }
-            if let best = best { return best }
+    /// The players ask for the profile's language, then the title's original
+    /// one (`PlaybackLanguagePreferences.preferredAudioLanguageCodes`): a
+    /// film without the first plays in its original version, not in the
+    /// file's default language (`defaultAudio`).
+    private func chooseDefaultAudio(_ choices: [AudioChoice]) -> DefaultAudio {
+        Self.defaultAudio(tracks: choices.map {
+            DefaultAudioCandidate(language: $0.track.bcp47Language, languageIsSet: $0.track.languageIsSet,
+                                  nameLanguage: $0.track.name.flatMap { options.trackNameLanguage?($0) },
+                                  flagDefault: $0.track.flagDefault,
+                                  isSecondary: $0.isCommentary || $0.isAudioDescription, quality: quality($0))
+        }, preferred: options.preferredAudioLanguages)
+    }
+
+    /// What `defaultAudio` knows of an audio track.
+    struct DefaultAudioCandidate {
+        /// Its language tag (`bcp47Language`): Matroska's implicit "eng"
+        /// when the track says none (`languageIsSet` false).
+        var language: String?
+        var languageIsSet = true
+        /// The language its Name says ("VFF", "AC3 5.1 iTA"), when it says one.
+        var nameLanguage: String?
+        var flagDefault = false
+        /// A commentary or an audio description.
+        var isSecondary = false
+        var quality = 0
+
+        /// Its tag or its name says `wanted` (normalized). An implicit "eng"
+        /// counts only while the name says nothing else.
+        func speaks(_ wanted: String) -> Bool {
+            if MKVToHLSRemuxSession.normalizedLanguage(nameLanguage) == wanted { return true }
+            guard MKVToHLSRemuxSession.normalizedLanguage(language) == wanted else { return false }
+            return languageIsSet || nameLanguage == nil
         }
-        if let flagged = eligible.first(where: { choices[$0].track.flagDefault }) { return flagged }
-        return eligible.first ?? 0
+
+        /// Neither its tag nor its name says a language: it may be any.
+        var isUnknown: Bool { !languageIsSet && nameLanguage == nil }
+
+        /// The language it says it speaks, nil when unknown.
+        var spoken: String? {
+            MKVToHLSRemuxSession.normalizedLanguage(languageIsSet ? language : nameLanguage)
+        }
+    }
+
+    /// The DEFAULT audio and what it means for the subtitles.
+    struct DefaultAudio: Equatable {
+        var index: Int
+        /// The language it plays (normalized); nil when unknown.
+        var heard: String?
+        /// The first preferred language, missing from the file, when a later
+        /// one (the title's original version) stands in for it.
+        var missing: String?
+    }
+
+    /// `chooseDefaultAudio`'s rule (pure). A later preferred language stands
+    /// in for the first only when every track says its language: a track
+    /// without a tag or a telling name may be the first one (an untagged
+    /// French track reads as "eng"), and then the FlagDefault track plays.
+    static func defaultAudio(tracks: [DefaultAudioCandidate], preferred: [String]) -> DefaultAudio {
+        let eligible = tracks.indices.filter { !tracks[$0].isSecondary }
+        let wanted = preferred.compactMap { normalizedLanguage($0) }
+        let allKnown = !eligible.contains { tracks[$0].isUnknown }
+        for (rank, language) in wanted.enumerated() {
+            if rank > 0, !allKnown { break }
+            var best: Int?
+            for index in eligible where tracks[index].speaks(language) {
+                if best == nil || tracks[index].quality > tracks[best!].quality { best = index }
+            }
+            if let best { return DefaultAudio(index: best, heard: language, missing: rank > 0 ? wanted[0] : nil) }
+        }
+        let index = eligible.first(where: { tracks[$0].flagDefault }) ?? eligible.first ?? 0
+        return DefaultAudio(index: index, heard: tracks.indices.contains(index) ? tracks[index].spoken : nil, missing: nil)
     }
 
     /// Order in which renditions survive the 8-rendition cap.
@@ -3783,7 +3866,7 @@ final class MKVToHLSRemuxSession {
     /// First non-forced track in the FIRST preferred subtitle language
     /// (non-SDH preferred), else none.
     private func chooseDefaultSubtitle(_ tracks: [MKVTrack]) -> Int? {
-        guard let first = options.preferredSubtitleLanguages.first,
+        guard let first = preferredSubtitleLanguages.first,
               let wanted = Self.normalizedLanguage(first) else { return nil }
         let matches = tracks.indices.filter {
             !Self.isForced(tracks[$0]) && Self.normalizedLanguage(tracks[$0].bcp47Language) == wanted

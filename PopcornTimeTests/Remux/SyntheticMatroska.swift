@@ -50,6 +50,14 @@ struct SyntheticMatroska {
     /// A second audio track (track 4, listed right after the first; never laced): a film's
     /// commentary or other language, of another codec than the first one.
     var secondAudioCodec: AudioCodec?
+    /// What each audio track (the first, the second) says of itself: `Language`, `Name`,
+    /// `FlagDefault`; nil writes no element (Matroska's implicit "eng", no name, default 1).
+    var audioLabels: [AudioLabel] = []
+    struct AudioLabel {
+        var language: String?
+        var name: String?
+        var flagDefault: Bool?
+    }
     /// The video frames after each cluster's keyframe are stored in decode order, in groups of
     /// three — a P frame, then the two B frames it is shown after (presentation order 3, 1, 2,
     /// 6, 4, 5…) — as every real HEVC and most H.264 releases are. Blocks carry their
@@ -200,6 +208,17 @@ struct SyntheticMatroska {
 
     private var audioFrameMs: Double { Self.frameMilliseconds(audioCodec) }
 
+    /// The `Language`, `Name` and `FlagDefault` elements of audio track `index` (`audioLabels`).
+    private func label(_ index: Int) -> [UInt8] {
+        guard audioLabels.indices.contains(index) else { return [] }
+        let label = audioLabels[index]
+        var bytes: [UInt8] = []
+        if let language = label.language { bytes += Self.element([0x22, 0xB5, 0x9C], Array(language.utf8)) }
+        if let name = label.name { bytes += Self.element([0x53, 0x6E], Array(name.utf8)) }
+        if let flag = label.flagDefault { bytes += Self.element([0x88], [flag ? 1 : 0]) }
+        return bytes
+    }
+
     private static func frameMilliseconds(_ codec: AudioCodec) -> Double {
         switch codec {
         case .aac: return Self.audioFrameMilliseconds
@@ -269,6 +288,7 @@ struct SyntheticMatroska {
                                   + Self.element([0x55, 0xB0], colour))
         }
         var audio = Self.element([0xD7], [2]) + Self.element([0x73, 0xC5], [2]) + Self.element([0x83], [2])
+        audio += label(0)
         if audioDeclaresFrameDuration {
             audio += Self.element([0x23, 0xE3, 0x83], Self.uint(UInt64((audioFrameMs * 1_000_000).rounded())))
         }
@@ -288,6 +308,7 @@ struct SyntheticMatroska {
         var trackEntries = Self.element([0xAE], video) + Self.element([0xAE], audio)
         if let second = secondAudioCodec {
             var entry = Self.element([0xD7], [4]) + Self.element([0x73, 0xC5], [4]) + Self.element([0x83], [2])
+            entry += label(1)
             switch second {
             case .aac:
                 entry += Self.element([0x86], Array("A_AAC".utf8))

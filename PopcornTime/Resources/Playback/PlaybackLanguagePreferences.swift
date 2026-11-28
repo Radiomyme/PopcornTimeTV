@@ -89,11 +89,147 @@ enum PlaybackLanguagePreferences {
     /// it hears is unknown (nil). A language chosen (for the type or in
     /// Settings) is turned on even in the language heard.
     static func preferredSubtitleLanguageCode(whileHearing heard: String?) -> String? {
+        return subtitleRule.code(whileHearing: heard)
+    }
+
+    /// What decides the subtitles of the title playing, read once: the
+    /// remux applies it on its own queue once it knows the audio it plays.
+    struct SubtitleRule: Sendable {
+        /// The type's choice (`subtitleOverride`): nil when Automatic.
+        var override: String??
+        /// The Settings value (`subtitleLanguageDefaultsKey`).
+        var stored: String?
+        /// The language the profile turns on most.
+        var learned: String?
+
+        func code(whileHearing heard: String?) -> String? {
+            if let override { return override }
+            return PlaybackLanguagePreferences.subtitleCode(stored: stored, learned: learned, heard: heard)
+        }
+    }
+
+    static var subtitleRule: SubtitleRule {
         #if canImport(PopcornKit)
-        if let chosen = subtitleOverride(plan: ContentLanguages.playingPlan) { return chosen }
+        return SubtitleRule(override: subtitleOverride(plan: ContentLanguages.playingPlan),
+                            stored: UserDefaults.standard.string(forKey: subtitleLanguageDefaultsKey),
+                            learned: learnedCode(.subtitle))
+        #else
+        return SubtitleRule(override: nil, stored: UserDefaults.standard.string(forKey: subtitleLanguageDefaultsKey),
+                            learned: nil)
         #endif
-        return subtitleCode(stored: UserDefaults.standard.string(forKey: subtitleLanguageDefaultsKey),
-                            learned: learnedCode(.subtitle), heard: heard)
+    }
+
+    // MARK: - A preferred audio language the file lacks: the original version
+
+    /// The original language of the title playing, when known
+    /// (`ContentLanguages` / `TitleOriginStore`).
+    static var originalAudioLanguageCode: String? {
+        #if canImport(PopcornKit)
+        return ContentLanguages.playingPlan?.originalLanguage.map { isoCode(for: $0) ?? $0 }
+        #else
+        return nil
+        #endif
+    }
+
+    /// The audio languages the remux asks for, in order: the preferred one,
+    /// then the title's original one (`audioLanguageCodes`).
+    static var preferredAudioLanguageCodes: [String] {
+        return audioLanguageCodes(preferred: preferredAudioLanguageCode, original: originalAudioLanguageCode)
+    }
+
+    /// `preferred` then `original` (when known and another); nothing
+    /// without a preferred language: the file's own default plays.
+    static func audioLanguageCodes(preferred: String?, original: String?) -> [String] {
+        guard let preferred else { return [] }
+        guard let original, !matches(original, code: preferred) else { return [preferred] }
+        return [preferred, original]
+    }
+
+    /// What plays among a file's audio tracks.
+    enum AudioPick: Equatable {
+        /// No preferred language, or neither it nor the title's original
+        /// one in the file (or that one unknown): the file's own default.
+        case fileDefault
+        /// The preferred language.
+        case preferred(String)
+        /// The file lacks the preferred language (`missing`): the title's
+        /// original version.
+        case original(String, missing: String)
+
+        /// The language to select; nil: leave the file's default.
+        var code: String? {
+            switch self {
+            case .fileDefault: return nil
+            case .preferred(let code), .original(let code, _): return code
+            }
+        }
+
+        /// The preferred language the file lacks, when its original
+        /// version plays instead.
+        var missing: String? {
+            if case .original(_, let missing) = self { return missing }
+            return nil
+        }
+    }
+
+    /// The rule (pure). `tracks`: what each audio track says of its
+    /// language — tag, name ("Track 1 - [English]", "Italien — AC3 5.1 iTA").
+    /// The original version stands in only when every track says its
+    /// language: one that says none ("Track 1") may be the preferred one.
+    static func audioPick(preferred: String?, original: String?, tracks: [[String?]]) -> AudioPick {
+        guard let preferred else { return .fileDefault }
+        func fileHas(_ code: String) -> Bool {
+            tracks.contains { $0.contains { matches($0, code: code) } }
+        }
+        if fileHas(preferred) { return .preferred(preferred) }
+        let allSayTheirLanguage = tracks.allSatisfy { $0.contains { $0.flatMap(languageCode(inTrackName:)) != nil } }
+        if let original, allSayTheirLanguage, !matches(original, code: preferred), fileHas(original) {
+            return .original(original, missing: preferred)
+        }
+        return .fileDefault
+    }
+
+    /// The rule for the title playing and the profile's languages.
+    static func audioPick(tracks: [[String?]]) -> AudioPick {
+        return audioPick(preferred: preferredAudioLanguageCode, original: originalAudioLanguageCode, tracks: tracks)
+    }
+
+    /// The original version stood in for the preferred language: one log
+    /// line per title played. The subtitles then follow their usual rule
+    /// on the audio heard (no subtitles added for the missing language).
+    static func noteAudioPick(_ pick: AudioPick) {
+        guard case .original(let original, let missing) = pick else { return }
+        #if canImport(PopcornKit)
+        let title = ContentLanguages.playing
+        #else
+        let title: (imdbID: String, name: String)? = nil
+        #endif
+        let fallback = AudioFallback(imdbID: title?.imdbID, missing: missing, original: original)
+        let isNew: Bool = fallbackLock.withLock {
+            guard recordedFallback != fallback else { return false }
+            recordedFallback = fallback
+            return true
+        }
+        if isNew { print(audioFallbackLine(name: title?.name ?? "?", missing: missing, original: original)) }
+    }
+
+    /// « [Languages] <title>: audio fr not in this file → original en ».
+    static func audioFallbackLine(name: String, missing: String, original: String) -> String {
+        return "[Languages] \(name): audio \(missing) not in this file → original \(original)"
+    }
+
+    private struct AudioFallback: Equatable {
+        let imdbID: String?
+        let missing: String
+        let original: String
+    }
+
+    private static let fallbackLock = NSLock()
+    nonisolated(unsafe) private static var recordedFallback: AudioFallback?
+
+    /// A new title plays: no fallback known for it yet.
+    static func clearAudioFallback() {
+        fallbackLock.withLock { recordedFallback = nil }
     }
 
     #if canImport(PopcornKit)
@@ -130,6 +266,7 @@ enum PlaybackLanguagePreferences {
     /// « [Languages] <title>: <type> → audio <x> (<why>), subtitles <y> »,
     /// again if its origin, asked now, changes it.
     static func beginTitle(_ media: Media) {
+        clearAudioFallback()
         guard let title = ContentLanguages.Title(media: media) else {
             ContentLanguages.clearFocus()
             ContentLanguages.beginPlaying(nil)
@@ -243,6 +380,13 @@ enum PlaybackLanguagePreferences {
         return pickerLanguageCodes.first { matches(name, code: $0) }
     }
 
+    /// The language a track's name says ("Français", "VFF", "AC3 5.1 iTA",
+    /// "Track 1 - [English]"), ISO 639-1; nil when it says none.
+    static func languageCode(inTrackName name: String) -> String? {
+        guard let code = isoCode(for: name) ?? code(inTrackName: name), !undeterminedCodes.contains(code) else { return nil }
+        return code
+    }
+
     private static func learnedCode(_ kind: LearnedKind) -> String? {
         #if canImport(PopcornKit)
         let taste = choiceTaste()
@@ -320,6 +464,7 @@ enum PlaybackLanguagePreferences {
             if let item { learnChoices(on: item) }
         }
         let audioCode = preferredAudioLanguageCode
+        let originalCode = originalAudioLanguageCode
         let subtitleCode = preferredSubtitleLanguageCode
         guard audioCode != nil || subtitleCode != nil else { return }
         Task { @MainActor [weak item] in
@@ -333,9 +478,15 @@ enum PlaybackLanguagePreferences {
                 legible = try? await asset.loadMediaSelectionGroup(for: .legible)
             }
             guard let item else { return }
-            if let code = audioCode, let group = audible {
+            if audioCode != nil, let group = audible {
                 let names = await loadNames(of: group.options)
-                if let option = preferredAudibleOption(in: group, code: code, names: names) {
+                // The preferred language, else — the file lacks it — the
+                // title's original version, else the file's default.
+                let playable = AVMediaSelectionGroup.playableMediaSelectionOptions(from: group.options)
+                let pick = audioPick(preferred: audioCode, original: originalCode,
+                                     tracks: playable.map { languageDescriptors(of: $0, name: names[$0]) })
+                noteAudioPick(pick)
+                if let code = pick.code, let option = preferredAudibleOption(in: group, code: code, names: names) {
                     select(option, in: group, item: item, kind: "audio", name: names[option])
                 }
             }
@@ -559,6 +710,12 @@ enum PlaybackLanguagePreferences {
             }
         }
         return names
+    }
+
+    /// What an option says of its language, for `audioPick`: the same
+    /// fields `optionMatches` reads.
+    private static func languageDescriptors(of option: AVMediaSelectionOption, name: String?) -> [String?] {
+        return [option.extendedLanguageTag, option.locale?.language.languageCode?.identifier, name, option.displayName]
     }
 
     private static func optionMatches(_ option: AVMediaSelectionOption, code: String, name: String?) -> Bool {

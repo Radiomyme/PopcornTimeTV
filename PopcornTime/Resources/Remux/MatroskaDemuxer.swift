@@ -90,6 +90,9 @@ struct MKVTrack {
     var language: String = "eng"
     /// `LanguageBCP47` (0x22B59D) — takes precedence over `language` when present.
     var languageBCP47: String?
+    /// The track says its language (`Language` or `LanguageBCP47`): false
+    /// when `language` is only Matroska's implicit "eng".
+    var languageIsSet = false
     var flagEnabled = true
     /// Matroska default for FlagDefault is 1.
     var flagDefault = true
@@ -860,9 +863,11 @@ final class MatroskaDemuxer {
             case ID.language:
                 let language = EBML.string(data).trimmingCharacters(in: .whitespacesAndNewlines)
                 track.language = language.isEmpty ? "eng" : language
+                if !language.isEmpty { track.languageIsSet = true }
             case ID.languageBCP47:
                 let tag = EBML.string(data).trimmingCharacters(in: .whitespacesAndNewlines)
                 track.languageBCP47 = tag.isEmpty ? nil : tag
+                if !tag.isEmpty { track.languageIsSet = true }
             case ID.codecID: track.codecID = EBML.string(data)
             case ID.codecPrivate: track.codecPrivate = data
             case ID.codecDelay: track.codecDelayNs = EBML.uint(data)

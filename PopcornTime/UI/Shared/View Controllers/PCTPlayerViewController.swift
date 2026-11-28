@@ -902,7 +902,11 @@ class PCTPlayerViewController: UIViewController, VLCMediaPlayerDelegate, UIGestu
         let tracks = mediaplayer.audioTracks
         guard !tracks.isEmpty else { return } // not known yet — retried on the next tick
         didAutoSelectAudioTrack = true
-        guard tracks.count > 1, let code = PlaybackLanguagePreferences.preferredAudioLanguageCode else { return }
+        // The preferred language, else — the file lacks it — the title's
+        // original version, else the file's own default.
+        let pick = PlaybackLanguagePreferences.audioPick(tracks: tracks.map { [$0.language, $0.trackName] })
+        PlaybackLanguagePreferences.noteAudioPick(pick)
+        guard tracks.count > 1, let code = pick.code else { return }
 
         // Same matching as the iOS / macOS players: the container's language
         // code first, then the free-form track name; commentary and audio

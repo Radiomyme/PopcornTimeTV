@@ -922,6 +922,14 @@ public enum ContentLanguages {
         return _focused
     }
 
+    /// The title the last player started (`beginPlaying`), else the
+    /// focused one: the title `playingPlan` is made for.
+    public static var playing: Title? {
+        lock.lock(); defer { lock.unlock() }
+        if let started = _playing { return started }
+        return _focused
+    }
+
     /// The focused title's plan for the active profile; nil without a focus.
     /// Cached until the focus, the profile, its choices or the title's
     /// origin change (read on every comparison of a release sort).

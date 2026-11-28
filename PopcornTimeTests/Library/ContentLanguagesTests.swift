@@ -555,6 +555,212 @@ final class ContentLanguagesTests: CheckedTestCase {
            "the unknown VO line")
     }
 
+    // MARK: - A preferred audio language the file lacks: the original version
+
+    /// The audio tracks of « The Super Mario Galaxy Movie (2026) 2160p … iTA EnG AC3 … MIRCrew » as
+    /// each route lists them (device log of 2026-11-28): the remux renditions (tag, name), VLC's.
+    private let mirCrewRemux: [[String?]] = [["it", "Italien — AC3 5.1 iTA · AC-3 5.1"], ["en", "Anglais — AC3 5.1 EnG · AC-3 5.1"]]
+    private let mirCrewVLC: [[String?]] = [[nil, "Track 0 - [Italian]"], [nil, "Track 1 - [English]"]]
+    /// A French release of the same kind: the French track is there.
+    private let frenchRelease: [[String?]] = [["fre", "Français — E-AC3 5.1 VFF"], ["eng", "English — E-AC3 5.1"]]
+
+    /// The plan of an American cartoon whose type asks French audio: its original language is English.
+    private func cartoonPlan(knownOrigin: Bool = true) -> TitleLanguagePlan {
+        var chosen = ContentLanguageChoices.automatic
+        chosen[.cartoon] = ContentLanguageChoice(audio: .language("fr"))
+        let mario = origin(TitleOrigin(cinemeta: cinemeta(["Animation", "Adventure", "Comedy"], "United States, Japan")),
+                           TitleOrigin(yts: yts("en", genres: ["Animation"])))
+        let unknown = TitleOrigin(isAnimation: true, animationSource: .genres)
+        return TitleLanguagePlan(imdbID: "tt28650488", choices: chosen, origin: knownOrigin ? mario : unknown,
+                                 forcedType: .cartoon)
+    }
+
+    func testAudioMissingFromTheFilePlaysTheOriginalVersion() {
+        typealias P = PlaybackLanguagePreferences
+        let plan = cartoonPlan()
+        eq(plan.type, .cartoon, "a cartoon")
+        let preferred = P.audioCode(plan: plan, automatic: nil)
+        eq(preferred, "fr", "French chosen for cartoons")
+        eq(plan.originalLanguage, "en", "its original version is English")
+
+        // Italian + English, no French: English (the original version), not the file's Italian default.
+        let remux = P.audioPick(preferred: preferred, original: plan.originalLanguage, tracks: mirCrewRemux)
+        eq(remux, .original("en", missing: "fr"), "the remux renditions: the original version")
+        eq(remux.code, "en", "English selected")
+        eq(remux.missing, "fr", "French is what the file lacks")
+        eq(P.audioPick(preferred: preferred, original: plan.originalLanguage, tracks: mirCrewVLC), .original("en", missing: "fr"),
+           "VLC's track names too")
+
+        // The French track is there: French, as before.
+        let french = P.audioPick(preferred: preferred, original: plan.originalLanguage, tracks: frenchRelease)
+        eq(french, .preferred("fr"), "French present: French")
+        eq(french.missing, nil, "nothing missing")
+
+        // Original version unknown: today's behaviour, the file's default.
+        let unknown = cartoonPlan(knownOrigin: false)
+        eq(unknown.originalLanguage, nil, "no original language known")
+        eq(P.audioPick(preferred: P.audioCode(plan: unknown, automatic: nil), original: unknown.originalLanguage,
+                       tracks: mirCrewRemux), .fileDefault, "original unknown: the file's default")
+        // The original version is not in the file either, or is the language asked for.
+        eq(P.audioPick(preferred: "fr", original: "ja", tracks: mirCrewRemux), .fileDefault, "no Japanese either")
+        eq(P.audioPick(preferred: "ja", original: "ja", tracks: mirCrewRemux), .fileDefault, "VO asked, VO missing")
+        eq(P.audioPick(preferred: nil, original: "en", tracks: mirCrewRemux), .fileDefault, "no preferred language: as before")
+        eq(P.audioPick(preferred: "fr", original: "en", tracks: [["en", "Anglais — AC3 5.1"]]), .original("en", missing: "fr"),
+           "a single track counts too (the log)")
+        // A track that says no language may be the French one: the file's default.
+        eq(P.audioPick(preferred: "fr", original: "en", tracks: [[nil, "Track 0"], [nil, "Track 1 - [English]"]]), .fileDefault,
+           "VLC: an untagged track")
+        eq(P.audioPick(preferred: "fr", original: "en", tracks: [["und", nil, nil, "Unknown language"], ["en", nil, nil, "English"]]),
+           .fileDefault, "an MP4 track in « und »")
+        eq(P.audioPick(preferred: "fr", original: "en", tracks: [[nil, "Track 0 - [VFF]"], [nil, "Track 1 - [English]"]]),
+           .preferred("fr"), "named « VFF »: French")
+        eq(P.languageCode(inTrackName: "AC3 5.1 iTA"), "it", "a release group's name")
+        eq(P.languageCode(inTrackName: "Track 1"), nil, "VLC's name for an untagged track")
+        for name in ["und", "Unknown language", "Undetermined"] {
+            eq(P.languageCode(inTrackName: name), nil, "« \(name) » says no language")
+        }
+
+        // What the remux asks for, in order.
+        eq(P.audioLanguageCodes(preferred: "fr", original: "en"), ["fr", "en"], "preferred, then the original")
+        eq(P.audioLanguageCodes(preferred: "fr", original: nil), ["fr"], "original unknown: as before")
+        eq(P.audioLanguageCodes(preferred: "en", original: "eng"), ["en"], "the same language once")
+        eq(P.audioLanguageCodes(preferred: nil, original: "en"), [], "nothing preferred: the file's default")
+
+        eq(P.audioFallbackLine(name: "The Super Mario Galaxy Movie", missing: "fr", original: "en"),
+           "[Languages] The Super Mario Galaxy Movie: audio fr not in this file → original en", "the log line")
+    }
+
+    func testRemuxDefaultAudioFollowsTheOriginalVersion() {
+        typealias R = MKVToHLSRemuxSession
+        typealias C = R.DefaultAudioCandidate
+        // The MIRCrew file: Italian flagged default, English; both AC-3 5.1.
+        let tracks = [C(language: "it", flagDefault: true, quality: 136), C(language: "en", flagDefault: false, quality: 136)]
+        eq(R.defaultAudio(tracks: tracks, preferred: ["fr", "en"]), R.DefaultAudio(index: 1, heard: "en", missing: "fr"),
+           "French missing: the English original is DEFAULT, and the remux knows French is missing")
+        eq(R.defaultAudio(tracks: tracks, preferred: ["fr"]), R.DefaultAudio(index: 0, heard: "it", missing: nil),
+           "original unknown: the file's default, as before")
+        eq(R.defaultAudio(tracks: tracks, preferred: []).index, 0, "nothing preferred: the file's default")
+        let withFrench = tracks + [C(language: "fr", quality: 136), C(language: "fr", isSecondary: true, quality: 150)]
+        eq(R.defaultAudio(tracks: withFrench, preferred: ["fr", "en"]), R.DefaultAudio(index: 2, heard: "fr", missing: nil),
+           "French present: French, never its commentary")
+
+        // Matroska reads a track without a Language element as "eng".
+        let untaggedFrench = C(language: "en", languageIsSet: false, flagDefault: true, quality: 136)
+        let english = C(language: "en", flagDefault: false, quality: 200)
+        eq(R.defaultAudio(tracks: [untaggedFrench, english], preferred: ["fr", "en"]), R.DefaultAudio(index: 0, heard: nil, missing: nil),
+           "an untagged track may be the French one: the flagged default, nothing assumed missing, the audio heard unknown")
+        var vff = untaggedFrench
+        vff.nameLanguage = "fr"
+        vff.flagDefault = false
+        var flaggedEnglish = english
+        flaggedEnglish.flagDefault = true
+        eq(R.defaultAudio(tracks: [vff, flaggedEnglish], preferred: ["fr", "en"]), R.DefaultAudio(index: 0, heard: "fr", missing: nil),
+           "an untagged track named « VFF » is French")
+        eq(R.defaultAudio(tracks: [vff, flaggedEnglish], preferred: ["en"]).index, 1, "and not the English one")
+        eq(R.defaultAudio(tracks: [untaggedFrench, english], preferred: ["en"]).index, 1,
+           "the first preferred language still reads the implicit « eng » (as before), the best quality first")
+        eq(R.defaultAudio(tracks: [C(language: "it", flagDefault: true), C(language: "en", languageIsSet: false, nameLanguage: "en")],
+                          preferred: ["fr", "en"]), R.DefaultAudio(index: 1, heard: "en", missing: "fr"),
+           "an untagged track whose name says English counts as the original version")
+    }
+
+    func testSubtitlesFollowTheAudioTheRemuxPlays() {
+        typealias Rule = PlaybackLanguagePreferences.SubtitleRule
+        // Subtitles Automatic, French learnt: shown over the English the remux now plays — not
+        // over the French it used to assume.
+        let learnt = Rule(override: nil, stored: nil, learned: "fr")
+        eq(learnt.code(whileHearing: "en"), "fr", "French subtitles over the English original")
+        eq(learnt.code(whileHearing: "fr"), nil, "what assuming French audio gave: none")
+        // No subtitle default for the missing audio language: nothing learnt, nothing shown.
+        let nothing = Rule(override: nil, stored: nil, learned: nil)
+        eq(nothing.code(whileHearing: "en"), nil, "nothing learnt or chosen: none, as before")
+        eq(Rule(override: .some(nil), stored: nil, learned: "fr").code(whileHearing: "en"), nil, "« Off » chosen for the type")
+        eq(Rule(override: .some("fr"), stored: nil, learned: nil).code(whileHearing: "en"), "fr", "French chosen for the type")
+        eq(Rule(override: nil, stored: PlaybackLanguagePreferences.noneValue, learned: "fr").code(whileHearing: "en"), nil,
+           "« None » in Settings")
+        // The players' log line, once per title.
+        ContentLanguages.beginPlaying(ContentLanguages.Title(imdbID: "tt28650488", isShow: false, name: "The Super Mario Galaxy Movie"))
+        PlaybackLanguagePreferences.clearAudioFallback()
+        PlaybackLanguagePreferences.noteAudioPick(.original("en", missing: "fr"))
+        PlaybackLanguagePreferences.noteAudioPick(.original("en", missing: "fr"))
+        PlaybackLanguagePreferences.clearAudioFallback()
+        ContentLanguages.beginPlaying(nil)
+    }
+
+    /// The wiring the players use (`RemuxPlayback.followProfileLanguages`, `makeOptions`), then a
+    /// session on a file shaped like the MIRCrew release: what the device showed (« Italien …
+    /// (défaut) ») becomes English.
+    func testRemuxWiringPlaysTheOriginalVersion() throws {
+        let id = "tt28650488"
+        origins.note(TitleOrigin(cinemeta: cinemeta(["Animation", "Adventure", "Comedy"], "United States")), for: id)
+        origins.note(TitleOrigin(yts: yts("en", genres: ["Animation"])), for: id)
+        choices[.cartoon] = ContentLanguageChoice(audio: .language("fr"), subtitles: .language("fr"))
+        ContentLanguages.invalidate()
+        ContentLanguages.beginPlaying(ContentLanguages.Title(imdbID: id, isShow: false, name: "The Super Mario Galaxy Movie"))
+        defer { ContentLanguages.beginPlaying(nil) }
+        eq(ContentLanguages.playingPlan?.type, .cartoon, "a cartoon")
+        eq(PlaybackLanguagePreferences.preferredAudioLanguageCodes, ["fr", "en"], "French, then the English original")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PopcornTimeTests-languages-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        // What the players set, and the options the session gets.
+        let remux = RemuxPlayback(localFile: folder.appendingPathComponent("synthetic.mkv"), streamer: nil)
+        remux.followProfileLanguages()
+        eq(remux.preferredAudioLanguages, ["fr", "en"], "the players ask for both")
+        var options = remux.makeOptions()
+        eq(options.preferredAudioLanguages, ["fr", "en"], "the options carry both")
+        check(options.subtitleLanguagesWhileHearing != nil, "the subtitles wait for the DEFAULT audio")
+        eq(options.trackNameLanguage?("VFF"), "fr", "the track names are read")
+        eq(options.subtitleLanguagesWhileHearing?("en"), ["fr"], "French chosen for cartoons")
+
+        func session(_ labels: [SyntheticMatroska.AudioLabel], _ options: MKVToHLSRemuxSession.Options,
+                     line: Int = #line) throws -> MKVToHLSRemuxSession? {
+            var stream = SyntheticMatroska()
+            stream.clusterCount = 12
+            stream.secondAudioCodec = .eac3
+            stream.audioLabels = labels
+            let input = folder.appendingPathComponent("\(UUID().uuidString).mkv")
+            try stream.layout().data.write(to: input)
+            let made = try MKVToHLSRemuxSession(inputFile: input, outputDirectory: folder.appendingPathComponent(UUID().uuidString),
+                                                options: options)
+            made.markInputComplete()
+            var result = made.prepare(), tries = 0
+            while result == .needMoreData, tries < 20 { result = made.prepare(); tries += 1 }
+            check(result == .ready, "the synthetic stream is playable natively", "\(result)", line: line)
+            return result == .ready ? made : nil
+        }
+        let mirCrew = [SyntheticMatroska.AudioLabel(language: "ita", name: "AC3 5.1 iTA", flagDefault: true),
+                       SyntheticMatroska.AudioLabel(language: "eng", name: "AC3 5.1 EnG", flagDefault: false)]
+        if let made = try session(mirCrew, options) {
+            eq(made.audioRenditions.map(\.isDefault), [false, true], "English is DEFAULT, not the Italian flagged default")
+            eq(made.preferredSubtitleLanguages, ["fr"], "French subtitles over it")
+        }
+        // Subtitles Automatic with French learnt: decided on the English heard.
+        options.subtitleLanguagesWhileHearing = { heard in
+            PlaybackLanguagePreferences.SubtitleRule(override: nil, stored: nil, learned: "fr").code(whileHearing: heard).map { [$0] } ?? []
+        }
+        options.preferredSubtitleLanguages = []
+        if let made = try session(mirCrew, options) {
+            eq(made.preferredSubtitleLanguages, ["fr"], "learnt French over the English heard")
+        }
+        // An untagged French track flagged default, the English one tagged: as before the fix.
+        let untagged = [SyntheticMatroska.AudioLabel(language: nil, name: nil, flagDefault: true),
+                        SyntheticMatroska.AudioLabel(language: "eng", name: "English", flagDefault: false)]
+        if let made = try session(untagged, options) {
+            eq(made.audioRenditions.map(\.isDefault), [true, false], "the untagged track stays DEFAULT")
+            eq(made.preferredSubtitleLanguages, [], "its language unknown: the options' own subtitles (none)")
+        }
+        // The same named « VFF »: French.
+        let vff = [SyntheticMatroska.AudioLabel(language: nil, name: "VFF", flagDefault: false),
+                   SyntheticMatroska.AudioLabel(language: "eng", name: "English", flagDefault: true)]
+        if let made = try session(vff, options) {
+            eq(made.audioRenditions.map(\.isDefault), [true, false], "« VFF » is French: DEFAULT")
+            eq(made.preferredSubtitleLanguages, [], "no French subtitles over French audio")
+        }
+    }
+
     // MARK: - The launch screen
 
     func testGateRule() {
