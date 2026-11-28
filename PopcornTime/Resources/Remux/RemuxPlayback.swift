@@ -454,6 +454,11 @@ final class RemuxPlayback {
         return session.isTailWritten && session.nextSegmentIndex == session.progress.segmentsWritten
     }
 
+    /// The film's end is converted (its last segments and the playlists' end are written; holes a
+    /// jump left may remain). Before that, an end of the AVPlayer item is no end of the file
+    /// (`TrickPlayScanWatch.isFileEnd`). Thread-safe.
+    var isEndConverted: Bool { session?.isTailWritten == true }
+
     /// Indexes of the segments deleted for good (never 0), in every rendition. Thread-safe copy.
     var prunedIndexes: IndexSet { stateLock.withLock { lockedPruned } }
 

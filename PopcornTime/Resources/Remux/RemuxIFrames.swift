@@ -348,6 +348,16 @@ struct TrickPlayScanWatch {
     /// AVPlayer plays these rates from the I-frame stream.
     static func isScanning(rate: Float) -> Bool { rate > 2 || rate < 0 }
 
+    /// An end of the item (AVPlayer's `didPlayToEndTime`) is the end of the
+    /// file — episode chaining, the after-play card — on the remux route only
+    /// once the film's end is converted (`RemuxPlayback.isEndConverted`).
+    /// Playing can't get there before: a segment not remuxed yet is held. A
+    /// scan can: the I-frame stream never stalls (past the frontier its last
+    /// picture stands in), so a fast forward runs to the item's end over
+    /// minutes never converted — no episode watched to its end. Where it
+    /// stopped is then a seek like any other (the conversion jumps there).
+    static func isFileEnd(isRemux: Bool, isEndConverted: Bool) -> Bool { !isRemux || isEndConverted }
+
     /// The wanted position before the scan (`.some(nil)`: unknown), held while it runs.
     private var held: Double??
     /// The last wanted position seen outside a scan.

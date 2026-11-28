@@ -281,6 +281,48 @@ final class TrickPlayIFrameTests: RemuxSessionTestCase {
            "vseg0 stands in (the earlier one on a tie)")
     }
 
+    /// A scan reaches the item's end before the film's end is converted (the I-frames past the
+    /// frontier stand in from it, never held): AVPlayer's end of the item is then no end of the
+    /// file — no Up Next for an episode not watched. Once the end is converted, it is.
+    func testAnEndOfTheItemBeforeTheEndIsConvertedIsNoEndOfTheFile() {
+        check(TrickPlayScanWatch.isFileEnd(isRemux: false, isEndConverted: false), "direct route: AVPlayer's end is the file's")
+        check(!TrickPlayScanWatch.isFileEnd(isRemux: true, isEndConverted: false), "remux, end not converted: a scan's end")
+        check(TrickPlayScanWatch.isFileEnd(isRemux: true, isEndConverted: true), "remux, end converted: the file's end")
+
+        let stream = RemuxTestStreams.make { $0.clusterCount = 120; $0.videoCodec = .hevc; $0.audioCodec = .eac3
+            $0.videoFrameBytes = 600; $0.cues = .front }
+        guard let files = temporaryInput(stream.layout().data) else { return }
+        let remux = RemuxPlayback(localFile: files.input, streamer: nil)
+        remux.startsTicksOnDemand = false
+        defer { remux.stop(); remux.runTick(timer: false) }
+        check(!remux.isEndConverted, "no session yet: not converted")
+        var ticks = 0
+        while (remux.session?.progress.segmentsWritten ?? 0) < 3, ticks < 50 {
+            clock.now += 1
+            remux.runTick(timer: false)
+            ticks += 1
+        }
+        // The VOD list is frozen when a playlist is first served.
+        guard remux.session?.iFramePlaylist() != nil, let list = remux.session?.playerTimelineDurations(),
+              list.count > (remux.session?.progress.segmentsWritten ?? 0) else {
+            return check(false, "a VOD list longer than what is written", "\(ticks) ticks")
+        }
+        check(!remux.isEndConverted, "first segments only: the end isn't converted")
+        check(remux.iFrameSegment(index: list.count - 1) != nil, "yet the last I-frame answers (a scan reaches the end)")
+        // Played through (the pump stays a bounded distance ahead of the playhead).
+        var position = 0.0
+        while !remux.isFinished, ticks < 5_000 {
+            position = min(list.reduce(0, +), position + 2)
+            remux.updatePlaybackPositions(played: position, wanted: position)
+            clock.now += 1
+            remux.runTick()
+            ticks += 1
+        }
+        check(remux.isFinished, "the remux runs to its end",
+              "\(ticks) ticks, \(remux.session?.progress.segmentsWritten ?? -1)/\(list.count) written, tail \(remux.session?.isTailWritten == true), at \(position) s")
+        check(remux.isEndConverted, "then the end is converted: AVPlayer's end is the file's")
+    }
+
     // MARK: - A real AVPlayer (PT_TRICKPLAY_MKV)
 
     /// With `PT_TRICKPLAY_MKV=<a real MKV, video + AC-3 / E-AC-3>`: the remux served on 127.0.0.1,

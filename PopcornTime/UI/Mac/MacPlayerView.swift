@@ -1840,6 +1840,13 @@ final class MacPlayerController: ObservableObject {
             let ended = note.object as AnyObject?
             MainActor.assumeIsolated {
                 guard let self = self, let item = self.player?.currentItem, ended === item, !self.starvation.isRecovering else { return }
+                // Not a scan run past the remux frontier to the item's end
+                // (`TrickPlayScanWatch.isFileEnd`).
+                guard TrickPlayScanWatch.isFileEnd(isRemux: !self.isDirectPlayback,
+                                                   isEndConverted: self.remux?.isEndConverted == true) else {
+                    print("[UpNext] Mac native player: an end of the item ignored — the film's end isn't converted yet (a scan past the remux frontier)")
+                    return
+                }
                 self.tellUpNextTheEnd("the item played to its end")
             }
         })

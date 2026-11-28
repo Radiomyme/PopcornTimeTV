@@ -1501,7 +1501,8 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
                                                   queue: .main) { [weak self] note in
             let ended = note.object as AnyObject?
             MainActor.assumeIsolated {
-                guard let self = self, let item = self.player?.currentItem, ended === item else { return }
+                guard let self = self, let item = self.player?.currentItem, ended === item,
+                      self.isItemEndTheFileEnd() else { return }
                 self.upNextItemEnded(reason: "AVPlayerItemDidPlayToEndTime")
             }
         })
@@ -3809,7 +3810,10 @@ final class UpNextRemuxClock {
         observedItem = item
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
                                                              queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.itemEnded(reason: "end of the item") }
+            MainActor.assumeIsolated {
+                guard let self, self.controller?.isItemEndTheFileEnd() == true else { return }
+                self.itemEnded(reason: "end of the item")
+            }
         }
     }
 
@@ -3841,6 +3845,17 @@ extension RemuxAVPlayerViewController {
             duration = seconds
         }
         return (time, duration, playIntent.wantsPlayback, player.currentItem)
+    }
+
+    /// AVPlayer's end of the current item is the end of the file — not a
+    /// scan of the I-frame stream run past the remux frontier to the item's
+    /// end (`TrickPlayScanWatch.isFileEnd`). Logged when it isn't.
+    func isItemEndTheFileEnd() -> Bool {
+        let isRemux = route == .remux
+        let converted = remux?.isEndConverted == true
+        if TrickPlayScanWatch.isFileEnd(isRemux: isRemux, isEndConverted: converted) { return true }
+        print("[UpNext] native player: an end of the item ignored — the film's end isn't converted yet (a scan past the remux frontier)")
+        return false
     }
 }
 
