@@ -887,14 +887,14 @@
 "Settings.TMDBKey.Checking" = "Comprobando…";
 "Settings.TMDBKey.GetKey" = "Obtener una clave gratuita";
 "Settings.TMDBKey.Hidden" = "Una vez guardada, la clave ya no se muestra: pega una nueva para reemplazarla.";
-"Settings.TMDBKey.Message.Touch" = "Crea una cuenta gratuita en themoviedb.org, copia la clave de API o el token de acceso de lectura desde Configuración › API y pégalo aquí. Con esa clave, Inicio muestra una fila «Servicios»: lo que ofrecen Netflix, Prime Video y los demás en tu país, reproducido por Popcorn Time desde sus propias fuentes.";
-"Settings.TMDBKey.Message.Mac" = "Crea una cuenta gratuita en themoviedb.org, copia la clave de API o el token de acceso de lectura desde Configuración › API y pégalo abajo (⌘V). Con esa clave, Inicio muestra una fila «Servicios»: lo que ofrecen Netflix, Prime Video y los demás en tu país, reproducido por Popcorn Time desde sus propias fuentes.";
+"Settings.TMDBKey.Message.Touch" = "Crea una cuenta gratuita en themoviedb.org, copia la clave de API o el token de acceso de lectura desde Configuración › API y pégalo aquí. Con esa clave, Inicio muestra una fila «Servicios»: lo que ofrecen Netflix, Prime Video y los demás en tu país, reproducido por Popcorn Time desde sus propias fuentes. Las páginas del reparto también la necesitan.";
+"Settings.TMDBKey.Message.Mac" = "Crea una cuenta gratuita en themoviedb.org, copia la clave de API o el token de acceso de lectura desde Configuración › API y pégalo abajo (⌘V). Con esa clave, Inicio muestra una fila «Servicios»: lo que ofrecen Netflix, Prime Video y los demás en tu país, reproducido por Popcorn Time desde sus propias fuentes. Las páginas del reparto también la necesitan.";
 "Settings.TMDBKey.Detail.HomeOnly" = "Tu propia clave gratuita, en themoviedb.org › Configuración › API. La fila «Servicios» de Inicio y las páginas del reparto la necesitan.";
 
 /* A cast or crew member's page (their movies and shows, from TMDB) when TMDB did not answer: a short title, one sentence, and « Try Again » under it. */
 "Person.Unanswered" = "TMDB no responde";
 "Person.Unanswered.Detail" = "Inténtalo de nuevo en un momento.";
-"Settings.TMDBKey.Accepted.HomeOnly" = "TMDB aceptó la clave. La fila «Servicios» aparece en Inicio.";
+"Settings.TMDBKey.Accepted.HomeOnly" = "TMDB aceptó la clave. La fila «Servicios» aparece en Inicio, y las páginas del reparto se abren.";
 "Settings.StreamingServices.Message.HomeOnly" = "Cada servicio marcado tiene su tarjeta en la fila «Servicios» de Inicio. Los más vistos en tu país van primero.";
 /* The services list of the iPhone and iPad Settings when TMDB did not answer for the country. */
 "Settings.StreamingServices.Failed" = "TMDB no ha enviado los servicios de este país. Comprueba tu conexión e inténtalo de nuevo.";

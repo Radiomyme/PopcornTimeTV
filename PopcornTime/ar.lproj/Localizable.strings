@@ -883,14 +883,14 @@
 "Settings.TMDBKey.Checking" = "جارٍ التحقق…";
 "Settings.TMDBKey.GetKey" = "احصل على مفتاح مجاني";
 "Settings.TMDBKey.Hidden" = "بعد حفظ المفتاح لا يُعرض مجددًا: الصق مفتاحًا جديدًا لاستبداله.";
-"Settings.TMDBKey.Message.Touch" = "أنشئ حسابًا مجانيًا على themoviedb.org، ثم انسخ مفتاح API أو رمز الوصول للقراءة من الإعدادات › API والصقه هنا. بفضله تعرض الصفحة الرئيسية صف «الخدمات»: ما تقدمه Netflix وPrime Video وغيرها في بلدك، يشغّله Popcorn Time من مصادره الخاصة.";
-"Settings.TMDBKey.Message.Mac" = "أنشئ حسابًا مجانيًا على themoviedb.org، ثم انسخ مفتاح API أو رمز الوصول للقراءة من الإعدادات › API والصقه أدناه (⌘V). بفضله تعرض الصفحة الرئيسية صف «الخدمات»: ما تقدمه Netflix وPrime Video وغيرها في بلدك، يشغّله Popcorn Time من مصادره الخاصة.";
+"Settings.TMDBKey.Message.Touch" = "أنشئ حسابًا مجانيًا على themoviedb.org، ثم انسخ مفتاح API أو رمز الوصول للقراءة من الإعدادات › API والصقه هنا. بفضله تعرض الصفحة الرئيسية صف «الخدمات»: ما تقدمه Netflix وPrime Video وغيرها في بلدك، يشغّله Popcorn Time من مصادره الخاصة. وتحتاجه صفحات طاقم العمل أيضًا.";
+"Settings.TMDBKey.Message.Mac" = "أنشئ حسابًا مجانيًا على themoviedb.org، ثم انسخ مفتاح API أو رمز الوصول للقراءة من الإعدادات › API والصقه أدناه (⌘V). بفضله تعرض الصفحة الرئيسية صف «الخدمات»: ما تقدمه Netflix وPrime Video وغيرها في بلدك، يشغّله Popcorn Time من مصادره الخاصة. وتحتاجه صفحات طاقم العمل أيضًا.";
 "Settings.TMDBKey.Detail.HomeOnly" = "مفتاحك المجاني الخاص، من themoviedb.org › الإعدادات › API. يحتاجه صف «الخدمات» في الصفحة الرئيسية وصفحات طاقم العمل.";
 
 /* A cast or crew member's page (their movies and shows, from TMDB) when TMDB did not answer: a short title, one sentence, and « Try Again » under it. */
 "Person.Unanswered" = "TMDB لا يستجيب";
 "Person.Unanswered.Detail" = "حاول مرة أخرى بعد قليل.";
-"Settings.TMDBKey.Accepted.HomeOnly" = "قبل TMDB المفتاح. يظهر صف «الخدمات» في الصفحة الرئيسية.";
+"Settings.TMDBKey.Accepted.HomeOnly" = "قبل TMDB المفتاح. يظهر صف «الخدمات» في الصفحة الرئيسية، وتُفتح صفحات طاقم العمل.";
 "Settings.StreamingServices.Message.HomeOnly" = "لكل خدمة محددة بطاقتها في صف «الخدمات» في الصفحة الرئيسية. الأكثر مشاهدة في بلدك تأتي أولًا.";
 /* The services list of the iPhone and iPad Settings when TMDB did not answer for the country. */
 "Settings.StreamingServices.Failed" = "لم يُرسل TMDB خدمات هذا البلد. تحقّق من اتصالك ثم أعد المحاولة.";
