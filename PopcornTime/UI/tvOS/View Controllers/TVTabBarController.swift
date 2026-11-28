@@ -224,8 +224,8 @@ class TVTabBarController: UITabBarController {
     /// Disney+ do: the next Menu (nothing below takes it in the tab bar on
     /// Home) leaves the app.
     func goHome() {
-        guard let home = viewController(for: .home) else { return }
-        selectedViewController = home
+        // (Without a Home tab: the focus on the tab shown, never a dead Menu.)
+        if let home = viewController(for: .home) { selectedViewController = home }
         focusSelectedTab()
     }
 
