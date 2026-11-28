@@ -577,11 +577,10 @@ final class HomeUITests: XCTestCase {
     }
 
     /// « Who's Watching? » first, without titles; they come once a profile
-    /// is picked, over a still of the picker (stopped at 0.15 s: the picker
-    /// fading into the black, never the Home). A button then ends them, the
-    /// focus on Home's tab.
+    /// is picked (over a still of the picker, which fades into the black).
+    /// A button then ends them, the focus on Home's tab.
     func testTheOpeningTitlesComeAfterWhoIsWatching() throws {
-        launch(["-PTDebugLaunchIntro", "launch", "-PTDebugLaunchIntroAt", "0.15", "-PTDebugProfiles", "Alex"])
+        launch(Self.realLaunch + ["-PTDebugProfiles", "Alex"])
         XCTAssertTrue(element("Profiles.Title").waitForExistence(timeout: 20), "« Who's Watching? » never showed")
         pause(2)
         XCTAssertFalse(element("LaunchIntro").exists, "the opening titles came over « Who's Watching? »")
