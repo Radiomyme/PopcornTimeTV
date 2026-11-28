@@ -332,9 +332,9 @@ final class GridUITests: XCTestCase {
 
     /// Menu from the rows below goes back to the top of the grid, in the
     /// same column, with the header and the tab bar; from the top it goes to
-    /// the tab bar; from the tab bar it goes to Home (`TVTabBarController`),
-    /// and from Home it leaves the app.
-    func testMenuGoesToTheTopThenToTheTabBar() throws {
+    /// Home with the focus on Home's tab (`TVTabBarController.goHome`), and
+    /// from there it leaves the app.
+    func testMenuGoesToTheTopThenToHomesTab() throws {
         launch(["-PTDebugTab", "movies"])
         let grid = self.grid("MoviesViewController")
         let top = try focusPoster(in: grid)
@@ -365,17 +365,11 @@ final class GridUITests: XCTestCase {
         remote.press(.menu)
         pause(1.5)
         XCTAssertEqual(app.state, .runningForeground, "Menu at the top of the grid left the app at once")
-        XCTAssertTrue(tabBarHasFocus, "Menu at the top of the grid did not go to the tab bar: \(focusedLabel)")
-        XCTAssertEqual(app.tabBars.firstMatch.identifier, "TabBar.movies", "the tab changed")
+        XCTAssertEqual(app.tabBars.firstMatch.identifier, "TabBar.home", "Menu at the top of the grid did not go to Home")
+        XCTAssertTrue(tabBarHasFocus, "the focus is not on Home's tab: \(focusedLabel)")
 
         remote.press(.menu)
-        pause(1.5)
-        XCTAssertEqual(app.state, .runningForeground, "Menu in the tab bar left the app instead of going to Home")
-        XCTAssertEqual(app.tabBars.firstMatch.identifier, "TabBar.home", "Menu in the tab bar did not go to Home")
-        XCTAssertFalse(tabBarHasFocus, "the focus stayed in the tab bar after going to Home: \(focusedLabel)")
-
-        remote.press(.menu)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8) || app.state != .runningForeground, "Menu on Home did not leave the app")
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8) || app.state != .runningForeground, "Menu on Home's tab did not leave the app")
     }
 
     /// A person's page pushed on a tab (a detail page's cast, Search's
