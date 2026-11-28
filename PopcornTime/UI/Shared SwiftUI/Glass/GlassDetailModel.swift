@@ -45,6 +45,9 @@ struct GlassPlayInfo: Equatable {
     /// 0…1 when the movie / episode was partly watched: drawn as a thin bar
     /// under the label. The player itself still asks "Resume / Start Over".
     var progress: Double? = nil
+    /// « Resume » replays a release without asking (`SourceChoice`): its
+    /// label. The page then offers « Choose Source » beside Play.
+    var rememberedSource: String? = nil
 }
 
 /// Where the search for the title's sources stands: the page opens before
@@ -133,7 +136,7 @@ struct GlassExpandedText: Equatable {
 /// requests (`GlassDetailModel.focusRequest`) and reported back through
 /// `GlassDetailActions.focusChanged`.
 enum GlassFocusTarget: Hashable {
-    case play, trailer, watchlist, watched, download, summary
+    case play, source, trailer, watchlist, watched, download, summary
     case season(Int)
     case episode(String)
     case episodeSummary
@@ -144,7 +147,7 @@ enum GlassFocusTarget: Hashable {
     /// True for the controls of the first screen (hero).
     var isHero: Bool {
         switch self {
-        case .play, .trailer, .watchlist, .watched, .download, .summary: return true
+        case .play, .source, .trailer, .watchlist, .watched, .download, .summary: return true
         default: return false
         }
     }
@@ -292,6 +295,9 @@ final class GlassDetailModel {
 struct GlassDetailActions {
     /// Play button: the movie, or `model.play`'s episode for a show.
     var play: () -> Void = {}
+    /// « Choose Source » (beside Play, and Play's long-press menu): the
+    /// chooser even when « Resume » replays a release (`SourceChoice`).
+    var chooseSource: () -> Void = {}
     /// "Try Again", shown in place of Play while `model.loadError` is set.
     var retry: () -> Void = {}
     /// An episode card was selected.

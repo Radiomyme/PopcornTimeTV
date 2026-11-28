@@ -374,17 +374,22 @@ extension Torrent {
     /// - Parameters:
     ///   - recommended: the star (the recommended or the planned release).
     ///   - tooHeavy: the warning sign (likely too heavy for the connection).
-    func tvChooserLabel(recommended: Bool, tooHeavy: Bool = false) -> String {
+    ///   - current: the check mark (« Choose Source »: the release « Resume »
+    ///     replays, `SourceChoice`).
+    ///   - seedsKnown: false: no seed count (that release, listed by no
+    ///     source today: `SourceChoice.seedsUnknown`) — not « 0 sources ».
+    func tvChooserLabel(recommended: Bool, tooHeavy: Bool = false, current: Bool = false, seedsKnown: Bool = true) -> String {
         let language = Bundle.main.preferredLocalizations.first ?? "en"
         let isolates = Locale.Language(identifier: language).characterDirection == .rightToLeft
         func isolated(_ text: String) -> String { return isolates ? "\u{2068}" + text + "\u{2069}" : text }
         // One space each side, as the detail pages' metadata line: the
         // double spaces cost a size on most rows.
         let separator = " · "
-        let prefix = (recommended ? "⭐︎ " : "") + (tooHeavy ? "⚠︎ " : "")
+        let prefix = (current ? "✓ " : "") + (recommended ? "⭐︎ " : "") + (tooHeavy ? "⚠︎ " : "")
         let quality = isolated(qualityLabel.isEmpty ? "—" : qualityLabel)
-        let seedsText = String(format: NSLocalizedString("Sources.Seeds", value: "%lld seeds",
-                                                          comment: "Number of seeders of a release; %lld = the number"), seeds)
+        let seedsText = !seedsKnown ? nil
+            : String(format: NSLocalizedString("Sources.Seeds", value: "%lld seeds",
+                                               comment: "Number of seeders of a release; %lld = the number"), seeds)
         var sizeText: String?
         if let bytes = sizeInBytes, bytes > 0 {
             sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)

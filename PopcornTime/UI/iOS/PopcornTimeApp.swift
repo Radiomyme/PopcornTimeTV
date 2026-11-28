@@ -34,6 +34,7 @@ struct PopcornTimeApp: App {
 
         #if DEBUG
         IOSDebugHooks.applySourceSwitches()
+        SourceChoiceDebug.seedIfAsked()
         // The offline end-to-end runs (`-PTDebugPlayTorrent` with
         // `-PTDebugLoopbackPort`): the loopback-only torrent session and the
         // download directory, before anything uses them — as the tvOS and

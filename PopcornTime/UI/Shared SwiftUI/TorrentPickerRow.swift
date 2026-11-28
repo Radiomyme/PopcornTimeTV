@@ -17,13 +17,17 @@ struct TorrentPickerRow: View {
     let torrent: Torrent
     /// Whether this is the recommended (best ratio) torrent in its set.
     let recommended: Bool
+    /// The release « Resume » replays (`SourceChoice`): a check mark.
+    var current = false
+    /// false: no swarm counts (`SourceChoice.seedsUnknown`).
+    var seedsKnown = true
 
     var body: some View {
         HStack(spacing: 12) {
             // Swarm-health dot (red→green), same scale the tvOS list uses;
             // none for a scraped release whose health nobody knows (a grey
             // dot on every row said nothing).
-            if torrent.health != .unknown {
+            if seedsKnown, torrent.health != .unknown {
                 Circle()
                     .fill(Color(cgColor: torrent.health.color.cgColor))
                     .frame(width: 9, height: 9)
@@ -31,6 +35,9 @@ struct TorrentPickerRow: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
+                    if current {
+                        SourceCurrentBadge()
+                    }
                     Text(verbatim: torrent.qualityLabel.isEmpty ? "—" : torrent.qualityLabel)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
@@ -95,7 +102,7 @@ struct TorrentPickerRow: View {
         return text
     }
 
-    private var detailLine: String { torrent.pickerDetail }
+    private var detailLine: String { torrent.pickerDetail(seedsKnown: seedsKnown) }
 }
 
 /// The audio language of a release at the head of a quality row's metadata
@@ -125,11 +132,16 @@ extension Torrent {
     /// and the bitrate in the UI's language (`Sources.Seeds`, `.Peers`, the
     /// system's byte units and decimal mark). The iPhone's Sources rows and
     /// the Mac's quality sheet.
-    var pickerDetail: String {
+    var pickerDetail: String { pickerDetail(seedsKnown: true) }
+
+    /// `seedsKnown` false: no swarm counts (the release « Resume » replays,
+    /// listed by no source today: `SourceChoice.seedsUnknown`) — not
+    /// « 0 sources ».
+    func pickerDetail(seedsKnown: Bool) -> String {
         var parts: [String] = []
         // YTS lists 100 / 100 for a release it has no count for.
         let placeholder = seeds == 100 && peers == 100
-        if !placeholder {
+        if seedsKnown, !placeholder {
             parts.append(String(format: "Sources.Seeds".localized, seeds))
             if peers > 0 { parts.append(String(format: "Sources.Peers".localized, peers)) }
         }
@@ -149,5 +161,21 @@ extension Torrent {
     static func recommendedURL(in torrents: [Torrent]) -> String? {
         ConnectionSpeed.shared.start()
         return balancedPick(from: torrents)?.url
+    }
+}
+
+/// « Current source » on a quality row: the release « Resume » replays
+/// (`SourceChoice`), a check mark before its quality (the Apple TV's rows
+/// read "✓ 2160p …"): a word there cut the quality on an iPhone. Shared by
+/// `SourceRow` and `TorrentPickerRow`.
+struct SourceCurrentBadge: View {
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(Text("Sources.Current"))
+            #if os(macOS)
+            .help(Text("Sources.Current"))
+            #endif
     }
 }

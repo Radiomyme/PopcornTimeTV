@@ -199,7 +199,7 @@ struct GlassDetailView: View {
     private func section(of target: GlassFocusTarget?) -> SectionID? {
         switch target {
         case nil: return nil
-        case .play?, .trailer?, .watchlist?, .watched?, .download?, .summary?: return .hero
+        case .play?, .source?, .trailer?, .watchlist?, .watched?, .download?, .summary?: return .hero
         case .season?, .episode?, .episodeSummary?: return .episodes
         case .related?: return .related
         case .person?: return .cast

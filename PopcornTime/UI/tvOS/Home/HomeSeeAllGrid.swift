@@ -123,6 +123,11 @@ struct HomeSeeAllGrid: View {
         SwiftUI.Button { actions.play(item, shelf) } label: {
             Label("Play", systemImage: "play.fill")
         }
+        if shelf.id == HomeShelfID.continueWatching {
+            SwiftUI.Button { actions.chooseSource(item, shelf) } label: {
+                Label("Sources.Choose", systemImage: "list.bullet")
+            }
+        }
         SwiftUI.Button { actions.toggleWatchlist(item) } label: {
             Label(listed ? "Remove from Watchlist" : "Add to Watchlist", systemImage: listed ? "minus.circle" : "plus.circle")
         }

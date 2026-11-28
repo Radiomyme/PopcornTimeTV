@@ -20,6 +20,9 @@ struct HomeCardActions {
     var isWatched: (HomeItem) -> Bool? = { _ in nil }
     var toggleWatched: (HomeItem) -> Void = { _ in }
     var removeFromContinueWatching: (HomeItem) -> Void = { _ in }
+    /// A resume card's « Choose Source »: its page, then the chooser of
+    /// what Select would resume (`SourceChoice`), instead of the replay.
+    var chooseSource: (_ item: HomeItem, _ shelf: HomeShelf) -> Void = { _, _ in }
 }
 
 // MARK: - Row
@@ -158,6 +161,13 @@ struct HomeShelfRow: View, Equatable {
         Text(verbatim: item.title)
         SwiftUI.Button { actions.play(item, shelf) } label: {
             Label(code.map { String(format: "Play %@".localized, $0) } ?? "Play".localized, systemImage: "play.fill")
+        }
+        // Select on a resume card replays the release it was played from:
+        // the way to another one.
+        if shelf.id == HomeShelfID.continueWatching {
+            SwiftUI.Button { actions.chooseSource(item, shelf) } label: {
+                Label("Sources.Choose", systemImage: "list.bullet")
+            }
         }
         SwiftUI.Button { actions.toggleWatchlist(item) } label: {
             Label(listed ? "Remove from Watchlist" : "Add to Watchlist", systemImage: listed ? "minus.circle" : "plus.circle")

@@ -415,20 +415,25 @@ extension MainViewController {
     /// poster) plays what the page's Play button would, once the page is
     /// on screen and its sources are in. `season` / `episode`: a link's
     /// (`GlassDetailHostingController.init`).
+    /// `choosesSource`: the page opens its « Choose Source » chooser (a
+    /// Continue Watching card's menu, `SourceChoice`).
     static func showDetail(of media: Media, on navigationController: UINavigationController, autoPlay: Bool = false,
-                           season: Int? = nil, episode: Int? = nil) {
+                           season: Int? = nil, episode: Int? = nil, choosesSource: Bool = false) {
         if let top = navigationController.topViewController as? GlassDetailHostingController, top.shows(media) {
             print("[Detail] \(media.id) is the page on top: not opened a second time")
-            top.reopen(autoPlay: autoPlay, season: season, episode: episode)
+            top.reopen(autoPlay: autoPlay, season: season, episode: episode, choosesSource: choosesSource)
             return
         }
-        navigationController.push(detailPage(of: media, autoPlay: autoPlay, season: season, episode: episode), animated: true)
+        navigationController.push(detailPage(of: media, autoPlay: autoPlay, season: season, episode: episode,
+                                             choosesSource: choosesSource), animated: true)
     }
 
     /// The page `showDetail` pushes (a `showMovie` / `showShow` segue shows
     /// it in place of its storyboard destination).
-    static func detailPage(of media: Media, autoPlay: Bool, season: Int? = nil, episode: Int? = nil) -> UIViewController {
-        return GlassDetailHostingController(media: media, autoPlay: autoPlay, season: season, episode: episode)
+    static func detailPage(of media: Media, autoPlay: Bool, season: Int? = nil, episode: Int? = nil,
+                           choosesSource: Bool = false) -> UIViewController {
+        return GlassDetailHostingController(media: media, autoPlay: autoPlay, season: season, episode: episode,
+                                            choosesSource: choosesSource)
     }
 }
 

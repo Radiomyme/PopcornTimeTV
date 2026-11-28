@@ -261,6 +261,18 @@ struct GlassActionRow: View {
             if let play = model.play ?? (model.loadError == nil ? nil : GlassPlayInfo()) {
                 playButton(play)
             }
+            // « Resume » replays a release without asking: the way to
+            // another one, right beside it (`SourceChoice`).
+            if model.loadError == nil, model.play?.rememberedSource != nil {
+                GlassCircleAction(
+                    systemImage: "list.bullet",
+                    caption: Text("Sources.Choose"),
+                    isFocused: focused == .source,
+                    action: actions.chooseSource
+                )
+                .focused(focus, equals: .source)
+                .accessibilityIdentifier("Detail.ChooseSource")
+            }
             if model.hasTrailer {
                 SwiftUI.Button(action: actions.playTrailer) {
                     Label("Trailer", systemImage: "film")
@@ -269,6 +281,10 @@ struct GlassActionRow: View {
                         .padding(.vertical, 4)
                 }
                 .glassActionStyle()
+                // On one line: with « Choose Source » beside Play the row
+                // is wider than the column, and the label wrapped.
+                .lineLimit(1)
+                .fixedSize()
                 .focused(focus, equals: .trailer)
             }
             GlassCircleAction(
@@ -355,6 +371,15 @@ struct GlassActionRow: View {
         // the summary card above (seen on tvOS 27.2).
         .fixedSize()
         .focused(focus, equals: .play)
+        // Hold Select: « Choose Source », the chooser whatever « Resume »
+        // or the automatic quality would play.
+        .contextMenu {
+            if !failed {
+                SwiftUI.Button(action: actions.chooseSource) {
+                    Label("Sources.Choose", systemImage: "list.bullet")
+                }
+            }
+        }
         .accessibilityIdentifier(failed ? "Detail.Retry" : "Detail.Play")
         .accessibilityValue(!failed && model.sources == .searching ? Text("Sources.Loading") : Text(verbatim: ""))
     }

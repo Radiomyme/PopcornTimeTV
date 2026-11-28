@@ -68,6 +68,9 @@ import PopcornKit
 ///   fail (`DetailStore.Tampering`): the states of a page as it loads;
 /// - `-PTDebugAmbient YES`: an opened page draws its hero without a
 ///   backdrop (the blurred poster and poster card layout).
+/// - `-PTDebugChooseSource YES`: an opened page shows « Choose Source »
+///   once its sources are in (with `-PTDebugRememberedRelease`,
+///   `SourceChoiceDebug`, its release « Resume » replays is checked).
 /// Any of them also skips the release notes sheet. Nothing happens without
 /// these arguments.
 enum IOSDebugHooks {
@@ -79,7 +82,7 @@ enum IOSDebugHooks {
                                "PTDebugDetailSourcesFail", "PTDebugDetailFail",
                                "PTDebugHomeFixtures", "PTDebugHomeState", "PTDebugHomeShelf", "PTDebugHomeHeroPage",
                                "PTDebugOpenURL", "PTDebugHomeService", "PTDebugSettingsScreen",
-                               "PTDebugTMDBKeyDraft", "PTDebugTMDBKeySave", "PTDebugTMDBKeyCheck"]
+                               "PTDebugTMDBKeyDraft", "PTDebugTMDBKeySave", "PTDebugTMDBKeyCheck", "PTDebugChooseSource"]
 
     static var isActive: Bool {
         keys.contains { defaults.object(forKey: $0) != nil }

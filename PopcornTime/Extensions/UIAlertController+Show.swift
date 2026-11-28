@@ -42,8 +42,10 @@ extension UIAlertController {
         let key = scene?.windows.first(where: { $0.isKeyWindow })
             ?? scene?.windows.first
 
+        // Not a screen on its way out (« Looking for sources… » closing as
+        // the chooser comes): UIKit drops a presentation over it.
         var top = key?.rootViewController
-        while let presented = top?.presentedViewController { top = presented }
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
         return top
     }
 }

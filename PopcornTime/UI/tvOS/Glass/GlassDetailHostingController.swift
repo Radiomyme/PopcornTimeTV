@@ -32,6 +32,9 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     /// Plays once the page is on screen (a Continue Watching item, a
     /// `play` link, Play/Pause on a poster).
     private var autoPlaysOnAppear: Bool
+    /// Opens « Choose Source » once the page is on screen (a Continue
+    /// Watching card's menu).
+    private var choosesSourceOnAppear: Bool
     /// The page appeared before its title was known (a link's bare id, a
     /// show whose TVDB id comes with its record): its theme plays once the
     /// record names it, if the page is still on screen.
@@ -74,10 +77,14 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     /// the page shows it at once and loads the rest. `season`: the season
     /// the page opens on (a link's), when the show has it; with `episode`,
     /// the episode its shelf opens on, and the one `autoPlay` plays.
-    init(media: Media, autoPlay: Bool = false, season linkedSeason: Int? = nil, episode linkedEpisodeNumber: Int? = nil) {
+    /// `choosesSource`: « Choose Source » once on screen (a Continue
+    /// Watching card's menu), instead of `autoPlay`.
+    init(media: Media, autoPlay: Bool = false, season linkedSeason: Int? = nil, episode linkedEpisodeNumber: Int? = nil,
+         choosesSource: Bool = false) {
         GlassDetailWarmUp.pageWasMade()
-        skipsThemeOnce = autoPlay
-        autoPlaysOnAppear = autoPlay
+        skipsThemeOnce = autoPlay || choosesSource
+        autoPlaysOnAppear = autoPlay && !choosesSource
+        choosesSourceOnAppear = choosesSource
         self.linkedSeason = linkedSeason
         if media is Show, let linkedSeason, let linkedEpisodeNumber {
             linkedEpisode = (linkedSeason, linkedEpisodeNumber)
@@ -129,14 +136,18 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
 
     /// A link to this page while it is on top: its season and episode are
     /// selected, and a `play` link plays.
-    func reopen(autoPlay: Bool, season: Int?, episode: Int?) {
+    func reopen(autoPlay: Bool, season: Int?, episode: Int?, choosesSource: Bool = false) {
         if show != nil, let season {
             linkedSeason = season
             linkedEpisode = episode.map { (season, $0) }
             playsLinkedEpisode = autoPlay && episode != nil
             if session.hasGuide { selectLinkedSeason() }
         }
-        if autoPlay { startAutoPlay() }
+        if choosesSource {
+            chooseSource()
+        } else if autoPlay {
+            startAutoPlay()
+        }
     }
 
     override func viewDidLoad() {
@@ -358,6 +369,11 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
             // push would be dropped.
             autoPlaysOnAppear = false
             startAutoPlay()
+        } else if choosesSourceOnAppear {
+            // Once the page has slid in, as autoplay: a chooser presented
+            // during the push would be dropped.
+            choosesSourceOnAppear = false
+            chooseSource()
         }
         keepFocusOutOfTheTabBar()
     }
@@ -465,6 +481,7 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     private func makeActions() -> GlassDetailActions {
         var actions = GlassDetailActions()
         actions.play = { [weak self] in self?.play() }
+        actions.chooseSource = { [weak self] in self?.chooseSource() }
         actions.retry = { [weak self] in self?.retry() }
         actions.artworkShown = { [weak self] in self?.session.noteArtwork() }
         actions.playEpisode = { [weak self] id in self?.playEpisode(id) }
@@ -529,10 +546,13 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     /// short wait), takes the remote, and Menu cancels the press. A press
     /// made on a page that failed to load does nothing: "Try Again" is
     /// what the page offers then.
-    private func whenSourcesAreIn(_ action: @escaping () -> Void) {
+    /// - Parameter picksAlone: a release is played without asking (default:
+    ///   the automatic quality's setting): every source still expected is
+    ///   waited for (true for « Choose Source » too).
+    private func whenSourcesAreIn(picksAlone: Bool? = nil, _ action: @escaping () -> Void) {
         cancelPendingPress()
         let card = SourcesBusyViewController()
-        let ranAtOnce = session.press(picksAlone: Self.picksQualityAlone) { [weak self] in
+        let ranAtOnce = session.press(picksAlone: picksAlone ?? Self.picksQualityAlone) { [weak self] in
             if self?.pressCard === card { self?.pressCard = nil }
             card.finish(then: action)
         }
@@ -575,6 +595,19 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
             AppDelegate.shared.chooseQuality(self.view, media: media, replaysRemembered: true) { torrent in
                 AppDelegate.shared.play(media, torrent: torrent)
             }
+        }
+    }
+
+    /// « Choose Source » (beside Play, Play held, a Continue Watching
+    /// card's menu): the chooser of what Play starts — once every source
+    /// still expected is in, as for a pick made without asking: choosing
+    /// among the releases is the point, and the chooser is not updated by
+    /// a source that answers late —, even when « Resume » would replay a
+    /// release (`AppDelegate.chooseSource`, `SourceChoice`).
+    private func chooseSource() {
+        whenSourcesAreIn(picksAlone: true) { [weak self] in
+            guard let self, let media = self.playTarget else { return }
+            AppDelegate.shared.chooseSource(self.view, media: media)
         }
     }
 
@@ -924,6 +957,9 @@ extension GlassDetailHostingController {
             if let id = model.people.first?.id { model.focusRequest = .person(id) }
         case "info":
             model.focusRequest = model.information.isEmpty ? .accessibility : .information
+        case "source":
+            // « Choose Source » beside Play (a release remembered).
+            if model.play?.rememberedSource != nil { model.focusRequest = .source }
         default:
             break
         }
@@ -935,6 +971,21 @@ extension GlassDetailHostingController {
         guard let media = playTarget else { return }
         AppDelegate.shared.chooseQuality(view, media: media) { torrent in
             print("[Debug] quality picked, not played: \(torrent.quality ?? "?")")
+        }
+    }
+
+    /// DEBUG launch hook (`-PTDebugChooseSource YES`, SceneDelegate): the
+    /// « Choose Source » chooser of what Play starts; a pick only logs.
+    /// Every source has answered (`-PTDebugChooseSource` waits for it).
+    var debugSourcesAreIn: Bool { session.sources == .ready }
+
+    func debugChooseSource() {
+        guard let media = playTarget else { return }
+        let remembered = SourceChoice.remembered(for: media.id)
+        AppDelegate.shared.chooseQuality(view, media: media, alwaysAsks: true, remembered: remembered,
+                                         hint: SourceChoice.hint(savedProgress: AppDelegate.savedProgress(of: media))) { torrent in
+            let plan = SourceChoice.plan(picked: torrent, remembered: remembered, savedProgress: AppDelegate.savedProgress(of: media))
+            print("[Debug] not played: " + SourceChoice.logLine(mediaID: media.id, picked: torrent, plan: plan, remembered: remembered))
         }
     }
 

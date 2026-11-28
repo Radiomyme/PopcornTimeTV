@@ -199,7 +199,9 @@ final class PlaybackStreamContext {
         requestedStart = nil
     }
 
-    private static func takeRequestedStart(for url: String) -> Float? {
+    /// The start requested for `url` (`requestStart`), taken: a stream of
+    /// it opens there; nil when none was (internal for the tests).
+    static func takeRequestedStart(for url: String) -> Float? {
         guard let requested = requestedStart, requested.url == url else { return nil }
         requestedStart = nil
         return requested.fraction

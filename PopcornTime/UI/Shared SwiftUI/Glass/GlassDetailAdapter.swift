@@ -150,13 +150,21 @@ enum GlassDetailAdapter {
     }
 
     static func playInfo(for movie: Movie) -> GlassPlayInfo {
-        GlassPlayInfo(progress: progress(WatchedlistManager<Movie>.movie.currentProgress(movie.id)))
+        GlassPlayInfo(progress: progress(WatchedlistManager<Movie>.movie.currentProgress(movie.id)),
+                      rememberedSource: rememberedSource(of: movie.id))
     }
 
     static func playInfo(for episode: Episode) -> GlassPlayInfo {
         GlassPlayInfo(season: episode.season,
                       episode: episode.episode,
-                      progress: progress(WatchedlistManager<Episode>.episode.currentProgress(episode.id)))
+                      progress: progress(WatchedlistManager<Episode>.episode.currentProgress(episode.id)),
+                      rememberedSource: rememberedSource(of: episode.id))
+    }
+
+    /// The label of the release « Resume » replays for `mediaID`, "" when it
+    /// has none; nil: nothing replays without asking.
+    private static func rememberedSource(of mediaID: String) -> String? {
+        SourceChoice.remembered(for: mediaID).map { $0.release.quality ?? "" }
     }
 
     /// Saved playback progress worth showing as a bar (not started and
