@@ -683,7 +683,7 @@
 "Profiles.PIN.Add" = "Ajouter un code PIN…";
 "Profiles.PIN.Change" = "Modifier le code PIN…";
 "Profiles.PIN.Remove" = "Supprimer le code PIN";
-"Profiles.PIN.Footer" = "Un code PIN à 4 chiffres est demandé avant d’ouvrir, de modifier ou de supprimer ce profil.";
+"Profiles.PIN.Footer" = "Un code PIN à 4 chiffres est demandé avant d’ouvrir ce profil.";
 "Profiles.PIN.Parent" = "Saisissez le code PIN d’un parent";
 "Profiles.PIN.Enter" = "Saisissez le code PIN de %@";
 "Profiles.PIN.New" = "Choisissez un code PIN à 4 chiffres";
@@ -694,6 +694,8 @@
 "Profiles.PIN.LockedValue" = "Verrouillé";
 "Profiles.ValueFormat" = "%1$@ : %2$@";
 "Profiles.Error.InvalidPIN" = "Un code PIN compte 4 chiffres.";
+"Profiles.Kid.Refused" = "Pas dans ce profil";
+"Profiles.Kid.Refused.Message" = "Ce titre n’est pas classé pour ce profil Enfant.";
 /* 5.4.0 review-fixes-2 */
 /* Settings › Audio / Subtitle Language: the choice that follows the language the profile picks itself (the key never set). */
 "Settings.Language.Automatic" = "Automatique";

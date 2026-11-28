@@ -984,7 +984,7 @@
 "Profiles.PIN.Add" = "إضافة رمز PIN…";
 "Profiles.PIN.Change" = "تغيير رمز PIN…";
 "Profiles.PIN.Remove" = "إزالة رمز PIN";
-"Profiles.PIN.Footer" = "يُطلب رمز PIN من 4 أرقام قبل فتح هذا الملف الشخصي أو تعديله أو حذفه.";
+"Profiles.PIN.Footer" = "يُطلب رمز PIN من 4 أرقام قبل فتح هذا الملف الشخصي.";
 "Profiles.PIN.Parent" = "أدخل رمز PIN لأحد الوالدين";
 "Profiles.PIN.Enter" = "أدخل رمز PIN الخاص بـ %@";
 "Profiles.PIN.New" = "اختر رمز PIN من 4 أرقام";
@@ -995,6 +995,8 @@
 "Profiles.PIN.LockedValue" = "مقفل";
 "Profiles.ValueFormat" = "%1$@: %2$@";
 "Profiles.Error.InvalidPIN" = "يتكون رمز PIN من 4 أرقام.";
+"Profiles.Kid.Refused" = "غير متاح في هذا الملف الشخصي";
+"Profiles.Kid.Refused.Message" = "هذا العنوان غير مصنّف لهذا الملف الشخصي للأطفال.";
 /* 5.4.0 review-fixes-2 */
 /* Settings › Audio / Subtitle Language: the choice that follows the language the profile picks itself (the key never set). */
 "Settings.Language.Automatic" = "تلقائي";

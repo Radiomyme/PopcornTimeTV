@@ -461,6 +461,84 @@ final class ProfilesUITests: XCTestCase {
         XCTAssertEqual(element("Profiles.Editor.Kid").value as? String, "On", "Sam is not shown a kids profile")
     }
 
+    /// The profile in use deleted while the main profile has a PIN: the
+    /// picker stays, Menu does not close it, nothing is marked in use, and
+    /// the main profile asks its PIN — whoever was in Alex never lands in
+    /// Me's profile without it.
+    func testDeletingTheProfileInUseAsksWhoIsWatching() throws {
+        launch(["-PTDebugProfiles", "Alex", "-PTDebugProfilePINs", "Me:2580"])
+        XCTAssertTrue(element("Profiles.Title").waitForExistence(timeout: 20), "« Who's Watching? » never showed")
+        pause(1.5)
+        remote.press(.right)
+        pause(0.8)
+        XCTAssertEqual(focusedIdentifier, "Profiles.Profile.Alex", "the focus is not on Alex")
+        remote.press(.select)
+        XCTAssertTrue(element("Home.Hero").waitForExistence(timeout: 30), "Alex's Home never showed")
+
+        // Settings › Switch Profile › Manage Profiles › Alex › Delete Profile.
+        try openSettingsRow("Settings.Row.switchProfile")
+        remote.press(.select)
+        XCTAssertTrue(element("Profiles.Title").waitForExistence(timeout: 10), "the picker from Settings never showed")
+        pause(1.5)
+        remote.press(.down)
+        pause(0.8)
+        XCTAssertEqual(focusedIdentifier, "Profiles.Manage", "Down did not reach Manage Profiles")
+        remote.press(.select)
+        pause(1)
+        for _ in 0..<4 where focusedIdentifier != "Profiles.Profile.Alex" {
+            remote.press(focusedIdentifier == "Profiles.Manage" ? .up : .right)
+            pause(0.8)
+        }
+        XCTAssertEqual(focusedIdentifier, "Profiles.Profile.Alex", "Alex never got the focus")
+        remote.press(.select)
+        XCTAssertTrue(element("Profiles.Editor.Name").waitForExistence(timeout: 10), "Alex's editor never showed")
+        pause(1)
+        for _ in 0..<10 where focusedIdentifier != "Profiles.Editor.Delete" {
+            remote.press(.down)
+            pause(0.8)
+        }
+        XCTAssertEqual(focusedIdentifier, "Profiles.Editor.Delete", "Delete Profile never got the focus")
+        remote.press(.select)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5), "no confirmation")
+        pause(1)
+        // Cancel, then Delete Profile, side by side.
+        for _ in 0..<3 where focusedElement.label != "Delete Profile" {
+            remote.press(.right)
+            pause(0.8)
+        }
+        XCTAssertEqual(focusedElement.label, "Delete Profile",
+                       "the confirmation's Delete never got the focus: \(app.alerts.firstMatch.debugDescription)")
+        remote.press(.select)
+        XCTAssertTrue(element("Profiles.Editor.Name").waitForNonExistence(timeout: 10), "the editor did not close")
+        pause(1.5)
+
+        // Only Me is left: the picker stays until it is picked with its PIN.
+        XCTAssertFalse(element("Profiles.Profile.Alex").exists, "Alex was not deleted")
+        if element("Profiles.Title").label == "Manage Profiles" {
+            remote.press(.menu)
+            pause(1)
+        }
+        XCTAssertEqual(element("Profiles.Title").label, "Who’s Watching?", "Menu did not leave Manage mode")
+        XCTAssertNotEqual(element("Profiles.Profile.Me").value as? String ?? "", "Current profile, Locked",
+                          "Me is marked in use though no one picked it")
+        remote.press(.menu)
+        pause(1.5)
+        XCTAssertTrue(element("Profiles.Title").exists, "Menu closed the picker: Me opened without its PIN")
+        XCTAssertFalse(element("Home.Hero").exists, "Me's Home showed without its PIN")
+        snap("pin-5-after-delete")
+        for _ in 0..<3 where focusedIdentifier != "Profiles.Profile.Me" {
+            remote.press(.left)
+            pause(0.8)
+        }
+        XCTAssertEqual(focusedIdentifier, "Profiles.Profile.Me", "Me never got the focus")
+        remote.press(.select)
+        XCTAssertTrue(element("Profiles.PIN.Title").waitForExistence(timeout: 10), "Me opened without its PIN")
+        pause(1)
+        typePIN("2580")
+        XCTAssertTrue(element("Profiles.PIN.Title").waitForNonExistence(timeout: 10), "the right PIN does not open Me")
+        XCTAssertTrue(element("Home.Hero").waitForExistence(timeout: 30), "Me's Home never showed")
+    }
+
     /// Types `pin` on the keypad with the remote, from the key in focus.
     private func typePIN(_ pin: String) {
         func place(_ digit: Int) -> (row: Int, column: Int) {

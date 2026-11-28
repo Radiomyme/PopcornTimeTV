@@ -338,11 +338,125 @@ final class KidsProfileTests: CheckedTestCase {
            "no parent's PIN any more: the profile's own")
 
         profiles.activate(parent.id)
-        check(!profiles.activeIsParent, "no PIN: not a parent's")
+        check(!profiles.activeOpenedByParent, "no PIN: not a parent's")
         try profiles.setPIN("2580", for: parent.id)
-        check(profiles.activeIsParent, "with one")
+        check(!profiles.activeOpenedByParent, "a PIN, but the profile was not opened with it")
         profiles.activate(kid.id)
-        check(!profiles.activeIsParent, "a kids profile never is")
+        check(profiles.checkPIN("2580", for: parent.id), "its PIN")
+        profiles.activate(parent.id)
+        check(profiles.activeOpenedByParent, "opened with its PIN")
+        profiles.forgetUnlock()
+        check(!profiles.activeOpenedByParent, "the app put away: whoever comes back is not known")
+        check(profiles.checkPIN("2580", for: parent.id), "its PIN again")
+        profiles.activate(parent.id)
+        check(profiles.activeOpenedByParent, "the profile in use, picked again with its PIN")
+        profiles.activate(kid.id)
+        check(!profiles.activeOpenedByParent, "a kids profile never is")
+        try profiles.setPIN("1111", for: kid.id)
+        check(profiles.checkPIN("1111", for: kid.id), "the child's PIN")
+        profiles.activate(kid.id)
+        check(!profiles.activeOpenedByParent, "a kids profile opened with its PIN is still not a parent's")
+    }
+
+    func testAWrongPINOrAnotherProfilesPINOpensNothing() throws {
+        let profiles = manager(MemoryLibraryStorage())
+        let parent = profiles.profiles[0]
+        let other = try profiles.create(name: "Alex", avatar: 3)
+        try profiles.setPIN("2580", for: parent.id)
+        try profiles.setPIN("1357", for: other.id)
+        profiles.activate(other.id)
+
+        check(!profiles.checkPIN("0000", for: parent.id), "a wrong PIN")
+        profiles.activate(parent.id)
+        check(!profiles.activeOpenedByParent, "a wrong PIN typed: not opened with its PIN")
+
+        profiles.activate(other.id)
+        check(profiles.checkPIN("1357", for: other.id), "another profile's PIN")
+        profiles.activate(parent.id)
+        check(!profiles.activeOpenedByParent, "the PIN typed was another profile's")
+    }
+
+    func testDeletingTheProfileInUseNeverOpensAProtectedMainProfile() throws {
+        let center = NotificationCenter()
+        let profiles = manager(MemoryLibraryStorage(), center: center)
+        let parent = profiles.profiles[0]
+        let guest = try profiles.create(name: "Guest", avatar: 3)
+        let kid = try profiles.create(name: "Sam", avatar: 2, isKid: true)
+        try profiles.setPIN("2580", for: parent.id)
+
+        // A parent opened their profile, then the guest's.
+        check(profiles.checkPIN("2580", for: parent.id), "the parent's PIN")
+        profiles.activate(parent.id)
+        profiles.activate(guest.id)
+        check(!profiles.activeNeedsPick, "the guest's profile was picked")
+
+        // The guest deletes their own profile (no PIN asked: it has none).
+        eq(profiles.editGate(for: profiles.profile(withID: guest.id), unlockedByParent: false), .none, "the guest's: open")
+        try profiles.delete(guest.id)
+        eq(profiles.activeID, parent.id, "the main profile is the active one")
+        check(profiles.activeNeedsPick, "but no one picked it: « Who's Watching? » first")
+        check(!profiles.activeOpenedByParent, "not opened with its PIN")
+        eq(profiles.editGate(for: profiles.profile(withID: kid.id), unlockedByParent: profiles.activeOpenedByParent),
+           .parentPIN, "a kids profile still asks a parent's PIN")
+        eq(profiles.editGate(for: nil, unlockedByParent: profiles.activeOpenedByParent), .parentPIN, "adding too")
+
+        // Picking it again without its PIN does not count.
+        profiles.activate(parent.id)
+        check(profiles.activeNeedsPick, "picked without its PIN: still to pick")
+        check(!profiles.activeOpenedByParent, "still not opened")
+        // With its PIN, it is opened.
+        check(profiles.checkPIN("2580", for: parent.id), "its PIN")
+        profiles.activate(parent.id)
+        check(!profiles.activeNeedsPick, "picked with its PIN")
+        check(profiles.activeOpenedByParent, "opened by the parent")
+
+        // Another profile picked answers too.
+        let guest2 = try profiles.create(name: "Guest 2", avatar: 4)
+        profiles.activate(guest2.id)
+        try profiles.delete(guest2.id)
+        check(profiles.activeNeedsPick, "deleted again")
+        profiles.activate(kid.id)
+        check(!profiles.activeNeedsPick, "the kids profile was picked")
+
+        // A main profile without a PIN is open to anyone: nothing to pick.
+        try profiles.setPIN(nil, for: parent.id)
+        let guest3 = try profiles.create(name: "Guest 3", avatar: 5)
+        profiles.activate(guest3.id)
+        try profiles.delete(guest3.id)
+        check(!profiles.activeNeedsPick, "a main profile without a PIN")
+    }
+
+    func testAParentsPINOpensAnyProtectedProfilesEditorAndGuardsANewPIN() throws {
+        let profiles = manager(MemoryLibraryStorage())
+        let parent = profiles.profiles[0]
+        let guest = try profiles.create(name: "Guest", avatar: 3)
+        let partner = try profiles.create(name: "Alex", avatar: 4)
+
+        // The device's first PIN makes the first parent: nothing asked.
+        eq(profiles.addPINGate(parentCleared: false), .none, "no parent yet: the first PIN is free")
+        try profiles.setPIN("2580", for: parent.id)
+
+        // A PIN on the guest's profile (it has none, so its editor opens
+        // to anyone) now needs a parent's: else a child could lock it for
+        // good and make itself a parent.
+        eq(profiles.editGate(for: profiles.profile(withID: guest.id), unlockedByParent: false), .none, "the guest's: open")
+        eq(profiles.addPINGate(parentCleared: false), .parentPIN, "a new PIN: a parent's first")
+        eq(profiles.addPINGate(parentCleared: true), .none, "a parent's PIN typed, or a parent in use")
+
+        // A parent's PIN opens another adult's protected editor: a
+        // forgotten PIN can be changed.
+        try profiles.setPIN("1357", for: partner.id)
+        eq(profiles.editGate(for: profiles.profile(withID: partner.id), unlockedByParent: false), .ownPIN, "its own PIN…")
+        check(profiles.checkOwnOrParentPIN("1357", for: partner.id), "its own")
+        check(profiles.checkOwnOrParentPIN("2580", for: partner.id), "…or a parent's")
+        check(!profiles.checkOwnOrParentPIN("0000", for: partner.id), "nothing else")
+        // Each adult with a PIN is a parent: the partner's PIN opens the
+        // main profile's editor too.
+        check(profiles.checkOwnOrParentPIN("1357", for: parent.id), "another parent's")
+        // A kids profile's PIN is no parent's.
+        let kid = try profiles.create(name: "Sam", avatar: 2, isKid: true)
+        try profiles.setPIN("1111", for: kid.id)
+        check(!profiles.checkOwnOrParentPIN("1111", for: partner.id), "the child's PIN opens no adult's editor")
     }
 
     // MARK: - Links

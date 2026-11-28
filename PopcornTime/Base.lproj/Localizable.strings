@@ -683,7 +683,7 @@
 "Profiles.PIN.Add" = "Add PIN…";
 "Profiles.PIN.Change" = "Change PIN…";
 "Profiles.PIN.Remove" = "Remove PIN";
-"Profiles.PIN.Footer" = "A 4-digit PIN is asked before this profile is opened, edited or deleted.";
+"Profiles.PIN.Footer" = "A 4-digit PIN is asked before this profile is opened.";
 "Profiles.PIN.Parent" = "Enter a Parent’s PIN";
 "Profiles.PIN.Enter" = "Enter %@’s PIN";
 "Profiles.PIN.New" = "Choose a 4-digit PIN";
@@ -694,6 +694,8 @@
 "Profiles.PIN.LockedValue" = "Locked";
 "Profiles.ValueFormat" = "%1$@: %2$@";
 "Profiles.Error.InvalidPIN" = "A PIN is 4 digits.";
+"Profiles.Kid.Refused" = "Not in This Profile";
+"Profiles.Kid.Refused.Message" = "This title isn’t rated for this Kids profile.";
 /* 5.4.0 review-fixes-2 */
 /* Settings › Audio / Subtitle Language: the choice that follows the language the profile picks itself (the key never set). */
 "Settings.Language.Automatic" = "Automatic";

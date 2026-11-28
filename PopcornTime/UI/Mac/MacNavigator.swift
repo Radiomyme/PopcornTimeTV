@@ -92,6 +92,8 @@ final class MacNavigator: ObservableObject {
     @Published var path = NavigationPath()
     /// A title link a kids profile was found allowed to open, while it is.
     private var allowedLink = false
+    /// A title link the kids profile may not open: said (`MacRootView`).
+    @Published var refusedLink = false
     /// Bumped by `focusSearch()`: the Search page focuses its field.
     @Published private(set) var searchFocusRequest = 0
     /// « Who's Watching? » as a sheet on this window (Popcorn Time ›
@@ -263,7 +265,12 @@ final class MacNavigator: ObservableObject {
                 ContentRestriction.allowsOpening(id) { [weak self] allowed in
                     // Main queue.
                     MainActor.assumeIsolated {
-                        guard allowed, let self else { return print("[AppLink] \(id) not opened: not rated for this kids profile") }
+                        guard let self else { return }
+                        guard allowed else {
+                            print("[AppLink] \(id) not opened: not rated for this kids profile")
+                            self.refusedLink = true
+                            return
+                        }
                         self.allowedLink = true
                         defer { self.allowedLink = false }
                         self.open(url: url)

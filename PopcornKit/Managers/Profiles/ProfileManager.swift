@@ -240,6 +240,16 @@ public final class ProfileManager {
     private let lock = NSLock()
     private var list: [Profile]
     private var activeProfileID: String
+    /// The profile whose PIN was last typed right (`checkPIN`): the next
+    /// activation of that profile counts as opened with it.
+    private var verifiedID: String?
+    /// The active profile was opened with its PIN, and the app has not
+    /// been put away since (`forgetUnlock`).
+    private var activeUnlocked = false
+    /// The active profile became active without anyone picking it (the
+    /// one in use was deleted) and it has a PIN: « Who's Watching? » must
+    /// be answered before it is shown.
+    private var activeNeedsPickFlag = false
 
     /// Reads the profiles; the first time (no list stored), makes the
     /// primary profile from the data already there and stores it.
@@ -449,16 +459,26 @@ public final class ProfileManager {
         lock.lock()
         guard let index = list.firstIndex(where: { $0.id == id }) else { lock.unlock(); throw ProfileError.unknownProfile }
         list[index].pinHash = pin.map { ProfilePIN.hash($0, profileID: id) }
+        if pin == nil && id == activeProfileID { activeNeedsPickFlag = false }
         save()
         lock.unlock()
         post(.profilesDidChange)
     }
 
     /// Whether `pin` opens the profile: true for a profile without a PIN.
+    /// The right PIN of a protected profile is remembered until the next
+    /// activation: that profile, activated then, counts as opened with its
+    /// PIN (`activeOpenedByParent`).
     public func checkPIN(_ pin: String, for id: String) -> Bool {
         guard let profile = profile(withID: id) else { return false }
         guard let hash = profile.pinHash else { return true }
-        return ProfilePIN.matches(pin, hash: hash, profileID: id)
+        let matches = ProfilePIN.matches(pin, hash: hash, profileID: id)
+        if matches {
+            lock.lock()
+            verifiedID = id
+            lock.unlock()
+        }
+        return matches
     }
 
     // MARK: Parents
@@ -481,16 +501,23 @@ public final class ProfileManager {
     public enum EditGate: Equatable, Sendable {
         /// Nothing.
         case none
-        /// The profile's own PIN.
+        /// The profile's own PIN, or a parent's (`checkOwnOrParentPIN`): a
+        /// parent can still edit, and so clear, a PIN someone forgot.
         case ownPIN
         /// A parent's PIN (`parentProfiles`).
         case parentPIN
     }
 
+    /// Whether `pin` is the profile's own PIN or one of the parents'.
+    public func checkOwnOrParentPIN(_ pin: String, for id: String) -> Bool {
+        return checkPIN(pin, for: id) || checkParentPIN(pin)
+    }
+
     /// What must be typed before `profile` is edited (or deleted), or a new
     /// profile added (`profile` nil). `unlockedByParent`: a parent's
     /// profile is in use and was opened with its PIN (Settings, not the
-    /// launch's question) — a kids profile then opens without one more.
+    /// launch's question; `activeOpenedByParent`) — a kids profile then
+    /// opens without one more.
     public func editGate(for profile: Profile?, unlockedByParent: Bool) -> EditGate {
         let parentsExist = !parentProfiles.isEmpty
         guard let profile else { return parentsExist && !unlockedByParent ? .parentPIN : .none }
@@ -501,16 +528,56 @@ public final class ProfileManager {
         return profile.hasPIN ? .ownPIN : .none
     }
 
-    /// Whether the profile in use is a parent's: then a picker opened from
-    /// inside the app (Settings, the Mac's pane once the launch's question
-    /// was answered) needs no parent's PIN again.
-    public var activeIsParent: Bool {
+    /// What must be typed before a profile without a PIN is given one, in
+    /// its editor. Once there are parents, a parent's PIN — unless one was
+    /// typed to open the editor, or a parent is in use (`parentCleared`):
+    /// else whoever uses a profile without a PIN could lock it for good,
+    /// and their PIN would then count as a parent's. The first PIN of the
+    /// device asks nothing: it makes the first parent.
+    public func addPINGate(parentCleared: Bool) -> EditGate {
+        return parentProfiles.isEmpty || parentCleared ? .none : .parentPIN
+    }
+
+    /// Whether the profile in use is a parent's and was opened with its
+    /// PIN in this run, since the app was last put away
+    /// (`forgetUnlock`): then a picker opened from inside the app
+    /// (Settings, the Mac's pane once the launch's question was answered)
+    /// needs no parent's PIN again. Not after the profile in use was
+    /// deleted: the profile shown then was opened by no one.
+    public var activeOpenedByParent: Bool {
         let active = self.active
-        return !active.isKid && active.hasPIN
+        lock.lock(); defer { lock.unlock() }
+        return !active.isKid && active.hasPIN && activeUnlocked
+    }
+
+    /// The active profile became active because the one in use was
+    /// deleted, and it has a PIN: « Who's Watching? » must be answered
+    /// (its PIN typed, or another profile picked) before it is shown.
+    public var activeNeedsPick: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return activeNeedsPickFlag
+    }
+
+    /// The app was put away (the Apple TV's or the iPhone's Home): whoever
+    /// comes back is not known to be the parent who opened the profile —
+    /// Manage Profiles asks a parent's PIN again.
+    public func forgetUnlock() {
+        lock.lock()
+        activeUnlocked = false
+        verifiedID = nil
+        lock.unlock()
+    }
+
+    /// `forgetUnlock` at each of these notifications (the app put away).
+    public func forgetsUnlock(on names: [Notification.Name], center: NotificationCenter = .default) {
+        for name in names {
+            _ = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.forgetUnlock() }
+        }
     }
 
     /// Deletes a profile and every piece of its data. Deleting the active
-    /// profile makes the primary one active.
+    /// profile makes the primary one active — not opened: when it has a
+    /// PIN, `activeNeedsPick` asks « Who's Watching? » first.
     public func delete(_ id: String) throws {
         lock.lock()
         guard id != Profile.primaryID else { lock.unlock(); throw ProfileError.cannotDeletePrimary }
@@ -520,6 +587,9 @@ public final class ProfileManager {
         if wasActive {
             activeProfileID = Profile.primaryID
             storage.set(activeProfileID, forKey: ProfileManager.activeKey)
+            activeUnlocked = false
+            verifiedID = nil
+            activeNeedsPickFlag = list.first { $0.isPrimary }?.hasPIN ?? false
         }
         save()
         let prefix = ProfileManager.prefix(of: id)
@@ -535,12 +605,22 @@ public final class ProfileManager {
     }
 
     /// Makes a profile the active one. False when it does not exist; true
-    /// (and nothing posted) when it already is.
+    /// (and nothing posted) when it already is. It counts as opened with
+    /// its PIN when that PIN was the last one typed right (`checkPIN`).
     @discardableResult
     public func activate(_ id: String) -> Bool {
         lock.lock()
-        guard list.contains(where: { $0.id == id }) else { lock.unlock(); return false }
+        guard let profile = list.first(where: { $0.id == id }) else { lock.unlock(); return false }
         let changed = activeProfileID != id
+        let opened = verifiedID == id
+        if changed {
+            activeUnlocked = opened
+        } else if opened {
+            activeUnlocked = true
+        }
+        // Picked: with its PIN, or a profile without one, or another one.
+        if changed || opened || !profile.hasPIN { activeNeedsPickFlag = false }
+        verifiedID = nil
         activeProfileID = id
         storage.set(id, forKey: ProfileManager.activeKey)
         lock.unlock()

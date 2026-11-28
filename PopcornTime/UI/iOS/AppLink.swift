@@ -183,6 +183,12 @@ final class ProfileLaunchQuestion: ObservableObject {
         isAsking = false
     }
 
+    /// Asked again: the profile in use was deleted for a main profile
+    /// that has a PIN (`ProfileManager.activeNeedsPick`).
+    func ask() {
+        isAsking = true
+    }
+
     func pickerOpened() { isPickerUp = true }
     func pickerClosed() { isPickerUp = false }
 
