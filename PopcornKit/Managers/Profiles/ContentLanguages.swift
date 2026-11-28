@@ -27,9 +27,10 @@ import Foundation
 public enum ContentType: String, CaseIterable, Codable, Sendable {
     /// Live action: everything that is not animation (« Films et séries »).
     case movie
-    /// Animation not from Japan (« Dessins animés »).
+    /// Animation not in Japanese (« Dessins animés »), Japanese
+    /// co-productions in another language included.
     case cartoon
-    /// Japanese animation (« Animés »).
+    /// Japanese animation: its original language is Japanese (« Animés »).
     case anime
 
     /// The key of its name in Localizable.strings.
@@ -290,7 +291,8 @@ public struct TitleOrigin: Codable, Equatable, Sendable {
     public var originalLanguage: String?
     public var languageSource: Source?
     /// ISO 3166 code of the FIRST country listed (the main production
-    /// country: Frozen is "United States, Japan").
+    /// country: Frozen is "United States, Japan"). It decides anime only
+    /// when no source gave `originalLanguage`.
     public var firstCountry: String?
     /// When it was last noted (seconds since 1970; the store's eviction).
     public var updated: TimeInterval
@@ -366,9 +368,13 @@ public extension TitleOrigin {
     }
 
     /// From a TVMaze show object: `type` "Animation" or the genre "Anime"
-    /// say animation, `language` is a name ("Japanese"). A record built from
-    /// Cinemeta's meta (`TVMazeShowDirectory.record(fromCinemeta:)`, no
-    /// `id`) has Cinemeta's genres and country instead.
+    /// say animation, `language` is a name ("Japanese"). TVMaze lists some
+    /// anime by their English dub (Digimon: "English", "Anime", Fuji TV):
+    /// the genre "Anime" with a Japanese channel means Japanese. "Anime"
+    /// alone does not (RWBY, American, is tagged "Anime" on Crunchyroll).
+    /// A record built from Cinemeta's meta
+    /// (`TVMazeShowDirectory.record(fromCinemeta:)`, no `id`) has Cinemeta's
+    /// genres and country instead.
     init?(tvmaze show: [String: Any], now: Date = Date()) {
         self.init(updated: now.timeIntervalSince1970)
         let genres = show["genres"] as? [String] ?? []
@@ -380,6 +386,16 @@ public extension TitleOrigin {
             }
             if let code = ContentClassifier.languageCode(ofEnglishName: show["language"] as? String) {
                 originalLanguage = code
+                languageSource = .tvmaze
+            }
+            let channelCountry = ["network", "webChannel"].lazy
+                .compactMap { ((show[$0] as? [String: Any])?["country"] as? [String: Any])?["code"] as? String }
+                .first?.uppercased()
+            let tagged = genres.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == "anime" }
+            if tagged, channelCountry == "JP", originalLanguage != "ja" {
+                isAnimation = true
+                animationSource = .tvmaze
+                originalLanguage = "ja"
                 languageSource = .tvmaze
             }
         } else {
@@ -425,9 +441,14 @@ public enum ContentClassifier {
         }
     }
 
-    /// The type: animation and Japanese (by its original language or its
-    /// first country) → anime; animation otherwise, origin unknown included
-    /// → cartoon; not animation or no genre information → movie.
+    /// The type: animation whose original language is Japanese → anime;
+    /// animation otherwise, origin unknown included → cartoon; not animation
+    /// or no genre information → movie. A source's original language always
+    /// decides: an American film co-produced with Japan is a cartoon even
+    /// when Cinemeta lists Japan first (The Super Mario Galaxy Movie, "Japan,
+    /// United States", English). Only when no source gave the language does
+    /// the first country stand in: Japan first or alone → anime, Japan after
+    /// another country → cartoon (Frozen, "United States, Japan").
     /// `fallbackGenres`: the model's genres, read only while the store has
     /// no record of the title at all. A record without genres (YTS's
     /// language alone) means the model's genres may be YTS's own, which tag
@@ -451,8 +472,17 @@ public enum ContentClassifier {
         var why = ["Animation (\(source.label))"]
         if let language = origin?.originalLanguage { why.append("\(language) (\(origin?.languageSource?.label ?? "?"))") }
         if let country = origin?.firstCountry { why.append("first country \(country)") }
-        let japanese = origin?.originalLanguage == "ja" || origin?.firstCountry == "JP"
-        if origin?.originalLanguage == nil && origin?.firstCountry == nil { why.append("origin unknown") }
+        let japanese: Bool
+        if let language = origin?.originalLanguage {
+            japanese = language == "ja"
+            if origin?.firstCountry != nil { why.append("language decides") }
+        } else if let country = origin?.firstCountry {
+            japanese = country == "JP"
+            why.append("no language: country decides")
+        } else {
+            japanese = false
+            why.append("origin unknown")
+        }
         return (japanese ? .anime : .cartoon, why.joined(separator: " · "))
     }
 
@@ -490,15 +520,32 @@ public enum ContentClassifier {
 
     /// A source's language code, normalized: TMDB's "xx" (no language) →
     /// nil, "cn" (Cantonese) → "zh", "sh" → "sr", the deprecated codes, and
-    /// Norwegian Bokmål / Nynorsk → "no" (the pickers' code).
+    /// Norwegian Bokmål / Nynorsk → "no" (the pickers' code). A 3-letter
+    /// code with a 2-letter one becomes it (YTS sometimes gives "jpn" or
+    /// "eng"); one without ("yue", "fil") stays.
     public static func normalizedLanguageCode(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespaces).lowercased(), !raw.isEmpty else { return nil }
-        let primary = String(raw.prefix { $0 != "-" && $0 != "_" })
+        var primary = String(raw.prefix { $0 != "-" && $0 != "_" })
         guard (2...3).contains(primary.count), primary.allSatisfy({ ("a"..."z").contains($0) }) else { return nil }
-        if ["xx", "und", "zxx", "mul"].contains(primary) { return nil }
+        if ["xx", "und", "zxx", "mul", "mis"].contains(primary) { return nil }
+        if primary.count == 3 {
+            if let short = bibliographicCodes[primary] {
+                primary = short
+            } else if let short = Locale.LanguageCode(primary).identifier(.alpha2), short.count == 2 {
+                primary = short
+            }
+        }
         let aliases = ["cn": "zh", "sh": "sr", "iw": "he", "in": "id", "ji": "yi", "mo": "ro", "nb": "no", "nn": "no"]
         return aliases[primary] ?? primary
     }
+
+    /// ISO 639-2's bibliographic codes, which Foundation does not map
+    /// ("fre"; it maps the terminology ones, "fra"), and Tagalog.
+    private static let bibliographicCodes: [String: String] = [
+        "alb": "sq", "arm": "hy", "baq": "eu", "bur": "my", "chi": "zh", "cze": "cs", "dut": "nl",
+        "fre": "fr", "geo": "ka", "ger": "de", "gre": "el", "ice": "is", "mac": "mk", "mao": "mi",
+        "may": "ms", "per": "fa", "rum": "ro", "slo": "sk", "tib": "bo", "wel": "cy", "tgl": "tl",
+    ]
 
     /// "Japanese" → "ja" (TVMaze's names).
     public static func languageCode(ofEnglishName name: String?) -> String? {
@@ -632,7 +679,11 @@ public final class TitleOriginStore {
         guard !loaded else { return }
         loaded = true
         guard let url = fileURL, let data = try? Data(contentsOf: url),
-              let stored = try? JSONDecoder().decode([String: TitleOrigin].self, from: data) else { return }
+              var stored = try? JSONDecoder().decode([String: TitleOrigin].self, from: data) else { return }
+        // Codes noted before 3-letter codes were shortened ("jpn" → "ja").
+        for (id, origin) in stored where origin.originalLanguage != nil {
+            stored[id]?.originalLanguage = ContentClassifier.normalizedLanguageCode(origin.originalLanguage)
+        }
         origins = stored.merging(origins) { stored, noted in stored.merged(with: noted) }
     }
 

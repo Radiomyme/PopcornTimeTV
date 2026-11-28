@@ -126,14 +126,14 @@ final class ContentLanguagesTests: CheckedTestCase {
     // MARK: - Classification
 
     func testClassificationOfSampleTitles() {
-        // Anime films: Animation + Japan (Cinemeta) and/or ja (YTS).
+        // Anime films: Animation + ja (YTS), or Japan first when no source gives the language.
         let spiritedAway = origin(TitleOrigin(cinemeta: cinemeta(["Animation", "Adventure", "Family"], "Japan")),
                                   TitleOrigin(yts: yts("ja", genres: ["Animation", "Fantasy"])))
         eq(ContentClassifier.classify(spiritedAway), .anime, "Spirited Away is anime")
         eq(ContentClassifier.originalLanguage(of: spiritedAway)?.code, "ja", "Spirited Away VO is Japanese")
         eq(ContentClassifier.originalLanguage(of: spiritedAway)?.source, .yts, "from YTS")
 
-        // A US film co-produced in Japan: the FIRST country counts.
+        // A US film co-produced in Japan: English, a cartoon.
         let frozen = origin(TitleOrigin(cinemeta: cinemeta(["Animation", "Adventure", "Comedy"], "United States, Japan")),
                             TitleOrigin(yts: yts("en", genres: ["Animation"])))
         eq(ContentClassifier.classify(frozen), .cartoon, "Frozen is a cartoon")
@@ -232,7 +232,109 @@ final class ContentLanguagesTests: CheckedTestCase {
         eq(ContentClassifier.originalLanguage(of: ameliOrigin)?.code, "fr", "Amélie VO is French")
 
         let why = ContentClassifier.classification(spiritedAway).why
-        eq(why, "Animation (Cinemeta) · ja (YTS) · first country JP", "the log says why")
+        eq(why, "Animation (Cinemeta) · ja (YTS) · first country JP · language decides", "the log says why")
+    }
+
+    /// Anime = animation whose original language is Japanese. The country stands in only when no
+    /// source gave the language, and then only Japan first or alone. Recorded answers of
+    /// 2026-11-28 (Cinemeta, YTS movie_details, TVMaze lookup), each title in both arrival orders.
+    func testRecordedOriginsOfAnimeAndCartoons() throws {
+        let root = try XCTUnwrap((try? JSONSerialization.jsonObject(
+            with: Fixtures.data("Languages/title_origins_20261128.json"))) as? [String: Any])
+        let titles = (root["titles"] as? [[String: Any]]) ?? []
+        check(titles.count >= 21, "the recorded titles")
+        var byID: [String: [String: Any]] = [:]
+        for title in titles {
+            let id = title["imdb"] as? String ?? "?"
+            let name = title["name"] as? String ?? id
+            byID[id] = title
+            let expected = ContentType(rawValue: title["expected"] as? String ?? "")
+            let parts: [TitleOrigin?] = [
+                (title["cinemeta"] as? [String: Any]).flatMap { TitleOrigin(cinemeta: $0) },
+                (title["yts"] as? [String: Any]).flatMap { TitleOrigin(yts: $0) },
+                // As the directory stores it.
+                (title["tvmaze"] as? [String: Any]).flatMap { TitleOrigin(tvmaze: TVMazeShowDirectory.trimmed($0)) },
+            ]
+            for (order, sequence) in [("in order", parts), ("reversed", parts.reversed())] {
+                let store = TitleOriginStore(fileURL: nil)
+                for part in sequence { store.note(part, for: id) }
+                let known = store.origin(for: id)
+                eq(ContentClassifier.classify(known), expected, "\(name) (\(order))")
+                if expected == .anime {
+                    eq(ContentClassifier.originalLanguage(of: known)?.code, "ja", "\(name): VO is Japanese")
+                }
+            }
+        }
+
+        func recorded(_ id: String, _ sources: String...) -> TitleOrigin? {
+            let title = byID[id] ?? [:]
+            let store = TitleOriginStore(fileURL: nil)
+            if sources.contains("cinemeta") { store.note((title["cinemeta"] as? [String: Any]).flatMap { TitleOrigin(cinemeta: $0) }, for: id) }
+            if sources.contains("yts") { store.note((title["yts"] as? [String: Any]).flatMap { TitleOrigin(yts: $0) }, for: id) }
+            return store.origin(for: id)
+        }
+
+        // The device's case: Cinemeta lists Japan first, YTS says English → a cartoon, English VO.
+        let galaxy = recorded("tt28650488", "cinemeta", "yts")
+        eq(galaxy?.firstCountry, "JP", "Cinemeta lists Japan first for Mario Galaxy")
+        eq(ContentClassifier.classify(galaxy), .cartoon, "Mario Galaxy is a cartoon")
+        eq(ContentClassifier.originalLanguage(of: galaxy)?.code, "en", "Mario Galaxy VO is English")
+        eq(ContentClassifier.classification(galaxy).why,
+           "Animation (Cinemeta) · en (YTS) · first country JP · language decides", "the log says the language decided")
+        let plan = TitleLanguagePlan(imdbID: "tt28650488",
+                                     choices: ContentLanguageChoices(debugString: "anime=original/fr;cartoon=fr/off"), origin: galaxy)
+        eq(plan.type, .cartoon, "the profile's cartoon choice applies")
+        eq(plan.audio, "fr", "cartoon audio")
+        eq(plan.subtitles, .off, "cartoon subtitles")
+
+        // No language from any source: the first country stands in.
+        eq(ContentClassifier.classify(recorded("tt0245429", "cinemeta")), .anime, "Spirited Away, Japan first, no language: anime")
+        eq(ContentClassifier.classify(recorded("tt5311514", "cinemeta")), .anime, "Your Name, Japan alone: anime")
+        eq(ContentClassifier.classify(recorded("tt2294629", "cinemeta")), .cartoon, "Frozen, United States first: cartoon")
+        eq(ContentClassifier.classify(recorded("tt6718170", "cinemeta")), .cartoon, "Mario Bros., United States first: cartoon")
+        eq(ContentClassifier.classify(recorded("tt3666024", "cinemeta")), .cartoon, "The Red Turtle, France first: cartoon")
+        eq(ContentClassifier.classify(recorded("tt1920885", "cinemeta")), .cartoon, "Big Fish & Begonia, China: cartoon")
+        eq(ContentClassifier.classification(recorded("tt0245429", "cinemeta")).why,
+           "Animation (Cinemeta) · first country JP · no language: country decides", "the log says the country decided")
+        // Live action from Japan stays live action, whatever its language.
+        eq(ContentClassifier.classify(recorded("tt23289160", "cinemeta")), .movie, "Godzilla Minus One, Cinemeta alone")
+        eq(ContentClassifier.classify(recorded("tt23289160", "yts")), .movie, "Godzilla Minus One, YTS alone")
+
+        // A language from a source always beats the country, both ways.
+        let usFirstJapanese = TitleOriginStore(fileURL: nil)
+        usFirstJapanese.note(TitleOrigin(cinemeta: cinemeta(["Animation"], "United States, Japan")), for: "tt2")
+        usFirstJapanese.note(TitleOrigin(tmdb: ["original_language": "ja"]), for: "tt2")
+        eq(ContentClassifier.classify(usFirstJapanese.origin(for: "tt2")), .anime, "Japanese VO with the US listed first: anime")
+
+        // YTS's 3-letter "jpn" is Japanese: anime even with Cinemeta's "Japan, United States".
+        let sailorMoon = recorded("tt19861160", "yts")
+        eq(sailorMoon?.originalLanguage, "ja", "YTS's jpn is ja")
+        eq(sailorMoon?.isAnimation, true, "YTS's Animation with jpn counts")
+        eq(ContentClassifier.classify(recorded("tt19861160", "cinemeta", "yts")), .anime, "Sailor Moon Cosmos is anime")
+        eq(TitleOrigin(yts: yts("eng", genres: ["Animation"]))?.originalLanguage, "en", "YTS's eng is en")
+
+        // TVMaze lists Digimon by its English dub; "Anime" on a Japanese channel says Japanese.
+        let digimon = try XCTUnwrap(byID["tt0210418"]?["tvmaze"] as? [String: Any])
+        eq(TitleOrigin(tvmaze: digimon)?.originalLanguage, "ja", "Digimon's VO is Japanese")
+        eq(TitleOrigin(tvmaze: TVMazeShowDirectory.trimmed(digimon))?.originalLanguage, "ja", "the stored record keeps the channel's country")
+        var noCountry = digimon
+        noCountry["network"] = ["name": "Fuji TV"]
+        eq(TitleOrigin(tvmaze: noCountry)?.originalLanguage, "en", "without the channel's country, TVMaze's language")
+        // "Anime" alone is not Japanese: RWBY is American (Crunchyroll, no country).
+        let rwby = try XCTUnwrap(byID["tt3066242"]?["tvmaze"] as? [String: Any])
+        eq(TitleOrigin(tvmaze: rwby)?.originalLanguage, "en", "RWBY's VO is English")
+    }
+
+    /// A store written before 3-letter codes were shortened reads them as 2-letter ones.
+    func testStoredThreeLetterCodesAreShortened() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("origins-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let old = ["tt19861160": TitleOrigin(isAnimation: true, animationSource: .cinemeta,
+                                             originalLanguage: "jpn", languageSource: .yts, firstCountry: "JP", updated: 1)]
+        try JSONEncoder().encode(old).write(to: url)
+        let store = TitleOriginStore(fileURL: url)
+        eq(store.origin(for: "tt19861160")?.originalLanguage, "ja", "jpn read as ja")
+        eq(ContentClassifier.classify(store.origin(for: "tt19861160")), .anime, "still anime")
     }
 
     func testLanguageAndCountryCodes() {
@@ -241,6 +343,15 @@ final class ContentLanguagesTests: CheckedTestCase {
         eq(ContentClassifier.normalizedLanguageCode("sh"), "sr", "Serbo-Croatian")
         eq(ContentClassifier.normalizedLanguageCode("nb"), "no", "Bokmål is the pickers' Norwegian")
         eq(ContentClassifier.normalizedLanguageCode("pt-BR"), "pt", "a region dropped")
+        eq(ContentClassifier.normalizedLanguageCode("jpn"), "ja", "YTS's jpn")
+        eq(ContentClassifier.normalizedLanguageCode("ENG"), "en", "YTS's eng")
+        eq(ContentClassifier.normalizedLanguageCode("fra"), "fr", "ISO 639-2 terminology code")
+        eq(ContentClassifier.normalizedLanguageCode("fre"), "fr", "ISO 639-2 bibliographic code")
+        eq(ContentClassifier.normalizedLanguageCode("ger"), "de", "ISO 639-2 bibliographic code")
+        eq(ContentClassifier.normalizedLanguageCode("nob"), "no", "Bokmål's 3-letter code")
+        eq(ContentClassifier.normalizedLanguageCode("tgl"), "tl", "Tagalog")
+        eq(ContentClassifier.normalizedLanguageCode("yue"), "yue", "no 2-letter code: kept")
+        eq(ContentClassifier.normalizedLanguageCode("mul"), nil, "several languages")
         eq(ContentClassifier.normalizedLanguageCode(""), nil, "empty")
         eq(ContentClassifier.languageCode(ofEnglishName: "Japanese"), "ja", "TVMaze's Japanese")
         eq(ContentClassifier.languageCode(ofEnglishName: "Norwegian"), "no", "TVMaze's Norwegian")

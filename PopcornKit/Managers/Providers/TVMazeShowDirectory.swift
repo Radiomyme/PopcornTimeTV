@@ -357,9 +357,13 @@ final class TVMazeShowDirectory {
 
     static func trimmed(_ show: [String: Any]) -> [String: Any] {
         var record = show.filter { keptFields.contains($0.key) && !($0.value is NSNull) }
-        // Only the names of the network and the streaming service are read.
+        // Only the names of the network and the streaming service are read,
+        // and their country (a Japanese channel tells an anime, « Vos langues »).
         for key in ["network", "webChannel"] {
-            if let name = (record[key] as? [String: Any])?["name"] as? String { record[key] = ["name": name] } else { record[key] = nil }
+            guard let channel = record[key] as? [String: Any], let name = channel["name"] as? String else { record[key] = nil; continue }
+            var kept: [String: Any] = ["name": name]
+            if let code = (channel["country"] as? [String: Any])?["code"] as? String { kept["country"] = ["code": code] }
+            record[key] = kept
         }
         return record
     }

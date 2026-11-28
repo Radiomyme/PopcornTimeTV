@@ -1,0 +1,579 @@
+{
+ "recorded": "2026-11-28",
+ "sources": "v3-cinemeta.strem.io /meta, YTS movie_details and list_movies, api.tvmaze.com /lookup/shows; trimmed to the fields read",
+ "titles": [
+  {
+   "imdb": "tt28650488",
+   "kind": "movie",
+   "name": "The Super Mario Galaxy Movie",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Comedy"
+    ],
+    "country": "Japan, United States"
+   },
+   "yts": {
+    "id": 76109,
+    "imdb_code": "tt28650488",
+    "language": "en",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Comedy",
+     "Family",
+     "Fantasy"
+    ]
+   }
+  },
+  {
+   "imdb": "tt6718170",
+   "kind": "movie",
+   "name": "The Super Mario Bros. Movie",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Comedy"
+    ],
+    "country": "United States, Japan, France"
+   },
+   "yts": {
+    "id": 51018,
+    "imdb_code": "tt6718170",
+    "language": "en",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Comedy",
+     "Family",
+     "Fantasy"
+    ]
+   }
+  },
+  {
+   "imdb": "tt0245429",
+   "kind": "movie",
+   "name": "Spirited Away",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Family"
+    ],
+    "country": "Japan, United States"
+   },
+   "yts": {
+    "id": 7667,
+    "imdb_code": "tt0245429",
+    "language": "ja",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Family",
+     "Fantasy",
+     "Mystery"
+    ]
+   }
+  },
+  {
+   "imdb": "tt5311514",
+   "kind": "movie",
+   "name": "Your Name.",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Drama",
+     "Fantasy"
+    ],
+    "country": "Japan"
+   },
+   "yts": {
+    "id": 7121,
+    "imdb_code": "tt5311514",
+    "language": "ja",
+    "genres": [
+     "Action",
+     "Animation",
+     "Drama",
+     "Fantasy",
+     "Romance"
+    ]
+   }
+  },
+  {
+   "imdb": "tt2294629",
+   "kind": "movie",
+   "name": "Frozen",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Comedy"
+    ],
+    "country": "United States, Japan"
+   },
+   "yts": {
+    "id": 1260,
+    "imdb_code": "tt2294629",
+    "language": "en",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Comedy",
+     "Family",
+     "Fantasy",
+     "Musical"
+    ]
+   }
+  },
+  {
+   "imdb": "tt1920885",
+   "kind": "movie",
+   "name": "Big Fish & Begonia",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Drama"
+    ],
+    "country": "China"
+   },
+   "yts": {
+    "id": 8380,
+    "imdb_code": "tt1920885",
+    "language": "zh",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Drama",
+     "Family",
+     "Fantasy",
+     "Romance"
+    ]
+   }
+  },
+  {
+   "imdb": "tt10627720",
+   "kind": "movie",
+   "name": "Ne Zha",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Action",
+     "Adventure"
+    ],
+    "country": "China"
+   },
+   "yts": {
+    "id": 15592,
+    "imdb_code": "tt10627720",
+    "language": "zh",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Family",
+     "Fantasy",
+     "Thriller"
+    ]
+   }
+  },
+  {
+   "imdb": "tt5884052",
+   "kind": "movie",
+   "name": "Pokémon: Detective Pikachu",
+   "expected": "movie",
+   "cinemeta": {
+    "genres": [
+     "Adventure",
+     "Comedy",
+     "Family"
+    ],
+    "country": "United Kingdom, Canada, Japan, United States"
+   },
+   "yts": {
+    "id": 12978,
+    "imdb_code": "tt5884052",
+    "language": "en",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Comedy",
+     "Family",
+     "Mystery",
+     "Sci-Fi"
+    ]
+   }
+  },
+  {
+   "imdb": "tt0079833",
+   "kind": "movie",
+   "name": "Lupin III: The Castle of Cagliostro",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Comedy"
+    ],
+    "country": "Japan"
+   },
+   "yts": {
+    "id": 11597,
+    "imdb_code": "tt0079833",
+    "language": "ja",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Comedy",
+     "Family",
+     "Fantasy"
+    ]
+   }
+  },
+  {
+   "imdb": "tt10621032",
+   "kind": "movie",
+   "name": "Lupin III: The First",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Action",
+     "Adventure"
+    ],
+    "country": "Japan"
+   },
+   "yts": {
+    "id": 18887,
+    "imdb_code": "tt10621032",
+    "language": "ja",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Comedy",
+     "Crime",
+     "Family",
+     "Mystery"
+    ]
+   }
+  },
+  {
+   "imdb": "tt0876563",
+   "kind": "movie",
+   "name": "Ponyo",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Comedy"
+    ],
+    "country": "Japan"
+   },
+   "yts": {
+    "id": 11236,
+    "imdb_code": "tt0876563",
+    "language": "ja",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Comedy",
+     "Family",
+     "Fantasy"
+    ]
+   }
+  },
+  {
+   "imdb": "tt6587046",
+   "kind": "movie",
+   "name": "The Boy and the Heron",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Drama"
+    ],
+    "country": "Japan"
+   },
+   "yts": {
+    "id": 62421,
+    "imdb_code": "tt6587046",
+    "language": "ja",
+    "genres": [
+     "Adventure",
+     "Animation",
+     "Drama",
+     "Family",
+     "Fantasy"
+    ]
+   }
+  },
+  {
+   "imdb": "tt3666024",
+   "kind": "movie",
+   "name": "The Red Turtle",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Drama",
+     "Family"
+    ],
+    "country": "France, Belgium, Japan, United States"
+   },
+   "yts": {
+    "id": 7128,
+    "imdb_code": "tt3666024",
+    "language": "fr",
+    "genres": [
+     "Action",
+     "Animation",
+     "Drama",
+     "Family",
+     "Fantasy",
+     "Romance"
+    ]
+   }
+  },
+  {
+   "imdb": "tt23289160",
+   "kind": "movie",
+   "name": "Godzilla Minus One",
+   "expected": "movie",
+   "cinemeta": {
+    "genres": [
+     "Action",
+     "Adventure",
+     "Drama"
+    ],
+    "country": "Japan"
+   },
+   "yts": {
+    "id": 61404,
+    "imdb_code": "tt23289160",
+    "language": "ja",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Drama",
+     "Horror",
+     "Sci-Fi"
+    ]
+   }
+  },
+  {
+   "imdb": "tt2560140",
+   "kind": "series",
+   "name": "Attack on Titan",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Action",
+     "Adventure"
+    ],
+    "country": "Japan"
+   },
+   "tvmaze": {
+    "id": 919,
+    "name": "Attack on Titan",
+    "type": "Animation",
+    "language": "Japanese",
+    "genres": [
+     "Action",
+     "Anime",
+     "Fantasy",
+     "Horror"
+    ]
+   }
+  },
+  {
+   "imdb": "tt0388629",
+   "kind": "series",
+   "name": "One Piece",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Action",
+     "Adventure"
+    ],
+    "country": "Japan"
+   },
+   "tvmaze": {
+    "id": 1505,
+    "name": "One Piece",
+    "type": "Animation",
+    "language": "Japanese",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Anime",
+     "Fantasy"
+    ]
+   }
+  },
+  {
+   "imdb": "tt0096697",
+   "kind": "series",
+   "name": "The Simpsons",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Comedy"
+    ],
+    "country": "United States"
+   },
+   "tvmaze": {
+    "id": 83,
+    "name": "The Simpsons",
+    "type": "Animation",
+    "language": "English",
+    "genres": [
+     "Comedy",
+     "Family"
+    ]
+   }
+  },
+  {
+   "imdb": "tt2861424",
+   "kind": "series",
+   "name": "Rick and Morty",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Adventure",
+     "Comedy"
+    ],
+    "country": "United States"
+   },
+   "tvmaze": {
+    "id": 216,
+    "name": "Rick and Morty",
+    "type": "Animation",
+    "language": "English",
+    "genres": [
+     "Comedy",
+     "Adventure",
+     "Science-Fiction"
+    ]
+   }
+  },
+  {
+   "imdb": "tt19861160",
+   "kind": "movie",
+   "name": "Sailor Moon Cosmos",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Action",
+     "Adventure"
+    ],
+    "country": "Japan, United States"
+   },
+   "yts": {
+    "id": 63470,
+    "imdb_code": "tt19861160",
+    "language": "jpn",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Animation",
+     "Comedy",
+     "Drama",
+     "Fantasy",
+     "Romance",
+     "Sci-Fi"
+    ]
+   }
+  },
+  {
+   "imdb": "tt0210418",
+   "kind": "series",
+   "name": "Digimon: Digital Monsters",
+   "expected": "anime",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Action",
+     "Adventure"
+    ],
+    "country": "Japan"
+   },
+   "tvmaze": {
+    "id": 1517,
+    "name": "Digimon: Digital Monsters",
+    "type": "Animation",
+    "language": "English",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Anime",
+     "Fantasy"
+    ],
+    "network": {
+     "id": 131,
+     "name": "Fuji TV",
+     "country": {
+      "name": "Japan",
+      "code": "JP",
+      "timezone": "Asia/Tokyo"
+     }
+    }
+   }
+  },
+  {
+   "imdb": "tt3066242",
+   "kind": "series",
+   "name": "RWBY",
+   "expected": "cartoon",
+   "cinemeta": {
+    "genres": [
+     "Animation",
+     "Action",
+     "Adventure"
+    ],
+    "country": "United States"
+   },
+   "tvmaze": {
+    "id": 4091,
+    "name": "RWBY",
+    "type": "Animation",
+    "language": "English",
+    "genres": [
+     "Action",
+     "Adventure",
+     "Anime",
+     "Science-Fiction"
+    ],
+    "webChannel": {
+     "id": 20,
+     "name": "Crunchyroll",
+     "country": null
+    }
+   }
+  }
+ ]
+}
