@@ -326,3 +326,41 @@ enum RemuxIFrames {
         return keyframe
     }
 }
+
+/// The remux players while AVPlayer scans the I-frame stream: fast forward
+/// past 2×, any reverse rate (the Siri Remote held on the clickpad's edge,
+/// macOS J / L). The playhead then runs over pictures only — no media
+/// segment is requested, nothing is played — and that is no seek either:
+/// until the scan ends (a rate of 0…2 again) the position the players report
+/// as « wanted » stays the one from before it. Else the conversion would
+/// chase the playhead (a jump per report, the torrent read there) and the
+/// held-seek watch would take it for a seek held past the remux frontier
+/// (`FarTargetWatch`: VLC there). Where the scan ends is then a seek like
+/// any other. Main queue (the players' ticks and reports).
+struct TrickPlayScanWatch {
+    /// AVPlayer plays these rates from the I-frame stream.
+    static func isScanning(rate: Float) -> Bool { rate > 2 || rate < 0 }
+
+    /// The wanted position before the scan (`.some(nil)`: unknown), held while it runs.
+    private var held: Double??
+    /// The last wanted position seen outside a scan.
+    private var last: Double?
+
+    init() {}
+
+    /// A scan is running (its start position is held).
+    var isScanning: Bool { held != nil }
+
+    /// `wanted` (the player's own idea of it) as the players report it:
+    /// unchanged outside a scan; during one, the last one seen before it —
+    /// else `played`.
+    mutating func wanted(_ wanted: Double?, rate: Float, played: Double?) -> Double? {
+        guard Self.isScanning(rate: rate) else {
+            held = nil
+            last = wanted
+            return wanted
+        }
+        if held == nil { held = .some(last ?? played) }
+        return held ?? nil
+    }
+}

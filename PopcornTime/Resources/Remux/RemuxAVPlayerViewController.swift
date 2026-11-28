@@ -295,6 +295,9 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
     /// failure during the hold recovers — or hands VLC — instead of the reset
     /// `currentTime()` (both routes).
     private var heldSeek = HeldSeekWatch()
+    /// Remux path: AVPlayer scanning the I-frame stream (fast forward /
+    /// reverse) — its playhead is not the position wanted (`wantedPosition`).
+    private var trickPlayScan = TrickPlayScanWatch()
     /// Where a user navigation asked to go, which `currentTime()` may not
     /// show while the seek is held (`noteUserNavigation`, `wantedPosition`).
     private var navigation = UserNavigationTarget()
@@ -2628,8 +2631,11 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
             time = target
         } else {
             // A user navigation the playhead does not show yet: its target.
-            time = navigation.wanted(current: player?.currentTime().seconds, played: playedPosition.lastPlayedTime,
-                                     clock: ProcessInfo.processInfo.systemUptime)
+            let current = navigation.wanted(current: player?.currentTime().seconds, played: playedPosition.lastPlayedTime,
+                                            clock: ProcessInfo.processInfo.systemUptime)
+            // A scan of the I-frame stream is no seek (`TrickPlayScanWatch`).
+            time = route == .remux ? trickPlayScan.wanted(current, rate: player?.rate ?? 0,
+                                                          played: playedPosition.lastPlayedTime) : current
         }
         guard let time = time, time.isFinite, time >= 0 else { return nil }
         return time

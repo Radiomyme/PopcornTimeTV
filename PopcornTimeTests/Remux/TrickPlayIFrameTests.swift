@@ -367,3 +367,52 @@ final class TrickPlayIFrameTests: RemuxSessionTestCase {
         check(remux.iFrameSegment(index: 0) == nil, "no session: nil (the handler answers 503, not 404)")
     }
 }
+
+// MARK: - Review follow-ups
+
+extension TrickPlayIFrameTests {
+
+    // MARK: A scan is no seek (TrickPlayScanWatch)
+
+    func testTheScanRates() {
+        for rate: Float in [3, 8, 24, 64, -0.5, -1, -8] {
+            check(TrickPlayScanWatch.isScanning(rate: rate), "\(rate)×: AVPlayer plays the I-frame stream")
+        }
+        for rate: Float in [0, 0.5, 1, 1.25, 1.5, 2] {
+            check(!TrickPlayScanWatch.isScanning(rate: rate), "\(rate)×: playback (or paused)")
+        }
+    }
+
+    /// 8× then 24× forward from 600 s: the players keep reporting 600 s — the conversion doesn't
+    /// chase the playhead and the held-seek watch sees no target (no VLC hand-off for a scan) —,
+    /// then the scan ends at 900 s: a seek there, as any.
+    func testAScanKeepsThePositionWantedUntilItEnds() {
+        var scan = TrickPlayScanWatch()
+        var held = HeldSeekWatch()
+        eq(scan.wanted(600, rate: 1, played: 600), 600, "playing: the playhead")
+        held.note(wanted: 600, played: 600, isJump: false)
+        for (time, rate) in [(640.0, Float(8)), (720, 8), (900, 24)] {
+            let wanted = scan.wanted(time, rate: rate, played: 600)
+            eq(wanted, 600, "\(rate)× at \(time) s: the position from before the scan")
+            held.note(wanted: wanted, played: 600, isJump: false)
+            check(held.target == nil, "\(rate)× at \(time) s: no held seek")
+        }
+        check(scan.isScanning, "a scan runs")
+        let landed = scan.wanted(900, rate: 1, played: 600)
+        eq(landed, 900, "the scan ended at 900 s: wanted there")
+        check(!scan.isScanning, "no scan any more")
+        held.note(wanted: landed, played: 600, isJump: false)
+        eq(held.target, 900, "where the scan ended is a seek like any other")
+
+        // Rewinding from 900 s (paused, then −8×): 900 s until it ends.
+        eq(scan.wanted(900, rate: 0, played: 900), 900, "paused")
+        eq(scan.wanted(860, rate: -8, played: 900), 900, "−8×: the position from before")
+        eq(scan.wanted(780, rate: -8, played: 900), 900, "still")
+        eq(scan.wanted(780, rate: 0, played: 900), 780, "paused at 780 s: wanted there")
+
+        var fresh = TrickPlayScanWatch()
+        eq(fresh.wanted(50, rate: 8, played: 12), 12, "a scan before any report: the last position played")
+        var unknown = TrickPlayScanWatch()
+        check(unknown.wanted(50, rate: 8, played: nil) == nil, "nothing known: nil (the remux keeps its own idea)")
+    }
+}
