@@ -97,6 +97,25 @@ final class UpNextSessionTests: CheckedTestCase {
         check(recorder.lines.contains { $0.contains("no next episode to offer") }, "said", "\(recorder.lines)")
     }
 
+    /// « Skip Intro »'s credits come before the file's length (the chapters are read first): the
+    /// log says so, without made-up times, and the card's time comes with the length.
+    func testCreditsKnownBeforeTheLength() {
+        let recorder = Recorder()
+        let (e1, _) = makeShow("tt0000150")
+        let session = begin(e1, playing: nil, recorder: recorder)
+        session?.useCredits(at: 160)
+        check(recorder.lines.contains { $0 == "[UpNext] credits at 160 s: the card comes there (length not known yet)" },
+              "the credits line", "\(recorder.lines)")
+        check(!recorder.lines.contains { $0.contains("-1 s") }, "no made-up time", "\(recorder.lines)")
+        play(session, from: 0, to: 159)
+        eq(session?.card, nil, "no card before the credits")
+        play(session, from: 160, to: 160)
+        eq(session?.card?.kind, .countdown, "the card as the credits start")
+        session?.useCredits(at: 160)
+        eq(recorder.lines.filter { $0.contains("credits at") }.count, 1, "said once")
+        session?.playerClosed()
+    }
+
     func testSamePackPlansAtOnceAndStartsAtTheEnd() {
         let recorder = Recorder()
         let (e1, _) = makeShow("tt0000102")

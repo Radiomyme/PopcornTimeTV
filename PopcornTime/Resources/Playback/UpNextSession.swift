@@ -359,8 +359,12 @@ final class UpNextSession: ObservableObject {
         guard !isOver, countdown.creditsStart != start else { return }
         countdown.useCredits(at: start)
         if countdown.creditsStart == start, let start = start {
-            environment.log("[UpNext] credits at \(Int(start)) s: card at \(Int(countdown.cardAt ?? -1)) s, "
-                            + "next episode at \(Int(countdown.countdownEnd ?? -1)) s")
+            // The file's length not known yet: the card's times come with `armed`.
+            if let card = countdown.cardAt, let end = countdown.countdownEnd {
+                environment.log("[UpNext] credits at \(Int(start)) s: card at \(Int(card)) s, next episode at \(Int(end)) s")
+            } else {
+                environment.log("[UpNext] credits at \(Int(start)) s: the card comes there (length not known yet)")
+            }
         }
     }
 
