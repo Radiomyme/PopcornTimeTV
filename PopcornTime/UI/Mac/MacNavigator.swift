@@ -90,6 +90,8 @@ final class MacNavigator: ObservableObject {
     }
     /// The detail pages pushed over the section's page.
     @Published var path = NavigationPath()
+    /// A title link a kids profile was found allowed to open, while it is.
+    private var allowedLink = false
     /// Bumped by `focusSearch()`: the Search page focuses its field.
     @Published private(set) var searchFocusRequest = 0
     /// « Who's Watching? » as a sheet on this window (Popcorn Time ›
@@ -255,6 +257,20 @@ final class MacNavigator: ObservableObject {
             focusSearch()
             if !text.isEmpty { search.text = text }
         case .page(let kind, let id, let title, let request):
+            // A kids profile opens only a title rated for it, once its
+            // rating is known.
+            if ContentRestriction.current != nil, !allowedLink {
+                ContentRestriction.allowsOpening(id) { [weak self] allowed in
+                    // Main queue.
+                    MainActor.assumeIsolated {
+                        guard allowed, let self else { return print("[AppLink] \(id) not opened: not rated for this kids profile") }
+                        self.allowedLink = true
+                        defer { self.allowedLink = false }
+                        self.open(url: url)
+                    }
+                }
+                return true
+            }
             // The page of that title is already in front: it takes the link.
             if let page = pageOnTop, !path.isEmpty, pageOnTopDepth == path.count, page.shows(id: id, isMovie: kind == .movie) {
                 page.reopen(request)

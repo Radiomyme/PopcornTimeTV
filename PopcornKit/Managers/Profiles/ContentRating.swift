@@ -106,6 +106,20 @@ public struct ContentRestriction: Sendable, Equatable, Hashable {
         return false
     }
 
+    /// A title a link opens (the Top Shelf, a shared link): `completion`
+    /// (main queue) says whether the active profile may see it, once its
+    /// rating was asked (`wait` seconds at most; still unknown: no). At
+    /// once for a profile that is not a kids one.
+    public static func allowsOpening(_ imdbId: String, restriction: ContentRestriction? = ContentRestriction.current,
+                                     store: ContentRatingStore = .shared,
+                                     wait: TimeInterval = ContentRatingStore.listWait,
+                                     completion: @escaping (Bool) -> Void) {
+        guard let restriction else { return completion(true) }
+        store.resolve([imdbId], timeout: wait) {
+            completion(restriction.admits(imdbId: imdbId, store: store))
+        }
+    }
+
     public func admitted(_ movies: [Movie], store: ContentRatingStore = .shared) -> [Movie] {
         return movies.filter { admits(imdbId: $0.id, certification: $0.certification, store: store) }
     }
@@ -199,6 +213,16 @@ public extension ContentRestriction {
 }
 
 public extension ContentRestriction {
+
+    /// The titles of a list the active profile may see now (a watchlist):
+    /// all of them for a profile that is not a kids one; for a kids one,
+    /// those rated for it — the others are asked
+    /// (`ContentRatingStore.didChangeNotification` once they are known).
+    static func visible<T: Media>(_ items: [T], restriction: ContentRestriction? = ContentRestriction.current,
+                                  store: ContentRatingStore = .shared) -> [T] {
+        guard let restriction else { return items }
+        return items.filter { restriction.admits(imdbId: $0.id, certification: ($0 as? Movie)?.certification, store: store) }
+    }
 
     /// Cards (a service's catalogue) the active profile may see, once the
     /// ratings they lack were asked; all of them for a profile that is not

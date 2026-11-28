@@ -54,12 +54,22 @@ struct GlassDownloadsView: View {
     /// The shelf's posters: the width of the detail page's related titles.
     static let posterWidth: CGFloat = 220
 
+    /// The rows: every download, or a kids profile's — the titles rated
+    /// for it (`DownloadsEntry.titleID`); the downloads are the device's.
+    private var entries: [DownloadsEntry] {
+        _ = ratingsLearned
+        return DownloadsCatalog.visible(store.entries, restriction: ContentRestriction.current)
+    }
+
+    /// Ratings learned since the page opened (a kids profile's rows).
+    @State private var ratingsLearned = 0
+
     var body: some View {
-        let sections = DownloadsCatalog.sections(store.entries)
+        let sections = DownloadsCatalog.sections(entries)
         ScrollView {
             VStack(alignment: .leading, spacing: 56) {
                 header(sections.active)
-                if store.entries.isEmpty {
+                if entries.isEmpty {
                     emptyState
                 } else {
                     if !sections.active.isEmpty {
@@ -83,6 +93,10 @@ struct GlassDownloadsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background { DownloadsBackdrop().ignoresSafeArea() }
         .defaultFocus($focusedID, (sections.active + sections.finished).first?.id)
+        // A kids profile: its titles shown as their ratings come.
+        .onReceive(NotificationCenter.default.publisher(for: ContentRatingStore.didChangeNotification)) { _ in
+            if ContentRestriction.current != nil { ratingsLearned += 1 }
+        }
         .fullScreenCover(item: $menuEntry, onDismiss: {
             if let entry = askDelete {
                 askDelete = nil
@@ -288,7 +302,7 @@ struct GlassDownloadsView: View {
 
     /// Deletes the row's download; its neighbour gets the focus.
     private func delete(_ entry: DownloadsEntry) {
-        let sections = DownloadsCatalog.sections(store.entries)
+        let sections = DownloadsCatalog.sections(entries)
         let rows = (sections.active + sections.finished).map(\.id)
         if let index = rows.firstIndex(of: entry.id) {
             focusAfterDelete = index + 1 < rows.count ? rows[index + 1] : (index > 0 ? rows[index - 1] : nil)

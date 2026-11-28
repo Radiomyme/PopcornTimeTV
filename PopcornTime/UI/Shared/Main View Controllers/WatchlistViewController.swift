@@ -15,6 +15,18 @@ class WatchlistViewController: MainViewController {
         collectionViewController.paginated = false
         // Every poster here is in the watchlist: no need to say so.
         collectionViewController.showsWatchlistMark = false
+        // A kids profile: its titles shown as their ratings come.
+        ratingsObserver = NotificationCenter.default.addObserver(forName: ContentRatingStore.didChangeNotification, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            guard let self, self.viewIfLoaded?.window != nil, ContentRestriction.current != nil else { return }
+            self.load(page: -1)
+        }
+    }
+
+    private var ratingsObserver: NSObjectProtocol?
+
+    deinit {
+        if let ratingsObserver { NotificationCenter.default.removeObserver(ratingsObserver) }
     }
     
     override func viewWillAppear(_ animated: Bool) {
@@ -32,8 +44,9 @@ class WatchlistViewController: MainViewController {
         let shows = WatchlistManager<Show>.show.getWatchlist { [weak self] updated in
             self?.replace(updated, inSection: 1, kind: .show)
         }
-        collectionViewController.dataSources = [WatchlistViewController.latestFirst(movies, kind: .movie),
-                                                WatchlistViewController.latestFirst(shows, kind: .show)]
+        // A kids profile: the titles rated for it.
+        collectionViewController.dataSources = [WatchlistViewController.latestFirst(ContentRestriction.visible(movies), kind: .movie),
+                                                WatchlistViewController.latestFirst(ContentRestriction.visible(shows), kind: .show)]
     }
 
     /// Trakt's more recent list (an account still linked): in place of the
@@ -41,7 +54,7 @@ class WatchlistViewController: MainViewController {
     /// list holds: a poster removed later is taken out by its place in the
     /// list (a batch delete, which checks the counts).
     private func replace<Item: Media & Hashable>(_ items: [Item], inSection section: Int, kind: ContinueWatchingItem.Kind) {
-        let list = WatchlistViewController.latestFirst(items, kind: kind)
+        let list = WatchlistViewController.latestFirst(ContentRestriction.visible(items), kind: kind)
         DispatchQueue.main.async { [weak self] in
             guard let controller = self?.collectionViewController,
                   controller.dataSources.indices.contains(section), controller.dataSources[section] != list else { return }

@@ -37,13 +37,17 @@ class PersonViewController: MainViewController {
         }
         
         group.enter()
+        // A kids profile: the titles rated for it.
+        let restriction = ContentRestriction.current
         TraktManager.shared.getMediaCredits(forPersonWithId: currentItem.imdbId, mediaType: Show.self) { results, error in
-            completion(results, error)
+            guard let restriction else { return completion(results, error) }
+            restriction.admit(results) { completion($0, error) }
         }
 
         group.enter()
         TraktManager.shared.getMediaCredits(forPersonWithId: currentItem.imdbId, mediaType: Movie.self) { results, error in
-            completion(results, error)
+            guard let restriction else { return completion(results, error) }
+            restriction.admit(results) { completion($0, error) }
         }
         
         group.notify(queue: .main) { [unowned self] in

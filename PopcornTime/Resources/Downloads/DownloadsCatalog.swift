@@ -4,6 +4,7 @@
 // (no PopcornTorrent, no UIKit): the macOS unit tests check them.
 
 import Foundation
+import PopcornKit
 
 /// One row of the Downloads page.
 struct DownloadsEntry: Identifiable, Equatable {
@@ -38,6 +39,9 @@ struct DownloadsEntry: Identifiable, Equatable {
     var bytesPerSecond: Int64
     /// The file's size, when known.
     var totalBytes: Int64?
+    /// The movie's IMDb id, or the episode's show's: what a kids profile's
+    /// rating is checked on (`DownloadsCatalog.visible`).
+    var titleID: String? = nil
 
     /// Downloading, waiting, paused or failed: the « Downloading » section.
     var isActive: Bool { phase != .finished }
@@ -257,6 +261,16 @@ enum DownloadsFailure: Equatable {
 }
 
 enum DownloadsCatalog {
+
+    // MARK: Kids profiles
+
+    /// The rows a profile sees: all of them, or a kids profile's — those
+    /// whose title is rated for it (a row without a title id is not).
+    static func visible(_ entries: [DownloadsEntry], restriction: ContentRestriction?,
+                        store: ContentRatingStore = .shared) -> [DownloadsEntry] {
+        guard let restriction else { return entries }
+        return entries.filter { entry in entry.titleID.map { restriction.admits(imdbId: $0, store: store) } ?? false }
+    }
 
     // MARK: Sections
 

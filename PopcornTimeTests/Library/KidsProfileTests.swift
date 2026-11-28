@@ -296,6 +296,98 @@ final class KidsProfileTests: CheckedTestCase {
         let hash = ProfilePIN.hash("1234", profileID: "p1")
         check(hash.hasPrefix("pbkdf2$\(ProfilePIN.rounds)$"), "PBKDF2, its rounds")
         check(ProfilePIN.matches("1234", hash: hash, profileID: "p1"), "and read back")
+        // A damaged list neither traps (PBKDF2 refuses 0 rounds) nor
+        // freezes the keypad (billions of rounds).
+        let parts = hash.split(separator: "$").map(String.init)
+        check(!ProfilePIN.matches("1234", hash: "pbkdf2$0$\(parts[2])$\(parts[3])", profileID: "p1"), "0 rounds: no")
+        check(!ProfilePIN.matches("1234", hash: "pbkdf2$4000000000$\(parts[2])$\(parts[3])", profileID: "p1"), "too many: no")
+        check(!ProfilePIN.matches("1234", hash: "pbkdf2$20000$$\(parts[3])", profileID: "p1"), "no salt: no")
+    }
+
+    // MARK: - Parents
+
+    func testAChildCannotChangeItsKidsProfileNorAddOneOnceAParentHasAPIN() throws {
+        let profiles = manager(MemoryLibraryStorage())
+        let parent = profiles.profiles[0]
+        let kid = try profiles.create(name: "Sam", avatar: 2, isKid: true)
+        let other = try profiles.create(name: "Alex", avatar: 3)
+
+        // No parent's PIN yet: nothing to keep a child out with.
+        check(profiles.parentProfiles.isEmpty, "no parent yet")
+        eq(profiles.editGate(for: kid, unlockedByParent: false), .none, "a kids profile without a PIN: open")
+        eq(profiles.editGate(for: nil, unlockedByParent: false), .none, "adding: open")
+
+        try profiles.setPIN("2580", for: parent.id)
+        eq(profiles.parentProfiles.map(\.id), [parent.id], "a profile for everyone with a PIN is a parent's")
+        eq(profiles.editGate(for: profiles.profile(withID: kid.id), unlockedByParent: false), .parentPIN,
+           "« Who's Watching? »: a kids profile asks a parent's PIN")
+        eq(profiles.editGate(for: nil, unlockedByParent: false), .parentPIN, "adding a profile too")
+        eq(profiles.editGate(for: other, unlockedByParent: false), .none, "a profile for everyone without a PIN: open")
+        eq(profiles.editGate(for: profiles.profile(withID: parent.id), unlockedByParent: false), .ownPIN, "a parent's: its own")
+        eq(profiles.editGate(for: profiles.profile(withID: kid.id), unlockedByParent: true), .none,
+           "opened from a parent's profile: nothing more")
+        eq(profiles.editGate(for: nil, unlockedByParent: true), .none, "adding from a parent's profile: nothing more")
+
+        // The kids profile's own PIN is the child's: it does not open its editor.
+        try profiles.setPIN("1111", for: kid.id)
+        eq(profiles.editGate(for: profiles.profile(withID: kid.id), unlockedByParent: false), .parentPIN, "still a parent's")
+        check(!profiles.checkParentPIN("1111"), "the child's PIN is no parent's")
+        check(profiles.checkParentPIN("2580") && !profiles.checkParentPIN("0000"), "the parent's is")
+        try profiles.setPIN(nil, for: parent.id)
+        eq(profiles.editGate(for: profiles.profile(withID: kid.id), unlockedByParent: false), .ownPIN,
+           "no parent's PIN any more: the profile's own")
+
+        profiles.activate(parent.id)
+        check(!profiles.activeIsParent, "no PIN: not a parent's")
+        try profiles.setPIN("2580", for: parent.id)
+        check(profiles.activeIsParent, "with one")
+        profiles.activate(kid.id)
+        check(!profiles.activeIsParent, "a kids profile never is")
+    }
+
+    // MARK: - Links
+
+    func testALinkOpensInAKidsProfileOnlyATitleRatedForIt() {
+        let ratings = store(["tt1": "PG", "tt2": "R"])
+        let restriction = ContentRestriction(maxRating: .pg)
+        var answers: [String: Bool] = [:]
+        for id in ["tt1", "tt2", "tt3"] {
+            ContentRestriction.allowsOpening(id, restriction: restriction, store: ratings, wait: 2) { answers[id] = $0 }
+        }
+        check(wait { answers.count == 3 }, "every link answered")
+        eq(answers, ["tt1": true, "tt2": false, "tt3": false], "PG opens; R and a title nobody rated do not")
+
+        var forEveryone: Bool?
+        ContentRestriction.allowsOpening("tt2", restriction: nil, store: ratings) { forEveryone = $0 }
+        eq(forEveryone, true, "a profile for everyone: at once")
+    }
+
+    // MARK: - Lists outside the Home
+
+    func testAKidsProfileSeesOnlyItsTitlesInTheWatchlistAndTheDownloads() {
+        let ratings = store(["tt5": "TV-Y", "tt6": "TV-MA"])
+        let restriction = ContentRestriction(maxRating: .pg)
+        ratings.record("G", for: "tt1")
+        ratings.record("R", for: "tt2")
+
+        let watchlist = [movie("tt1", rated: ""), movie("tt2", rated: ""), movie("tt3", rated: "PG")]
+        eq(ContentRestriction.visible(watchlist, restriction: restriction, store: ratings).map(\.id), ["tt1", "tt3"],
+           "the watchlist: G, and PG from its source")
+        eq(ContentRestriction.visible(watchlist, restriction: nil, store: ratings).count, 3, "everyone's: all of it")
+
+        func row(_ id: String, title: String?) -> DownloadsEntry {
+            var entry = DownloadsEntry(id: id, kind: .movie, title: id, artworkURL: nil, phase: .finished, progress: 1,
+                                       bytesPerSecond: 0, totalBytes: nil)
+            entry.titleID = title
+            return entry
+        }
+        // An episode's row is checked on its show (tt5, tt6), a film's on itself.
+        let rows = [row("tt1", title: "tt1"), row("e1", title: "tt5"), row("e2", title: "tt6"), row("x", title: nil)]
+        ratings.ask(["tt5", "tt6"])
+        check(wait { ratings.certification(of: "tt6") != nil }, "the shows' ratings come")
+        eq(DownloadsCatalog.visible(rows, restriction: restriction, store: ratings).map(\.id), ["tt1", "e1"],
+           "downloads: G, a TV-Y show's episode; not a TV-MA one's, nor a row without a title")
+        eq(DownloadsCatalog.visible(rows, restriction: nil, store: ratings).count, 4, "everyone's: every row")
     }
 }
 

@@ -289,14 +289,32 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UITabBarControllerDelegat
             return search(query, in: tabBarController)
         case .movie(let id, let title, let play):
             let movie = Movie(title: title ?? "", id: id, largeCoverImage: OpenMetadata.posterURL(imdbId: id)?.absoluteString)
-            return showDetail(of: movie, autoPlay: play && allowsAutoPlay, in: tabBarController)
+            return ifAllowed(id) { [weak self, weak tabBarController] in
+                guard let self, let tabBarController else { return false }
+                return self.showDetail(of: movie, autoPlay: play && allowsAutoPlay, in: tabBarController)
+            }
         case .show(let id, let title, let season, let episode, let play):
             // The page opens on the link's season (else on the episode to
             // watch next); a `play` link naming an episode plays that one,
             // and nothing when the show has no such episode.
             let show = Show(title: title ?? "", id: id, largeCoverImage: OpenMetadata.posterURL(imdbId: id)?.absoluteString)
-            return showDetail(of: show, autoPlay: play && allowsAutoPlay, season: season, episode: episode, in: tabBarController)
+            return ifAllowed(id) { [weak self, weak tabBarController] in
+                guard let self, let tabBarController else { return false }
+                return self.showDetail(of: show, autoPlay: play && allowsAutoPlay, season: season, episode: episode,
+                                       in: tabBarController)
+            }
         }
+    }
+
+    /// A title's link: opened at once, except in a kids profile, which opens
+    /// only a title rated for it (the Top Shelf shows every title), once
+    /// its rating is known (`ContentRestriction.allowsOpening`).
+    private func ifAllowed(_ id: String, open: @escaping () -> Bool) -> Bool {
+        guard ContentRestriction.current != nil else { return open() }
+        ContentRestriction.allowsOpening(id) { allowed in
+            if allowed { _ = open() } else { print("[DeepLink] \(id) not opened: not rated for this kids profile") }
+        }
+        return true
     }
 
     /// The tabs a title's page opens on. From the others (Settings,
