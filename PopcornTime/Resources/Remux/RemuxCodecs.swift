@@ -149,12 +149,22 @@ struct RemuxVideoPlan {
     let summary: String
     /// Optional per-sample payload rewrite (e.g. dropping Dolby Vision
     /// profile 7 enhancement-layer NAL units). nil = copy bytes untouched.
-    /// It may keep state (HDR10+ generated from Dolby Vision RPUs): call it
+    /// It may keep state (HDR10+ generated from Dolby Vision RPUs, or the
+    /// file's own carried to the samples without it): call it
     /// on one serial queue, in decode order.
     let transform: ((Data) -> Data)?
     /// What a stateful `transform` did so far, for the session log (HDR10+
-    /// generated from Dolby Vision RPUs); nil otherwise. Same queue as it.
+    /// generated from Dolby Vision RPUs, or the file's own carried to every
+    /// sample); nil otherwise. Same queue as it.
     var transformReport: (() -> String)? = nil
+    /// Hands a stateful `transform` the samples it gets next, before it
+    /// gets them one by one (a segment, decode order): HDR10+ generated
+    /// from Dolby Vision RPUs plans each keyframe interval whole. nil
+    /// otherwise. Same queue as it.
+    var prepare: (([Data]) -> Void)? = nil
+    /// What the first frames showed that the summary doesn't, for the
+    /// session log (how many carry the file's own HDR10+); nil otherwise.
+    var probeNote: String? = nil
 
     /// The samples carry HDR10+ (signalled by the 'cdm4' brand).
     var signalsHDR10Plus: Bool {
@@ -1111,47 +1121,47 @@ extension RemuxCodecs {
     /// 2094-40 metadata of the RPU's L1 / L6 levels (`RemuxHDR10Plus`) goes
     /// in front of the first slice, after any AUD, parameter set or SEI.
     ///
-    /// Each RPU maps on its own: it travels with its picture in decode
-    /// order, and a shot repeats the same L1, so the output is constant per
-    /// shot without any look-ahead or smoothing. A sample whose RPU gives
-    /// no L1 (compressed or absent DM, unreadable or missing RPU) reuses the
-    /// last L1 read; with none yet, it gets no HDR10+ (HDR10 for that
-    /// picture). L6 and source_max_pq are static: the last ones sent stay
-    /// in force (a compressed DM never sends them). A sample holding HDR10+
-    /// of its own keeps it and gets none.
+    /// Each picture's levels (its RPU's L1, the static L6 / source peak) go
+    /// through a scene model (`RemuxHDR10Plus.SceneHold`) before the
+    /// mapping: RPUs measured frame by frame move L1 by a few codes every
+    /// few pictures (F12 sets scene_refresh_flag on every picture), and an
+    /// HDR10+ TV re-tone-maps on every change — a flicker plain HDR10 never
+    /// shows. A scene sends one set of levels on a coarse grid, so one SEI,
+    /// until a real cut (or a moderate change that lasts past a second).
+    /// The segment writer hands the generator a segment's samples first
+    /// (`prepare`): each keyframe interval is then planned whole, a scene
+    /// sending the levels of all its pictures. Without that (a sample it
+    /// was not handed), scenes are made picture by picture.
+    /// A sample whose RPU gives no L1 (compressed or absent DM, unreadable
+    /// or missing RPU) reuses the last L1 read; with none yet, it gets no
+    /// HDR10+ (HDR10 for that picture). L6 and source_max_pq are static:
+    /// the last ones sent stay in force (a compressed DM never sends them).
+    /// A sample holding HDR10+ of its own keeps it and gets none.
     ///
-    /// No hold either when L1 changes from one picture to the next
-    /// (mapping.md §2 suggests a causal hold for RPUs measured frame by
-    /// frame): every picture carries the mapping of its own RPU, which is
-    /// what the RPU says and is valid HDR10+. A hold here would run in
-    /// decode order, so pictures around B-frames would get the values of
-    /// pictures shown after them; done right it belongs where presentation
-    /// order is known (the segment cut), with the IRAP reset below. Not
-    /// done: Dolby-authored RPUs keep L1 constant per shot, and F12's RPUs
-    /// set scene_refresh_flag on every picture, where §2 itself sends the
-    /// new values (its L1 changes, at decode frames 97, 99, 100…, are a few
-    /// avg_pq codes).
-    ///
-    /// That memory starts over at every IRAP picture (IDR, CRA, BLA), as a
-    /// restarted session or a jump does (they start at a keyframe): a
-    /// segment then has the same bytes whether the pass reached it in order
-    /// or by a jump (RemuxJumpIdentityTests).
+    /// That memory (scenes included) starts over at every IRAP picture
+    /// (IDR, CRA, BLA), as a restarted session or a jump does (they start at
+    /// a keyframe): a segment then has the same bytes whether the pass
+    /// reached it in order or by a jump (RemuxJumpIdentityTests).
     ///
     /// Not thread-safe: the session calls it on its pump queue, in decode
     /// order. One instance per plan, so per session.
     final class HDR10PlusFromDolbyVision {
         let lengthSize: Int
         private let cache = RemuxHDR10Plus.Cache()
-        private var level1: DolbyVisionRPU.Level1?
-        private var level6: DolbyVisionRPU.Level6?
-        private var sourceMaxPQ: UInt16?
-        private var sequence: DolbyVisionRPU.SequenceInfo?
+        private let scenes = RemuxHDR10Plus.SceneHold()
+        private var runs = HDR10PlusRuns()
+        private var memory = Memory()
+        /// The levels planned for the samples handed to `prepare`, in order
+        /// (nil: none for that sample), and each sample's size to match them.
+        private var planned: (sizes: [Int], sent: [RemuxHDR10Plus.Levels?], next: Int)?
         /// Samples given an SEI from their own RPU, from an earlier one,
         /// none (no L1 yet), and left with the file's own HDR10+.
         private(set) var fromOwnRPU = 0
         private(set) var fromEarlierRPU = 0
         private(set) var withoutHDR10Plus = 0
         private(set) var withNativeHDR10Plus = 0
+        /// Samples whose levels came from a plan.
+        private(set) var fromPlan = 0
 
         init(lengthSize: Int) {
             self.lengthSize = lengthSize
@@ -1167,10 +1177,11 @@ extension RemuxCodecs {
                 levels.maxContentLightLevel = Int(level6.maxContentLightLevel)
                 levels.masteringDisplayPeak = Int(level6.maxDisplayMasteringLuminance)
             }
-            // Only read without an L6 mastering peak, and only kept when it is
-            // below L1 max (PQ codes order as cd/m² do): a bound that changes
-            // nothing stays out of the cache key.
-            if levels.masteringDisplayPeak == 0, let sourceMaxPQ, sourceMaxPQ > 0, sourceMaxPQ < level1.maxPQ {
+            // Only read without an L6 mastering peak. Kept even when L1 max is
+            // below it: the scene model rounds the peak up, and this bound keeps
+            // it within the mastering display; being static, it is the same
+            // for every picture of a scene.
+            if levels.masteringDisplayPeak == 0, let sourceMaxPQ, sourceMaxPQ > 0 {
                 levels.sourceMaxPQ = Int(sourceMaxPQ)
             }
             return levels
@@ -1182,16 +1193,13 @@ extension RemuxCodecs {
         var report: String {
             "HDR10+ from Dolby Vision: \(fromOwnRPU) sample(s) from their own RPU, \(fromEarlierRPU) from an earlier one, "
                 + "\(withoutHDR10Plus) without (HDR10), \(withNativeHDR10Plus) with the file's own · "
-                + "\(cache.misses) SEI built, \(cache.hits) reused"
+                + "\(cache.misses) SEI built, \(cache.hits) reused · \(scenes.opened) scene(s), "
+                + "\(scenes.absorbed) picture(s) held, \(fromPlan) planned · \(runs.report)"
         }
 
-        /// The sample without its Dolby Vision units, with its HDR10+ SEI.
-        /// A sample whose length prefixes don't tile it is returned as is.
-        func transform(_ frame: Data) -> Data {
-            let size = lengthSize
-            guard (1...4).contains(size), !frame.isEmpty else { return frame }
-            // One walk over the units in place (a 4K sample is large: only
-            // the RPU is read, and SEI units checked for HDR10+).
+        /// The units of one sample, in one walk in place (a 4K sample is
+        /// large: only the RPU is read, and SEI units checked for HDR10+).
+        private struct Walk {
             var units: [(range: Range<Int>, type: UInt8)] = []   // length prefix included
             var firstVCL: Int?
             var vclTemporalIDPlus1: UInt8 = 1
@@ -1199,6 +1207,11 @@ extension RemuxCodecs {
             var rpu: Range<Int>?
             var native = false
             var dropsUnits = false
+        }
+
+        /// nil when the length prefixes don't tile the sample.
+        private static func walk(_ frame: Data, lengthSize size: Int) -> Walk? {
+            var walk = Walk()
             let parsed: Bool = frame.withUnsafeBytes { raw in
                 let n = raw.count
                 var pos = 0
@@ -1210,64 +1223,132 @@ extension RemuxCodecs {
                     guard length <= n - start else { return false }
                     let type: UInt8 = length > 0 ? (raw[start] >> 1) & 0x3F : 0xFF
                     if type < 32 {
-                        if firstVCL == nil {
-                            firstVCL = units.count
-                            if length > 1, raw[start + 1] & 0x07 != 0 { vclTemporalIDPlus1 = raw[start + 1] & 0x07 }
+                        if walk.firstVCL == nil {
+                            walk.firstVCL = walk.units.count
+                            if length > 1, raw[start + 1] & 0x07 != 0 { walk.vclTemporalIDPlus1 = raw[start + 1] & 0x07 }
                         }
-                        if (16...23).contains(type) { irap = true }
+                        if (16...23).contains(type) { walk.irap = true }
                     } else if type == 62 || type == 63 {
-                        dropsUnits = true
+                        walk.dropsUnits = true
                         // The RPU: layer 0, TemporalId 0; the last one, as FFmpeg reads it.
-                        if type == 62, length > 2, raw[start] == 0x7C, raw[start + 1] == 0x01 { rpu = start..<(start + length) }
-                    } else if type == 39, !native, length > 2 {
-                        native = hevcNALHasHDR10Plus([UInt8](raw[start..<(start + length)]))
+                        if type == 62, length > 2, raw[start] == 0x7C, raw[start + 1] == 0x01 { walk.rpu = start..<(start + length) }
+                    } else if type == 39, !walk.native, length > 2 {
+                        walk.native = hevcNALHasHDR10Plus([UInt8](raw[start..<(start + length)]))
                     }
-                    units.append((pos..<(start + length), type))
+                    walk.units.append((pos..<(start + length), type))
                     pos = start + length
                 }
                 return true
             }
-            guard parsed else { return frame }
+            return parsed ? walk : nil
+        }
 
-            if irap {
-                level1 = nil
-                level6 = nil
-                sourceMaxPQ = nil
-                sequence = nil
+        /// What the RPUs said since the last IRAP picture.
+        private struct Memory {
+            var level1: DolbyVisionRPU.Level1?
+            var level6: DolbyVisionRPU.Level6?
+            var sourceMaxPQ: UInt16?
+            var sequence: DolbyVisionRPU.SequenceInfo?
+
+            /// Reads the sample's RPU (an IRAP picture first forgets everything);
+            /// true when it gave an L1.
+            mutating func read(_ frame: Data, _ walk: Walk) -> Bool {
+                if walk.irap { self = Memory() }
+                guard let rpu = walk.rpu,
+                      let metadata = frame.withUnsafeBytes({
+                          DolbyVisionRPU.parse(nal: UnsafeRawBufferPointer(rebasing: $0[rpu]), previousSequence: sequence)
+                      }) else { return false }
+                sequence = metadata.sequenceInfo
+                if let found = metadata.level6 { level6 = found }
+                if let found = metadata.sourceMaxPQ { sourceMaxPQ = found }
+                guard let found = metadata.level1 else { return false }
+                level1 = found
+                return true
             }
-            var ownLevel1 = false
-            if let rpu {
-                let metadata = frame.withUnsafeBytes {
-                    DolbyVisionRPU.parse(nal: UnsafeRawBufferPointer(rebasing: $0[rpu]), previousSequence: sequence)
-                }
-                if let metadata {
-                    sequence = metadata.sequenceInfo
-                    if let found = metadata.level1 { level1 = found; ownLevel1 = true }
-                    if let found = metadata.level6 { level6 = found }
-                    if let found = metadata.sourceMaxPQ { sourceMaxPQ = found }
+
+            /// The picture's levels, nil without any L1 yet.
+            var levels: RemuxHDR10Plus.Levels? {
+                level1.map { HDR10PlusFromDolbyVision.levels(level1: $0, level6: level6, sourceMaxPQ: sourceMaxPQ) }
+            }
+        }
+
+        /// Plans the scenes of the samples `transform` gets next (a segment,
+        /// decode order, as it will be handed over): each keyframe interval
+        /// whole (`SceneHold.plan`). The memory is read as `transform` will
+        /// read it, without changing it. A sample that differs from the one
+        /// planned ends the plan: from there, scenes are made picture by picture.
+        func prepare(_ frames: [Data]) {
+            planned = nil
+            let size = lengthSize
+            guard (1...4).contains(size), !frames.isEmpty else { return }
+            var memory = self.memory
+            var intervals: [[(index: Int, levels: RemuxHDR10Plus.Levels)]] = [[]]
+            for (index, frame) in frames.enumerated() {
+                guard !frame.isEmpty, let walk = Self.walk(frame, lengthSize: size) else { continue }
+                if walk.irap, !(intervals.last?.isEmpty ?? true) { intervals.append([]) }
+                _ = memory.read(frame, walk)
+                if !walk.native, walk.firstVCL != nil, let levels = memory.levels {
+                    intervals[intervals.count - 1].append((index, levels))
                 }
             }
+            var sent = [RemuxHDR10Plus.Levels?](repeating: nil, count: frames.count)
+            for interval in intervals where !interval.isEmpty {
+                for (picture, levels) in zip(interval, scenes.plan(interval.map(\.levels))) { sent[picture.index] = levels }
+            }
+            planned = (frames.map(\.count), sent, 0)
+        }
+
+        /// The planned levels of this sample, if it is the next one planned.
+        private func takePlanned(_ frame: Data) -> RemuxHDR10Plus.Levels? {
+            guard var plan = planned else { return nil }
+            guard plan.next < plan.sizes.count, plan.sizes[plan.next] == frame.count else {
+                planned = nil
+                return nil
+            }
+            let levels = plan.sent[plan.next]
+            plan.next += 1
+            planned = plan.next < plan.sizes.count ? plan : nil
+            return levels
+        }
+
+        /// The sample without its Dolby Vision units, with its HDR10+ SEI.
+        /// A sample whose length prefixes don't tile it is returned as is.
+        func transform(_ frame: Data) -> Data {
+            let plannedLevels = takePlanned(frame)
+            let size = lengthSize
+            guard (1...4).contains(size), !frame.isEmpty, let walk = Self.walk(frame, lengthSize: size) else { return frame }
+
+            if walk.irap { scenes.reset() }
+            let ownLevel1 = memory.read(frame, walk)
 
             var sei: [UInt8]?
-            if native {
+            if walk.native {
                 withNativeHDR10Plus += 1
-            } else if firstVCL != nil, let level1 {
-                var unit = cache.seiNAL(for: Self.levels(level1: level1, level6: level6, sourceMaxPQ: sourceMaxPQ))
-                // An SEI's TemporalId is its picture's (H.265 §7.4.2.2).
-                if unit.count > 1 { unit[1] = vclTemporalIDPlus1 }
+            } else if walk.firstVCL != nil, let levels = memory.levels {
+                let sent: RemuxHDR10Plus.Levels
+                if let plannedLevels {
+                    sent = plannedLevels
+                    fromPlan += 1
+                } else {
+                    sent = scenes.levels(for: levels)
+                }
+                var unit = cache.seiNAL(for: sent)
                 if unit.count < 1 << (8 * size) {
+                    runs.note(unit)
+                    // An SEI's TemporalId is its picture's (H.265 §7.4.2.2).
+                    if unit.count > 1 { unit[1] = walk.vclTemporalIDPlus1 }
                     sei = unit
                     if ownLevel1 { fromOwnRPU += 1 } else { fromEarlierRPU += 1 }
                 }
             }
-            if sei == nil, !native { withoutHDR10Plus += 1 }
-            guard sei != nil || dropsUnits else { return frame }
+            if sei == nil, !walk.native { withoutHDR10Plus += 1; runs.note(nil) }
+            guard sei != nil || walk.dropsUnits else { return frame }
 
             var out = Data(capacity: frame.count + (sei?.count ?? 0) + size)
             frame.withUnsafeBytes { raw in
                 let base = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                for (index, unit) in units.enumerated() {
-                    if index == firstVCL, let sei {
+                for (index, unit) in walk.units.enumerated() {
+                    if index == walk.firstVCL, let sei {
                         var length = sei.count
                         var prefix = [UInt8](repeating: 0, count: size)
                         for k in stride(from: size - 1, through: 0, by: -1) { prefix[k] = UInt8(length & 0xFF); length >>= 8 }
@@ -1278,6 +1359,158 @@ extension RemuxCodecs {
                     out.append(base.advanced(by: unit.range.lowerBound), count: unit.range.count)
                 }
             }
+            return out
+        }
+    }
+
+    /// How often the HDR10+ of a stream changes, sample by sample in decode
+    /// order, for the session log: a TV re-tone-maps on each change, so
+    /// many short runs are what a flicker looks like in numbers.
+    struct HDR10PlusRuns {
+        /// A run shorter than this (half a second at 24 i/s) counts as short.
+        static let shortRun = 12
+        private var started = false
+        private var last: [UInt8]?
+        private var length = 0
+        private(set) var changes = 0
+        private(set) var shortRuns = 0
+
+        /// One sample: the bytes that identify its HDR10+, nil for none.
+        mutating func note(_ key: [UInt8]?) {
+            if started, key == last {
+                length += 1
+                return
+            }
+            if started {
+                changes += 1
+                if length < Self.shortRun { shortRuns += 1 }
+            }
+            started = true
+            last = key
+            length = 1
+        }
+
+        var report: String {
+            "\(changes) HDR10+ change(s), \(shortRuns) after fewer than \(Self.shortRun) samples"
+        }
+    }
+
+    /// The file's own HDR10+, carried to the samples that lack it.
+    ///
+    /// x265's `--dhdr10-opt` (common in HDR10+ encodes) writes the SEI only
+    /// on IRAP pictures and where the metadata changes, and leaves it to the
+    /// player to keep the last one. Passed on as is, the samples without it
+    /// reach the TV as pictures without dynamic metadata, and the picture
+    /// can swing between the HDR10+ and the static HDR10 tone mapping. Here
+    /// a sample without HDR10+ gets the last HDR10+ message seen, in decode
+    /// order (the order x265 compares in), as its own prefix SEI right
+    /// before the first slice, with the picture's TemporalId. A sample with
+    /// HDR10+ of its own is never touched, so a file that has it on every
+    /// picture comes out byte for byte.
+    ///
+    /// The memory starts over at every IRAP picture (x265 always writes the
+    /// SEI there), as a jump or a restarted session does: a segment has the
+    /// same bytes either way.
+    ///
+    /// Not thread-safe: the session calls it on its pump queue, in decode
+    /// order. One instance per plan.
+    final class HDR10PlusPersistence {
+        let lengthSize: Int
+        /// The last HDR10+ message, and the SEI NAL unit (escaped, TemporalId 0) holding only it.
+        private var lastMessage: SEIMessage?
+        private var lastUnit: [UInt8]?
+        private var runs = HDR10PlusRuns()
+        /// Samples with HDR10+ of their own, given the previous one, left without.
+        private(set) var withOwn = 0
+        private(set) var carried = 0
+        private(set) var without = 0
+
+        init(lengthSize: Int) {
+            self.lengthSize = lengthSize
+        }
+
+        var report: String {
+            "HDR10+ of the file: \(withOwn) sample(s) with their own, \(carried) given the previous one, "
+                + "\(without) without · \(runs.report)"
+        }
+
+        /// A prefix SEI NAL unit holding only `message`.
+        static func seiNAL(_ message: SEIMessage) -> [UInt8] {
+            var rbsp: [UInt8] = []
+            func ffCoded(_ value: Int) {
+                var rest = value
+                while rest >= 255 { rbsp.append(0xFF); rest -= 255 }
+                rbsp.append(UInt8(rest))
+            }
+            ffCoded(message.type)
+            ffCoded(message.payload.count)
+            rbsp += message.payload
+            rbsp.append(0x80)
+            return RemuxHDR10Plus.nalHeader + escapeRBSP(rbsp)
+        }
+
+        func transform(_ frame: Data) -> Data {
+            let size = lengthSize
+            guard (1...4).contains(size), !frame.isEmpty else { return frame }
+            var firstVCLOffset: Int?
+            var vclTemporalIDPlus1: UInt8 = 1
+            var irap = false
+            var own: SEIMessage?
+            let parsed: Bool = frame.withUnsafeBytes { raw in
+                let n = raw.count
+                var pos = 0
+                while pos < n {
+                    guard pos + size <= n else { return false }
+                    var length = 0
+                    for k in 0..<size { length = length << 8 | Int(raw[pos + k]) }
+                    let start = pos + size
+                    guard length <= n - start else { return false }
+                    let type: UInt8 = length > 0 ? (raw[start] >> 1) & 0x3F : 0xFF
+                    if type < 32 {
+                        if firstVCLOffset == nil {
+                            firstVCLOffset = pos
+                            if length > 1, raw[start + 1] & 0x07 != 0 { vclTemporalIDPlus1 = raw[start + 1] & 0x07 }
+                        }
+                        if (16...23).contains(type) { irap = true }
+                    } else if type == 39, own == nil, length > 2 {
+                        let nal = [UInt8](raw[start..<(start + length)])
+                        own = seiMessages(rbsp: unescapeRBSP(nal, from: 2))?.first(where: isHDR10PlusMessage)
+                    }
+                    pos = start + length
+                }
+                return true
+            }
+            guard parsed else { return frame }
+            if irap {
+                lastMessage = nil
+                lastUnit = nil
+            }
+            if let own {
+                withOwn += 1
+                runs.note(own.payload)
+                if own != lastMessage {
+                    lastMessage = own
+                    lastUnit = Self.seiNAL(own)
+                }
+                return frame
+            }
+            guard let offset = firstVCLOffset, var unit = lastUnit, let message = lastMessage, unit.count < 1 << (8 * size) else {
+                without += 1
+                runs.note(nil)
+                return frame
+            }
+            carried += 1
+            runs.note(message.payload)
+            // An SEI's TemporalId is its picture's (H.265 §7.4.2.2).
+            unit[1] = vclTemporalIDPlus1
+            var out = Data(capacity: frame.count + unit.count + size)
+            out.append(frame.prefix(offset))
+            var length = unit.count
+            var prefix = [UInt8](repeating: 0, count: size)
+            for k in stride(from: size - 1, through: 0, by: -1) { prefix[k] = UInt8(length & 0xFF); length >>= 8 }
+            out.append(contentsOf: prefix)
+            out.append(contentsOf: unit)
+            out.append(frame.dropFirst(offset))
             return out
         }
     }
@@ -2058,13 +2291,18 @@ extension RemuxCodecs {
 
         // Dolby Vision.
         var sawRPU = false, sawEL = false, sawHDR10Plus = false
+        /// First frames holding HDR10+ of their own: every one, or only some
+        /// (an encoder that writes it on keyframes and changes only).
+        var framesWithHDR10Plus = 0
         for frame in sampleFrames.prefix(12) {
+            var holdsHDR10Plus = false
             for unit in nalUnits(of: frame, lengthSize: lengthSize, annexB: annexBSamples) {
                 let type = (unit[0] >> 1) & 0x3F
                 if type == 62 { sawRPU = true }
                 if type == 63 { sawEL = true }
-                if type == 39, !sawHDR10Plus, hevcNALHasHDR10Plus(unit) { sawHDR10Plus = true }
+                if type == 39, !holdsHDR10Plus, hevcNALHasHDR10Plus(unit) { holdsHDR10Plus = true }
             }
+            if holdsHDR10Plus { sawHDR10Plus = true; framesWithHDR10Plus += 1 }
         }
         let dv = dolbyVisionConfig(of: track)
         var dvMode: (profile: Int, level: Int, compat: Int)?
@@ -2152,6 +2390,14 @@ extension RemuxCodecs {
             let size = lengthSize
             transforms.append { strippingHDR10Plus($0, lengthSize: size) }
         }
+        // The file's own HDR10+ played as HDR10+ (every platform): on every
+        // sample, even where the encoder only wrote it when it changed.
+        var persistence: HDR10PlusPersistence?
+        if sawHDR10Plus, dvMode == nil, !(ignoredDolbyVision81 && dolbyVisionMode == .hdr10) {
+            let made = HDR10PlusPersistence(lengthSize: lengthSize)
+            persistence = made
+            transforms.append { made.transform($0) }
+        }
         let transform: ((Data) -> Data)? = transforms.isEmpty ? nil : { data in transforms.reduce(data) { $1($0) } }
 
         if let mode = dvMode {
@@ -2210,7 +2456,16 @@ extension RemuxCodecs {
             displayWidth: geometry.displayWidth, displayHeight: geometry.displayHeight,
             codedWidth: geometry.codedWidth, codedHeight: geometry.codedHeight, frameRate: fps,
             summary: summary, transform: transform)
-        if let generator { plan.transformReport = { generator.report } }
+        if let generator {
+            plan.transformReport = { generator.report }
+            let annexB = annexBSamples
+            plan.prepare = { frames in generator.prepare(annexB ? frames.map { annexBToLengthPrefixed($0) } : frames) }
+        } else if let persistence {
+            plan.transformReport = { persistence.report }
+        }
+        if sawHDR10Plus {
+            plan.probeNote = "HDR10+ of the file in \(framesWithHDR10Plus) of the first \(min(12, sampleFrames.count)) frame(s)"
+        }
         return .success(plan)
     }
 }

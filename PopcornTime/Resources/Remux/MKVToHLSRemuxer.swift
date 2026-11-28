@@ -509,9 +509,24 @@ final class MKVToHLSRemuxSession {
         lock.withLock { lockedProgress.finished = true }
     }
 
+    /// Logs once what a stateful video transform did over the first
+    /// `earlyReportSamples` samples written (about 30 s): a log exported
+    /// early, or a session cut short, still tells how the HDR10+ behaves.
+    private func logEarlyTransformReport(afterSamples count: Int) {
+        guard !earlyTransformReportLogged, let video = videoOutput else { return }
+        video.samplesWritten += count
+        guard video.samplesWritten >= Self.earlyReportSamples, let report = video.plan.transformReport?() else { return }
+        earlyTransformReportLogged = true
+        log("video, first \(video.samplesWritten) samples: \(report)")
+    }
+
+    /// Samples after which `logEarlyTransformReport` logs (30 s at 24 i/s).
+    static let earlyReportSamples = 720
+
     /// Logs once what a stateful video transform did (HDR10+ generated from
-    /// Dolby Vision: samples converted, reusing an earlier RPU, left HDR10),
-    /// since the summary only judges the first frames.
+    /// Dolby Vision: samples converted, reusing an earlier RPU, left HDR10;
+    /// the file's own HDR10+: samples given the previous one; how often it
+    /// changed), since the summary only judges the first frames.
     private func logTransformReport() {
         guard !transformReportLogged, let report = videoOutput?.plan.transformReport?() else { return }
         transformReportLogged = true
@@ -1518,6 +1533,8 @@ final class MKVToHLSRemuxSession {
     private var isFinished = false
     /// `logTransformReport` already ran.
     private var transformReportLogged = false
+    /// `logEarlyTransformReport` already logged.
+    private var earlyTransformReportLogged = false
     private var videoTrack: MKVTrack?
     private var audioCandidates: [MKVTrack] = []
     private var subtitleCandidates: [MKVTrack] = []
@@ -1787,6 +1804,8 @@ final class MKVToHLSRemuxSession {
         var measuredFrameRate = false
         /// Payload of the last keyframe written (tail fillers).
         var lastKeyframePayload: Data?
+        /// Samples written, until the early transform report is logged.
+        var samplesWritten = 0
         /// Duration given to the last sample written (90 kHz).
         var lastSampleDuration: Int64 = 0
         /// Output PTS of the previous segment: a source repeating a block
@@ -2176,6 +2195,7 @@ final class MKVToHLSRemuxSession {
             lockedSubtitles = subtitleRenditions
         }
         log("video: \(videoPlan.summary) [\(videoPlan.codecsString)\(videoPlan.supplementalCodecs.map { " + " + $0 } ?? "")] \(videoPlan.videoRange.rawValue)")
+        if let note = videoPlan.probeNote { log("video: \(note)") }
         for rendition in renditions {
             log("audio\(rendition.index): \(rendition.name) [\(rendition.codecs), CHANNELS \(rendition.channels)]\(rendition.isDefault ? " DEFAULT" : "")")
         }
@@ -3208,6 +3228,7 @@ final class MKVToHLSRemuxSession {
         video.lastSampleDuration = lastDuration
         var samples: [FMP4Muxer.Sample] = []
         samples.reserveCapacity(frames.count)
+        video.plan.prepare?(frames.map(\.data))
         for (i, frame) in frames.enumerated() {
             let payload = video.plan.transform?(frame.data) ?? frame.data
             if frame.keyframe { video.lastKeyframePayload = payload }
@@ -3216,6 +3237,7 @@ final class MKVToHLSRemuxSession {
                                             sync: frame.keyframe,
                                             compositionOffset: Int32(clamping: pts[i] - dts[i])))
         }
+        logEarlyTransformReport(afterSamples: frames.count)
         let videoStart = dts[0]
         var files = [SegmentFile(name: "vseg\(index).m4s" + suffix,
                                  data: FMP4Muxer.mediaSegment(sequence: sequence, trackSamples: [(video.config, UInt64(videoStart), samples)]))]
