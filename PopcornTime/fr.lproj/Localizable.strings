@@ -674,6 +674,32 @@
 "Profiles.Use.Busy" = "Disponible une fois la fenêtre ouverte refermée.";
 /* The profile editor: the profile was deleted meanwhile (another window). */
 "Profiles.Error.Gone" = "Ce profil n’existe plus.";
+"Profiles.Kid" = "Profil Enfant";
+"Profiles.Kid.Footer" = "N’affiche que les titres classés jusqu’à cette limite ; mettez un code PIN aux profils des adultes.";
+"Profiles.Kid.Footer.NoKey" = "Sans clé TMDB, peu de titres ont une classification ; mettez aussi un code PIN aux profils des adultes.";
+"Profiles.MaxRating" = "Classification maximale";
+"Profiles.MaxRating.G" = "Tous publics";
+"Profiles.MaxRating.PG" = "Jusqu’à PG";
+"Profiles.MaxRating.PG13" = "Jusqu’à PG-13";
+"Profiles.On" = "Oui";
+"Profiles.Off" = "Non";
+"Profiles.PIN" = "Code PIN";
+"Profiles.PIN.Add" = "Ajouter un code PIN…";
+"Profiles.PIN.Change" = "Modifier le code PIN…";
+"Profiles.PIN.Remove" = "Supprimer le code PIN";
+"Profiles.PIN.Footer" = "Un code PIN à 4 chiffres est demandé avant d’ouvrir ce profil.";
+"Profiles.PIN.Parent" = "Saisissez le code PIN d’un parent";
+"Profiles.PIN.Enter" = "Saisissez le code PIN de %@";
+"Profiles.PIN.New" = "Choisissez un code PIN à 4 chiffres";
+"Profiles.PIN.Confirm" = "Saisissez le code PIN à nouveau";
+"Profiles.PIN.Wrong" = "Code PIN incorrect. Réessayez.";
+"Profiles.PIN.Mismatch" = "Les codes PIN ne correspondent pas. Réessayez.";
+"Profiles.PIN.DeleteDigit" = "Effacer";
+"Profiles.PIN.LockedValue" = "Verrouillé";
+"Profiles.ValueFormat" = "%1$@ : %2$@";
+"Profiles.Error.InvalidPIN" = "Un code PIN compte 4 chiffres.";
+"Profiles.Kid.Refused" = "Pas dans ce profil";
+"Profiles.Kid.Refused.Message" = "Ce titre n’est pas classé pour ce profil Enfant.";
 /* 5.4.0 review-fixes-2 */
 /* Settings › Audio / Subtitle Language: the choice that follows the language the profile picks itself (the key never set). */
 "Settings.Language.Automatic" = "Automatique";

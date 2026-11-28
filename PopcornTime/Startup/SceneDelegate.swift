@@ -52,11 +52,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         // « Who's Watching? » first when the device has several profiles —
         // not for a launch to open a link (the Top Shelf's Play): the last
-        // profile watches it. A link that comes while it asks is opened
-        // after the pick.
-        if ProfileManager.shared.asksAtLaunch && launchURL == nil {
+        // profile watches it, unless it has a PIN (the Top Shelf would open
+        // it without one); the link is then opened after the pick. A link
+        // that comes while it asks is opened after the pick.
+        if ProfileManager.shared.asksAtLaunch && (launchURL == nil || ProfileManager.shared.active.hasPIN) {
             ProfilesPresenter.launchPicker(in: window) { [weak self] kept in
-                self?.installInterface(in: window, launchURL: nil, keptLink: kept, animated: true)
+                self?.installInterface(in: window, launchURL: kept == nil ? launchURL : nil, keptLink: kept, animated: true)
             }
             window.makeKeyAndVisible()
         } else {

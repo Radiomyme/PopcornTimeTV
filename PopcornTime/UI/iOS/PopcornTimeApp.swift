@@ -31,6 +31,8 @@ struct PopcornTimeApp: App {
         // The profiles' tastes keep a position saved again in memory a
         // while: written before the app may be killed.
         ProfileTaste.flushes(on: [UIApplication.didEnterBackgroundNotification, UIApplication.willTerminateNotification])
+        // Back from the Home Screen, Manage Profiles asks a parent's PIN again.
+        ProfileManager.shared.forgetsUnlock(on: [UIApplication.didEnterBackgroundNotification])
 
         #if DEBUG
         IOSDebugHooks.applySourceSwitches()

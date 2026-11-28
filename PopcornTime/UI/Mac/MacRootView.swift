@@ -139,6 +139,11 @@ struct MacRootView: View {
         .sheet(isPresented: $showWhatsNew) {
             WhatsNewView { showWhatsNew = false }
         }
+        .alert(profilesLocalized("Profiles.Kid.Refused"), isPresented: $navigator.refusedLink) {
+            Button(profilesLocalized("OK"), role: .cancel) {}
+        } message: {
+            Text(verbatim: profilesLocalized("Profiles.Kid.Refused.Message"))
+        }
         // « Vos langues » waits for the other sheets of the window.
         .onChange(of: showWhatsNew) { _, _ in presentLanguagesIfDue() }
         .onChange(of: navigator.showsProfilePicker) { _, _ in presentLanguagesIfDue() }
@@ -161,7 +166,9 @@ struct MacRootView: View {
             defer { ProfileLaunchQuestion.shared.pickerClosed() }
             guard let id = profilePicked else { return }
             profilePicked = nil
-            if id != ProfileManager.shared.activeID { ProfileManager.shared.activate(id) }
+            // The profile in use too: it may be picked with its PIN once
+            // the one in use was deleted (`activeNeedsPick`).
+            ProfileManager.shared.activate(id)
         }) {
             MacProfilePickerSheet { picked in
                 profilePicked = picked

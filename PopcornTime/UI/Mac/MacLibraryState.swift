@@ -30,6 +30,11 @@ final class MacLibraryState: ObservableObject {
     #endif
 
     private var libraryObserver: NSObjectProtocol?
+    private var ratingsObserver: NSObjectProtocol?
+    /// The watchlist as stored; a kids profile sees the titles of it rated
+    /// for it (`watchlistMovies`, `watchlistShows`).
+    private var storedMovies: [Movie] = []
+    private var storedShows: [Show] = []
 
     init() {
         reload()
@@ -37,10 +42,16 @@ final class MacLibraryState: ObservableObject {
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadStored() }
         }
+        // A kids profile: the titles shown as their ratings come.
+        ratingsObserver = NotificationCenter.default.addObserver(forName: ContentRatingStore.didChangeNotification, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setWatchlist() }
+        }
     }
 
     deinit {
         if let libraryObserver { NotificationCenter.default.removeObserver(libraryObserver) }
+        if let ratingsObserver { NotificationCenter.default.removeObserver(ratingsObserver) }
     }
 
     /// The lists stored on this Mac, without asking Trakt.
@@ -97,15 +108,14 @@ final class MacLibraryState: ObservableObject {
 
     /// Only what changed is published: unchanged pages don't redraw.
     private func setWatchlist(movies: [Movie]? = nil, shows: [Show]? = nil) {
-        if let movies {
-            let list = Self.unique(movies)
-            if list.map(\.id) != watchlistMovies.map(\.id) { watchlistMovies = list }
-        }
-        if let shows {
-            let list = Self.unique(shows)
-            if list.map(\.id) != watchlistShows.map(\.id) { watchlistShows = list }
-        }
-        let ids = Set(watchlistMovies.map(\.id)).union(watchlistShows.map(\.id))
+        if let movies { storedMovies = Self.unique(movies) }
+        if let shows { storedShows = Self.unique(shows) }
+        let visibleMovies = ContentRestriction.visible(storedMovies)
+        if visibleMovies.map(\.id) != watchlistMovies.map(\.id) { watchlistMovies = visibleMovies }
+        let visibleShows = ContentRestriction.visible(storedShows)
+        if visibleShows.map(\.id) != watchlistShows.map(\.id) { watchlistShows = visibleShows }
+        // Every title of the list: a poster's mark says whether it is in it.
+        let ids = Set(storedMovies.map(\.id)).union(storedShows.map(\.id))
         if ids != watchlistIDs { watchlistIDs = ids }
     }
 

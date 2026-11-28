@@ -130,6 +130,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         guard let id = Self.mediaID(of: download) else { return nil }
         let title = metadata[MPMediaItemPropertyTitle] as? String ?? ""
         let kind: DownloadsEntry.Kind
+        var titleID: String? = id
         var artwork = metadata[MPMediaItemPropertyArtwork] as? String
         if let type = metadata[MPMediaItemPropertyMediaType] as? NSNumber,
            MPMediaType(rawValue: type.uintValue) == .episode {
@@ -137,6 +138,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             kind = .episode(show: show?[MPMediaItemPropertyTitle] as? String ?? "",
                             season: metadata[MPMediaItemPropertySeason] as? Int ?? 0,
                             number: metadata[MPMediaItemPropertyEpisode] as? Int ?? 0)
+            titleID = show?[MPMediaItemPropertyPersistentID] as? String
             // The show's poster: every row has a poster of the same shape.
             if let poster = show?[MPMediaItemPropertyArtwork] as? String, !poster.isEmpty { artwork = poster }
         } else {
@@ -153,6 +155,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
                                    progress: Double(download.torrentStatus.totalProgress),
                                    bytesPerSecond: Int64(max(download.torrentStatus.downloadSpeed, 0)),
                                    totalBytes: Self.fileSize(of: download))
+        entry.titleID = titleID
         if entry.phase == .finished { entry.progress = 1 }
         if entry.phase != .downloading { entry.bytesPerSecond = 0 }
         if let failure = failed[id] {

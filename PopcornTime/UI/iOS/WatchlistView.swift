@@ -43,6 +43,10 @@ struct WatchlistView: View {
         .toolbar { RootToolbar() }
         .homeFactsFeed()
         .onAppear(perform: reload)
+        // A kids profile: its titles shown as their ratings come.
+        .onReceive(NotificationCenter.default.publisher(for: ContentRatingStore.didChangeNotification)) { _ in
+            if ContentRestriction.current != nil { reload() }
+        }
     }
 
     private func section<Item: CatalogItem>(_ title: LocalizedStringKey, items: [Item], metrics: PosterGrid,
@@ -80,10 +84,11 @@ struct WatchlistView: View {
         })
     }
 
-    /// One entry per id, the last added first (the list is append-only JSON).
+    /// One entry per id, the last added first (the list is append-only
+    /// JSON); a kids profile's, the titles rated for it.
     private func unique<T: Media>(_ items: [T]) -> [T] {
         var seen = Set<String>()
-        return items.reversed().filter { seen.insert($0.id).inserted }
+        return ContentRestriction.visible(items.reversed().filter { seen.insert($0.id).inserted })
     }
 }
 

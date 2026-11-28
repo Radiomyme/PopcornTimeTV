@@ -106,6 +106,11 @@ struct RootTabView: View {
         .sheet(isPresented: $showLanguages, onDismiss: { languagesQueue.finished() }) {
             LanguagesLaunchSheet { showLanguages = false }
         }
+        .alert(profilesLocalized("Profiles.Kid.Refused"), isPresented: Bindable(router).refusedLink) {
+            Button(profilesLocalized("OK"), role: .cancel) {}
+        } message: {
+            Text(verbatim: profilesLocalized("Profiles.Kid.Refused.Message"))
+        }
         .sheet(isPresented: Bindable(router).showsSettings) {
             NavigationStack {
                 SettingsView()

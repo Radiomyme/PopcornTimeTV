@@ -66,6 +66,10 @@ final class AppRouter {
     /// field and forgets it (`SearchView`).
     var searchRequest: String?
     private var paths: [AppTab: NavigationPath] = [:]
+    /// Title links a kids profile was found allowed to open, while they are.
+    @ObservationIgnored private var allowedLinks = Set<String>()
+    /// A title link the kids profile may not open: said (`RootTabView`).
+    var refusedLink = false
 
     /// The title's page on top of a tab's stack, as it told when it appeared
     /// (`MediaDetailView`): a link to that title is handed to it rather
@@ -155,6 +159,21 @@ final class AppRouter {
             if !text.isEmpty { searchRequest = text }
             selection = .search
         case let .page(kind, id, title, request):
+            // A kids profile opens only a title rated for it.
+            if ContentRestriction.current != nil, !allowedLinks.contains(id) {
+                ContentRestriction.allowsOpening(id) { [weak self] allowed in
+                    guard let self else { return }
+                    guard allowed else {
+                        print("[AppLink] \(id) not opened: not rated for this kids profile")
+                        self.refusedLink = true
+                        return
+                    }
+                    self.allowedLinks.insert(id)
+                    self.show(action)
+                    self.allowedLinks.remove(id)
+                }
+                return
+            }
             showsSettings = false
             // The page of that title is already in front: it takes the link.
             if let page = pagesOnTop[selection], page.depth > 0, page.depth == (paths[selection]?.count ?? 0),

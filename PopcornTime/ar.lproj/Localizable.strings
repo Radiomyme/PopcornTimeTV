@@ -975,6 +975,32 @@
 "Profiles.Use.Busy" = "يتوفر بعد إغلاق النافذة المفتوحة.";
 /* The profile editor: the profile was deleted meanwhile (another window). */
 "Profiles.Error.Gone" = "لم يعد هذا الملف الشخصي موجودًا.";
+"Profiles.Kid" = "ملف شخصي للأطفال";
+"Profiles.Kid.Footer" = "يعرض فقط العناوين المصنّفة حتى هذا الحد؛ ضع رمز PIN لملفات البالغين.";
+"Profiles.Kid.Footer.NoKey" = "بدون مفتاح TMDB قلّما تكون للعناوين تصنيفات؛ ضع أيضًا رمز PIN لملفات البالغين.";
+"Profiles.MaxRating" = "التصنيف الأقصى";
+"Profiles.MaxRating.G" = "لجميع الأعمار";
+"Profiles.MaxRating.PG" = "حتى PG";
+"Profiles.MaxRating.PG13" = "حتى PG-13";
+"Profiles.On" = "نعم";
+"Profiles.Off" = "لا";
+"Profiles.PIN" = "رمز PIN للملف";
+"Profiles.PIN.Add" = "إضافة رمز PIN…";
+"Profiles.PIN.Change" = "تغيير رمز PIN…";
+"Profiles.PIN.Remove" = "إزالة رمز PIN";
+"Profiles.PIN.Footer" = "يُطلب رمز PIN من 4 أرقام قبل فتح هذا الملف الشخصي.";
+"Profiles.PIN.Parent" = "أدخل رمز PIN لأحد الوالدين";
+"Profiles.PIN.Enter" = "أدخل رمز PIN الخاص بـ %@";
+"Profiles.PIN.New" = "اختر رمز PIN من 4 أرقام";
+"Profiles.PIN.Confirm" = "أدخل رمز PIN مرة أخرى";
+"Profiles.PIN.Wrong" = "رمز PIN غير صحيح. حاول مرة أخرى.";
+"Profiles.PIN.Mismatch" = "رمزا PIN غير متطابقين. حاول مرة أخرى.";
+"Profiles.PIN.DeleteDigit" = "حذف";
+"Profiles.PIN.LockedValue" = "مقفل";
+"Profiles.ValueFormat" = "%1$@: %2$@";
+"Profiles.Error.InvalidPIN" = "يتكون رمز PIN من 4 أرقام.";
+"Profiles.Kid.Refused" = "غير متاح في هذا الملف الشخصي";
+"Profiles.Kid.Refused.Message" = "هذا العنوان غير مصنّف لهذا الملف الشخصي للأطفال.";
 /* 5.4.0 review-fixes-2 */
 /* Settings › Audio / Subtitle Language: the choice that follows the language the profile picks itself (the key never set). */
 "Settings.Language.Automatic" = "تلقائي";

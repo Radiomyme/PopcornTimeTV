@@ -979,6 +979,32 @@
 "Profiles.Use.Busy" = "Disponible cuando se cierre la ventana abierta.";
 /* The profile editor: the profile was deleted meanwhile (another window). */
 "Profiles.Error.Gone" = "Este perfil ya no existe.";
+"Profiles.Kid" = "Perfil infantil";
+"Profiles.Kid.Footer" = "Solo muestra títulos clasificados hasta este límite; pon un PIN a los perfiles de los adultos.";
+"Profiles.Kid.Footer.NoKey" = "Sin clave de TMDB, pocos títulos tienen clasificación; pon también un PIN a los perfiles de los adultos.";
+"Profiles.MaxRating" = "Clasificación máxima";
+"Profiles.MaxRating.G" = "Todos los públicos";
+"Profiles.MaxRating.PG" = "Hasta PG";
+"Profiles.MaxRating.PG13" = "Hasta PG-13";
+"Profiles.On" = "Sí";
+"Profiles.Off" = "No";
+"Profiles.PIN" = "PIN del perfil";
+"Profiles.PIN.Add" = "Añadir PIN…";
+"Profiles.PIN.Change" = "Cambiar PIN…";
+"Profiles.PIN.Remove" = "Eliminar PIN";
+"Profiles.PIN.Footer" = "Se pide un PIN de 4 dígitos antes de abrir este perfil.";
+"Profiles.PIN.Parent" = "Introduce el PIN de un adulto";
+"Profiles.PIN.Enter" = "Introduce el PIN de %@";
+"Profiles.PIN.New" = "Elige un PIN de 4 dígitos";
+"Profiles.PIN.Confirm" = "Vuelve a introducir el PIN";
+"Profiles.PIN.Wrong" = "PIN incorrecto. Inténtalo de nuevo.";
+"Profiles.PIN.Mismatch" = "Los PIN no coinciden. Inténtalo de nuevo.";
+"Profiles.PIN.DeleteDigit" = "Borrar";
+"Profiles.PIN.LockedValue" = "Bloqueado";
+"Profiles.ValueFormat" = "%1$@: %2$@";
+"Profiles.Error.InvalidPIN" = "Un PIN tiene 4 dígitos.";
+"Profiles.Kid.Refused" = "No disponible en este perfil";
+"Profiles.Kid.Refused.Message" = "Este título no está clasificado para este perfil infantil.";
 /* 5.4.0 review-fixes-2 */
 /* Settings › Audio / Subtitle Language: the choice that follows the language the profile picks itself (the key never set). */
 "Settings.Language.Automatic" = "Automático";
