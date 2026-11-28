@@ -143,12 +143,13 @@ enum DetailMerge {
     /// `completion` given the titles a kids profile may see, once the
     /// ratings they lack were asked; unchanged for another profile.
     static func admittingRelated<T: Media>(_ completion: @escaping ([T]) -> Void,
-                                           restriction: ContentRestriction? = ContentRestriction.current) -> ([T]) -> Void {
+                                           restriction: ContentRestriction? = ContentRestriction.current,
+                                           store: ContentRatingStore = .shared,
+                                           wait: TimeInterval = ContentRatingStore.listWait) -> ([T]) -> Void {
         guard let restriction else { return completion }
         return { related in
-            let store = ContentRatingStore.shared
             let missing = ContentRestriction.unrated(related.map { ($0.id, ($0 as? Movie)?.certification) }, store: store)
-            store.resolve(missing, timeout: ContentRatingStore.listWait) {
+            store.resolve(missing, timeout: wait) {
                 completion(related.filter { restriction.admits(imdbId: $0.id, certification: ($0 as? Movie)?.certification, store: store) })
             }
         }

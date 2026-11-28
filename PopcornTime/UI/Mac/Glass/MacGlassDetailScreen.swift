@@ -158,6 +158,10 @@ final class MacGlassDetailController {
     @ObservationIgnored private var loadedPeople: (actors: [Actor], crew: [Crew])?
     /// Related titles and people are asked once, when the record is in.
     @ObservationIgnored private var didLoadExtras = false
+    /// A kids profile: « More Like This » asked again as ratings come.
+    @ObservationIgnored private var ratingsObserver: ContentRatingsObserver?
+    /// Bumped by each request of the related titles: an older answer is dropped.
+    @ObservationIgnored private var relatedLoads = 0
     /// The show's guide has been taken in (season chosen, next episode's
     /// sources asked ahead).
     @ObservationIgnored private var didTakeGuide = false
@@ -246,6 +250,10 @@ final class MacGlassDetailController {
         MacGlassDetailDebug.applyTamperingOnce()
         #endif
         session.onChange = { [weak self] change in self?.sessionChanged(change) }
+        ratingsObserver = ContentRatingsObserver { [weak self] in
+            guard let self, self.didLoadExtras, !self.model.isLoadingRelated else { return }
+            self.loadRelated(quietly: true)
+        }
         session.start()
         applyContent()
         applyState()
@@ -422,11 +430,16 @@ final class MacGlassDetailController {
 
     /// "Viewers Also Watched": the keyless sources (YTS / Cinemeta), Trakt
     /// only for a connected account (`DetailExtras`).
-    private func loadRelated() {
-        model.isLoadingRelated = true
+    /// `quietly` (ratings learned, a kids profile): the shelf stays as it is
+    /// until the answer, and is replaced only when its titles changed.
+    private func loadRelated(quietly: Bool = false) {
+        if !quietly { model.isLoadingRelated = true }
+        relatedLoads += 1
+        let asked = relatedLoads
         let finish: ([Media]) -> Void = { [weak self] related in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, asked == self.relatedLoads else { return }
+                if quietly, GlassDetailAdapter.related(related).map(\.id) == self.model.related.map(\.id) { return }
                 self.page.relatedMedia = Dictionary(related.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 self.model.related = GlassDetailAdapter.related(related)
                 self.model.isLoadingRelated = false

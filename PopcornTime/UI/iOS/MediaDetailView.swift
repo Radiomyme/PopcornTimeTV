@@ -117,6 +117,10 @@ final class MediaDetailViewModel: ObservableObject {
     /// time the session hands a new one.
     private var movieExtras: (related: [Movie], actors: [Actor], crew: [Crew]) = ([], [], [])
     private var showExtras: (related: [Show], actors: [Actor], crew: [Crew]) = ([], [], [])
+    /// A kids profile: « More Like This » asked again as ratings come.
+    private var ratingsObserver: ContentRatingsObserver?
+    /// Bumped by each request of the related titles: an older answer is dropped.
+    private var relatedLoads = 0
 
     /// The sources are still searched (the "Choose Quality" list says so;
     /// Play shows a spinner until one is known).
@@ -291,17 +295,47 @@ final class MediaDetailViewModel: ObservableObject {
         session?.cancelPress()
     }
 
-    /// Fills the related titles and cast rows (TMDB with a key, else the keyless sources)
-    /// (YTS, Cinemeta, TVMaze); Trakt only for a connected account
-    /// (`DetailExtras`).
-    private func loadRelatedAndPeople(of movie: Movie) {
+    private func loadRelated(of movie: Movie) {
+        relatedLoads += 1
+        let asked = relatedLoads
         DetailExtras.related(movie) { [weak self] related in
             DispatchQueue.main.async {
-                guard let self, self.session?.id == movie.id else { return }
+                guard let self, asked == self.relatedLoads, self.session?.id == movie.id else { return }
                 self.movieExtras.related = related
                 self.enrichedMovie?.related = related
             }
         }
+    }
+
+    private func loadRelated(of show: Show) {
+        relatedLoads += 1
+        let asked = relatedLoads
+        DetailExtras.related(show) { [weak self] related in
+            DispatchQueue.main.async {
+                guard let self, asked == self.relatedLoads, self.session?.id == show.id else { return }
+                self.showExtras.related = related
+                self.enrichedShow?.related = related
+            }
+        }
+    }
+
+    /// A kids profile: « More Like This » asked again as ratings come (the
+    /// title's related titles once they were asked).
+    private func watchRatings() {
+        guard ratingsObserver == nil else { return }
+        ratingsObserver = ContentRatingsObserver { [weak self] in
+            guard let self, let session = self.session, self.extrasLoadedFor == session.id else { return }
+            if let movie = session.movie { self.loadRelated(of: movie) }
+            if let show = session.show { self.loadRelated(of: show) }
+        }
+    }
+
+    /// Fills the related titles and cast rows (TMDB with a key, else the keyless sources)
+    /// (YTS, Cinemeta, TVMaze); Trakt only for a connected account
+    /// (`DetailExtras`).
+    private func loadRelatedAndPeople(of movie: Movie) {
+        watchRatings()
+        loadRelated(of: movie)
         DetailExtras.people(forMediaOfType: .movies, id: movie.id) { [weak self] actors, crew in
             DispatchQueue.main.async {
                 guard let self, self.session?.id == movie.id else { return }
@@ -314,13 +348,8 @@ final class MediaDetailViewModel: ObservableObject {
     }
 
     private func loadRelatedAndPeople(of show: Show) {
-        DetailExtras.related(show) { [weak self] related in
-            DispatchQueue.main.async {
-                guard let self, self.session?.id == show.id else { return }
-                self.showExtras.related = related
-                self.enrichedShow?.related = related
-            }
-        }
+        watchRatings()
+        loadRelated(of: show)
         DetailExtras.people(forMediaOfType: .shows, id: show.id) { [weak self] actors, crew in
             DispatchQueue.main.async {
                 guard let self, self.session?.id == show.id else { return }

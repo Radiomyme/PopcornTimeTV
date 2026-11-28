@@ -10,6 +10,8 @@ struct MacPersonGridView: View {
     @State private var titles: [Media]?
     /// TMDB did not answer: « TMDB isn't answering » and Try Again.
     @State private var failed = false
+    /// Bumped by each request: an older answer is dropped.
+    @State private var loads = 0
     @State private var width = MacPosterGrid.defaultWidth
 
     var body: some View {
@@ -22,7 +24,7 @@ struct MacPersonGridView: View {
                 } description: {
                     Text("Person.Unanswered.Detail")
                 } actions: {
-                    Button("Try Again", action: load)
+                    Button("Try Again") { load() }
                 }
                 .padding(.top, 60)
             } else if let titles {
@@ -62,13 +64,24 @@ struct MacPersonGridView: View {
             guard titles == nil, !failed else { return }
             load()
         }
+        // A kids profile: its titles shown as their ratings come.
+        .onReceive(NotificationCenter.default.publisher(for: ContentRatingStore.didChangeNotification)) { _ in
+            if ContentRestriction.current != nil, titles != nil { load(quietly: true) }
+        }
     }
 
-    /// The person's titles from TMDB; nil (no answer): `failed`.
-    private func load() {
-        failed = false
-        titles = nil
+    /// The person's titles from TMDB; nil (no answer): `failed`. `quietly`
+    /// (ratings learned): the titles shown stay until the new answer, and
+    /// stay if there is none.
+    private func load(quietly: Bool = false) {
+        loads += 1
+        let asked = loads
+        if !quietly {
+            failed = false
+            titles = nil
+        }
         DetailExtras.titles(of: person) { answer in
+            guard asked == loads, !(quietly && answer == nil) else { return }
             titles = answer
             failed = answer == nil
         }

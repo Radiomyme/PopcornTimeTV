@@ -358,6 +358,101 @@ final class TMDBDetailClientTests: CheckedTestCase {
         eq(none.otherDirectors, ["Dee Director", "Old Name"], "every director a name, as before")
     }
 
+    // MARK: Kids profiles
+
+    /// A ratings store answering from `ratings` at once (no entry: unrated), on its own center.
+    private func ratingsStore(_ ratings: [String: String], center: NotificationCenter = NotificationCenter()) -> ContentRatingStore {
+        return ContentRatingStore(fileURL: nil, lookup: { id, done in
+            done(ratings[id].map(ContentRatingLookup.rated) ?? .unrated)
+        }, center: center)
+    }
+
+    /// A kids profile's « More Like This »: TMDB's related titles rated for it only (a title
+    /// without a rating is not shown), and the keyless sources' just the same.
+    func testAKidsProfileSeesTheRelatedTitlesRatedForIt() {
+        let client = makeClient()
+        let movie = Movie(cinemeta: ["id": movieIds[2], "name": "Halloween"])!
+        let store = ratingsStore([movieIds[4]: "PG", movieIds[5]: "R", movieIds[6]: "G", movieIds[8]: "PG-13"])
+        let kids = ContentRestriction(maxRating: .pg)
+        let related: [Movie]? = wait { done in
+            DetailExtras.related(movie, tmdb: client, keyless: { _, _ in XCTFail("no keyless source") },
+                                 restriction: kids, store: store, wait: 2, completion: done)
+        }
+        eq(related?.map(\.id) ?? [], [movieIds[4], movieIds[6]], "PG and G kept, R and PG-13 left out, the unrated one too")
+
+        let everyone: [Movie]? = wait { done in
+            DetailExtras.related(movie, tmdb: client, keyless: { _, _ in }, restriction: nil, store: store, wait: 2, completion: done)
+        }
+        eq(everyone?.map(\.id) ?? [], Array(movieIds[4...8]), "a profile for everyone: every title")
+
+        let none = TMDBStreamingClient(ids: TMDBIdCache(file: nil))
+        none.apiKey = { nil }
+        let keyless: [Movie]? = wait { done in
+            DetailExtras.related(movie, tmdb: TMDBDetailClient(client: none), keyless: { _, done in
+                done([Movie(cinemeta: ["id": "tt0000001", "name": "Rated R"])!, Movie(cinemeta: ["id": "tt0000002", "name": "Rated G"])!])
+            }, restriction: kids, store: self.ratingsStore(["tt0000001": "R", "tt0000002": "G"]), wait: 2, completion: done)
+        }
+        eq(keyless?.map(\.id) ?? [], ["tt0000002"], "without a key: the keyless sources' titles filtered too")
+    }
+
+    /// A kids profile's view of a person's page: their movies and shows rated for it, in TMDB's
+    /// order; TMDB not answering stays nil (« TMDB isn't answering »), not an empty page.
+    func testAKidsProfileSeesThePersonsTitlesRatedForIt() {
+        let ada = Actor(name: "Ada Fictional", imdbId: "nm9300001")
+        let store = ratingsStore([movieIds[6]: "PG", showIds[2]: "TV-Y7", movieIds[9]: "R"])
+        let kids = ContentRestriction(maxRating: .pg)
+        let titles = wait { DetailExtras.titles(of: ada, tmdb: makeClient(), restriction: kids, store: store, wait: 2, completion: $0) } ?? nil
+        eq(titles?.map(\.id) ?? [], [movieIds[6], showIds[2]], "the PG movie and the TV-Y7 show; R and unrated left out")
+        check(titles?[1] is Show == true, "a show stays a show")
+
+        let allAges = wait { DetailExtras.titles(of: ada, tmdb: makeClient(), restriction: ContentRestriction(maxRating: .allAges),
+                                                 store: store, wait: 2, completion: $0) } ?? nil
+        eq(allAges?.map(\.id) ?? ["?"], [], "All Ages: none of them")
+
+        let everyone = wait { DetailExtras.titles(of: ada, tmdb: makeClient(), restriction: nil, store: store, completion: $0) } ?? nil
+        eq(everyone?.count ?? 0, 4, "a profile for everyone: the four titles")
+
+        var called = false
+        var unanswered = false
+        DetailExtras.titles(of: ada, tmdb: makeClient(answers: false), restriction: kids, store: store, wait: 2) {
+            unanswered = $0 == nil; called = true
+        }
+        check(homeWait(10) { called }, "an unanswered page calls back")
+        check(unanswered, "no answer from TMDB: nil, the page says TMDB isn't answering")
+    }
+
+    /// A rating that comes after the list was shown: the store says so
+    /// (`didChangeNotification`), the page asks again (`ContentRatingsObserver`, a kids
+    /// profile only) and the title now rated for the profile is in.
+    func testAPersonsTitleComesWhenItsRatingDoes() {
+        let ada = Actor(name: "Ada Fictional", imdbId: "nm9300001")
+        let center = NotificationCenter()
+        let late = movieIds[5]
+        let pending = TMDBGathered<[(ContentRatingLookup) -> Void]>([])
+        let store = ContentRatingStore(fileURL: nil, lookup: { id, done in
+            if id == late { return pending.update { $0.append(done) } }
+            done([self.movieIds[6]: "PG"][id].map(ContentRatingLookup.rated) ?? .unrated)
+        }, center: center)
+        let kids = ContentRestriction(maxRating: .pg)
+        let client = makeClient()
+        let first = wait { DetailExtras.titles(of: ada, tmdb: client, restriction: kids, store: store, wait: 0.3, completion: $0) } ?? nil
+        eq(first?.map(\.id) ?? [], [movieIds[6]], "its rating not in yet: left out after the wait")
+
+        var refreshes = 0
+        var restricted = true
+        let observer = ContentRatingsObserver(center: center, isRestricted: { restricted }) { refreshes += 1 }
+        pending.value.forEach { $0(.rated("G")) }
+        check(homeWait(5) { refreshes == 1 }, "the rating learned: the page asks again")
+        let second = wait { DetailExtras.titles(of: ada, tmdb: client, restriction: kids, store: store, wait: 0.3, completion: $0) } ?? nil
+        eq(second?.map(\.id) ?? [], [movieIds[6], late], "now rated G: in, in TMDB's order")
+
+        restricted = false
+        center.post(name: ContentRatingStore.didChangeNotification, object: store)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        eq(refreshes, 1, "a profile for everyone: nothing asked again")
+        withExtendedLifetime(observer) {}
+    }
+
     // MARK: Texts
 
     /// « TMDB isn't answering » on a person's page, and the TMDB key's texts naming the cast

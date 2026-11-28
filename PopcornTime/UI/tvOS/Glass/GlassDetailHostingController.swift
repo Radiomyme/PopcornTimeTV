@@ -50,6 +50,10 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     private var playsLinkedEpisode = false
 
     private var relatedItems: [String: Media] = [:]
+    /// A kids profile: « More Like This » asked again as ratings come.
+    private var ratingsObserver: ContentRatingsObserver?
+    /// Bumped by each request of the related titles: an older answer is dropped.
+    private var relatedLoads = 0
     private var people: [String: Person] = [:]
     /// The cast and crew `loadPeople` found, put back on the movie each time
     /// the session hands a new one.
@@ -154,6 +158,10 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
         super.viewDidLoad()
         view.backgroundColor = .black
         PTTorrentDownloadManager.shared().add(self)
+        ratingsObserver = ContentRatingsObserver { [weak self] in
+            guard let self, self.didLoadExtras, !self.model.isLoadingRelated else { return }
+            self.loadRelated(quietly: true)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -294,11 +302,16 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
         session.retry()
     }
 
-    private func loadRelated() {
-        model.isLoadingRelated = true
+    /// `quietly` (ratings learned, a kids profile): the shelf stays as it is
+    /// until the answer, and is replaced only when its titles changed.
+    private func loadRelated(quietly: Bool = false) {
+        if !quietly { model.isLoadingRelated = true }
+        relatedLoads += 1
+        let asked = relatedLoads
         let finish: ([Media]) -> Void = { [weak self] related in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, asked == self.relatedLoads else { return }
+                if quietly, GlassDetailAdapter.related(related).map(\.id) == self.model.related.map(\.id) { return }
                 self.relatedItems = Dictionary(related.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 self.model.related = GlassDetailAdapter.related(related)
                 self.model.isLoadingRelated = false

@@ -324,3 +324,27 @@ struct TMDBRatingLookup {
         }.resume()
     }
 }
+
+/// A screen of a kids profile asking its list again as ratings come
+/// (`ContentRatingStore.didChangeNotification`): a page's related titles,
+/// a person's titles — a title left out while its rating was unknown shows
+/// once it is known to be rated for the profile. `refresh` runs on the main
+/// queue, only while a kids profile is active; nothing after `deinit`.
+public final class ContentRatingsObserver {
+    private let center: NotificationCenter
+    private var token: NSObjectProtocol?
+
+    public init(center: NotificationCenter = .default,
+                isRestricted: @escaping () -> Bool = { ContentRestriction.current != nil },
+                refresh: @escaping () -> Void) {
+        self.center = center
+        token = center.addObserver(forName: ContentRatingStore.didChangeNotification, object: nil, queue: .main) { _ in
+            guard isRestricted() else { return }
+            refresh()
+        }
+    }
+
+    deinit {
+        if let token { center.removeObserver(token) }
+    }
+}

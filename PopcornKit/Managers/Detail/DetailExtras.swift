@@ -9,16 +9,21 @@ import Foundation
 /// to the same sources when it fails. A section with nothing stays hidden.
 public enum DetailExtras {
 
-    /// Titles to suggest next to `media`, on the main queue.
+    /// Titles to suggest next to `media`, on the main queue. A kids profile:
+    /// the titles rated for it, TMDB's as the keyless sources' (a page
+    /// asks again when ratings come: `ContentRatingStore.didChangeNotification`).
     public static func related<T: Media>(_ media: T, completion: @escaping ([T]) -> Void) {
-        // A kids profile: the titles rated for it, TMDB's as the keyless sources'.
-        related(media, tmdb: .shared, keyless: keylessRelated, completion: DetailMerge.admittingRelated(completion))
+        related(media, tmdb: .shared, keyless: keylessRelated, restriction: ContentRestriction.current, completion: completion)
     }
 
-    /// `keyless`: the sources asked without TMDB's answer (the tests' own).
+    /// `keyless`: the sources asked without TMDB's answer; `restriction`:
+    /// a kids profile's (the tests' own).
     static func related<T: Media>(_ media: T, tmdb: TMDBDetailClient,
                                   keyless: @escaping (T, @escaping ([T]) -> Void) -> Void,
+                                  restriction: ContentRestriction? = nil, store: ContentRatingStore = .shared,
+                                  wait: TimeInterval = ContentRatingStore.listWait,
                                   completion: @escaping ([T]) -> Void) {
+        let completion = DetailMerge.admittingRelated(completion, restriction: restriction, store: store, wait: wait)
         let fallback = { keyless(media, completion) }
         guard tmdb.isAvailable, let kind = kind(of: media) else { return fallback() }
         tmdb.related(imdbId: media.id, kind: kind) { related in
@@ -55,9 +60,17 @@ public enum DetailExtras {
 
     /// The titles of `person`'s page, on the main queue; nil when TMDB did
     /// not answer (the page says so and offers Try Again: `unansweredError`).
-    /// A kids profile: the titles rated for it.
+    /// A kids profile: the titles rated for it (a page asks again when
+    /// ratings come: `ContentRatingStore.didChangeNotification`).
     public static func titles(of person: Person, completion: @escaping ([Media]?) -> Void) {
-        TMDBDetailClient.shared.credits(of: person, completion: DetailMerge.admittingTitles(completion))
+        titles(of: person, tmdb: .shared, restriction: ContentRestriction.current, completion: completion)
+    }
+
+    /// `restriction`: a kids profile's (the tests' own).
+    static func titles(of person: Person, tmdb: TMDBDetailClient, restriction: ContentRestriction?,
+                       store: ContentRatingStore = .shared, wait: TimeInterval = ContentRatingStore.listWait,
+                       completion: @escaping ([Media]?) -> Void) {
+        tmdb.credits(of: person, completion: DetailMerge.admittingTitles(completion, restriction: restriction, store: store, wait: wait))
     }
 
     /// The error domain of a person's page TMDB did not answer for.
