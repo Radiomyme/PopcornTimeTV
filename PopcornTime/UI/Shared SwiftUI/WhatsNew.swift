@@ -59,7 +59,23 @@ struct WhatsNewRelease {
 
     /// The notes shown at launch and from Settings: the latest release's
     /// (keep CHANGELOG.md's section of that version in step).
-    static let current = v5_6_0
+    static let current = v5_6_1
+
+    /// What is new since 5.6.0 (CHANGELOG.md's "5.6.1").
+    static let v5_6_1 = WhatsNewRelease(version: "5.6.1", items: [
+        WhatsNewItem(id: "opening", symbol: "sparkles",
+                     titleFR: "Une ouverture animée",
+                     bodyFR: "La mascotte vous accueille au lancement. Vous pouvez la couper dans les Réglages.",
+                     titleEN: "An animated opening",
+                     bodyEN: "The mascot greets you at launch. You can turn it off in Settings.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "menu-home", symbol: "house",
+                     titleFR: "Menu ramène à l'Accueil",
+                     bodyFR: "Depuis n'importe quel onglet, Menu revient à l'Accueil, puis quitte l'app.",
+                     titleEN: "Menu goes Home",
+                     bodyEN: "From any tab, Menu goes back to Home, then leaves the app.",
+                     platforms: [.tvOS]),
+    ])
 
     /// What is new since 5.5.1 (CHANGELOG.md's "5.6.0"): at most eight
     /// items per platform.

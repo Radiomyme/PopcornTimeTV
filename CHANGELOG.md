@@ -5,6 +5,33 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.6.1
+
+Its short form is shown once after the update (`WhatsNewRelease.v5_6_1`). Built on the pull
+request of [RougeCiel](https://github.com/RougeCiel),
+[#19](https://github.com/Radiomyme/PopcornTimeTV/pull/19), reviewed and completed on every
+platform. Checked with the unit tests, the builds of the three platforms, the Apple TV UI tests
+and the iPhone, iPad and Mac simulators; not yet seen on a real device.
+
+**Opening titles (Apple TV, iPhone / iPad, Mac)**
+([#19](https://github.com/Radiomyme/PopcornTimeTV/pull/19))
+- At a cold launch the app's mascot rises out of the dark, « POPCORN TIME » writes itself and
+  the picture dives into the app (about 3 s); any button, tap, click or key skips it without
+  reaching the app, and Reduce Motion gets a plain fade. One picture for the three platforms.
+- Never over what the launch asks (Terms of Service, What's New, « Your Languages »), never over
+  « Who's Watching? » or a PIN (they play once the profile is in), never for a launch that opens
+  a link, a restored scene or a second window. Settings › Startup › Opening Animation turns them
+  off.
+
+**Menu goes to Home (Apple TV)**
+- From the first screen of any tab, Menu goes to Home with the focus on its tab; the next press
+  leaves the app. Lower in a page Menu still goes back up first, and pushed pages still pop. The
+  Siri Remote's Menu has no equivalent on the iPhone, the iPad or the Mac.
+
+**Stats overlay**
+- The audio line says Dolby Atmos only when the track played carries it (E-AC-3 JOC), Dolby
+  Digital Plus otherwise; it used to say « Atmos-capable » for every E-AC-3 track.
+
 ## 5.6.0
 
 Its short form is shown once in the app after the update (`WhatsNewRelease.v5_6_0`). Four
