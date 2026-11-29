@@ -259,4 +259,17 @@ final class PlaybackStartMeasureTests: CheckedTestCase {
         noReady.reach(.resumeSteering, sample: sample, sinceTrace: 1, detail: "read offset 1")
         check(alone.last?.hasSuffix("read offset 1") ?? false, "no ready logged: nothing added", alone.last ?? "")
     }
+
+    // MARK: The stats overlay's audio line
+
+    /// « Atmos » only for a rendition the remux found Dolby Atmos in: an E-AC-3 5.1 without JOC
+    /// (a « 4KLight » re-encode) used to read « Atmos-capable » like a real Atmos track.
+    func testTheStatsSayAtmosOnlyForAnAtmosRendition() {
+        eq(PlayerTrackSummary.audioFormatLabel(fourCC: "ec-3", isAtmos: true), "  → Dolby Atmos", "E-AC-3 JOC")
+        eq(PlayerTrackSummary.audioFormatLabel(fourCC: "ec-3", isAtmos: false), "  → Dolby Digital Plus", "E-AC-3 without JOC")
+        eq(PlayerTrackSummary.audioFormatLabel(fourCC: "ec-3", isAtmos: nil), "  → Dolby Digital Plus",
+           "unknown (direct route, nothing selected yet): never Atmos")
+        eq(PlayerTrackSummary.audioFormatLabel(fourCC: "ac-3", isAtmos: nil), "  → Dolby Digital", "AC-3")
+        eq(PlayerTrackSummary.audioFormatLabel(fourCC: "aac ", isAtmos: true), "", "other codecs: nothing")
+    }
 }

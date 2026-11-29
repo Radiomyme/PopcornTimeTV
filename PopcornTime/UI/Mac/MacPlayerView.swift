@@ -2304,6 +2304,22 @@ final class MacPlayerController: ObservableObject {
     private var trackSummaries: [PlayerTrackSummary] = []
     private var isLoadingTrackSummaries = false
 
+    /// The audio rendition played carries Dolby Atmos (remux route: its
+    /// E-AC-3 JOC); nil when unknown (direct route, nothing selected yet).
+    private var playingAudioIsAtmos: Bool?
+
+    /// Updates `playingAudioIsAtmos` from the item's selected audio option.
+    private func refreshPlayingAudioAtmos() {
+        guard let item = player?.currentItem, let renditions = remux?.session?.audioRenditions else {
+            playingAudioIsAtmos = nil
+            return
+        }
+        Task { @MainActor [weak self] in
+            let index = await PlayerTrackSummary.playingAudioOptionIndex(of: item)
+            self?.playingAudioIsAtmos = index.flatMap { renditions.indices.contains($0) ? renditions[$0].isAtmos : nil }
+        }
+    }
+
     private func reloadTrackSummaries() {
         guard !isLoadingTrackSummaries, let item = player?.currentItem else { return }
         isLoadingTrackSummaries = true
@@ -2378,6 +2394,7 @@ final class MacPlayerController: ObservableObject {
         // tracks are still read.
         guard (showStats && vlcURL == nil) || !loggedAtmosVerdict else { return }
         reloadTrackSummaries()
+        refreshPlayingAudioAtmos()
         var lines = ["Engine  \(engineLine)"]
         if player?.currentItem != nil {
             for track in trackSummaries {
@@ -2385,13 +2402,15 @@ final class MacPlayerController: ObservableObject {
                     lines.append("Video   \(track.fourCC)  \(track.width)×\(track.height)")
                     continue
                 }
-                let atmos = track.fourCC == "ec-3" ? "  → Dolby (Atmos, rendu spatial macOS)" : ""
-                lines.append("Audio   \(track.fourCC)  \(track.channels) ch\(atmos)")
+                let format = PlayerTrackSummary.audioFormatLabel(fourCC: track.fourCC, isAtmos: playingAudioIsAtmos)
+                lines.append("Audio   \(track.fourCC)  \(track.channels) ch\(format)")
                 // One clear, greppable verdict line the first time the audio
-                // format resolves — THE line to read for Atmos.
-                if !loggedAtmosVerdict {
+                // format resolves — THE line to read for Atmos. Judged on the
+                // rendition played (another one of the file may be Atmos);
+                // waits until it is known.
+                if !loggedAtmosVerdict, playingAudioIsAtmos != nil || remux == nil {
                     loggedAtmosVerdict = true
-                    let jocSignalled = remux?.session?.audioRenditions.contains(where: { $0.isAtmos }) ?? false
+                    let jocSignalled = playingAudioIsAtmos == true
                     if track.fourCC == "ec-3" && jocSignalled {
                         print("[Atmos] ✅ DOLBY ATMOS ACTIF — flux DD+ JOC (16 objets), AVPlayer décode ec-3 \(track.channels) ch. Rendu spatial: Centre de contrôle ▸ Son ▸ Audio spatial.")
                     } else if track.fourCC == "ec-3" {
