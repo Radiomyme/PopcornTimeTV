@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		414D4FAD75C369167564ED58 /* LaunchIntroStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */; };
+		425CAF9ABD705F630C2F6A9B /* LaunchIntroStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */; };
+		444DFBED0ECCF6C718563171 /* LaunchIntroStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */; };
+		25C887E6AF2C4454A05DD54F /* LaunchIntroStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */; };
+		FC266B7C6510F2B300CE6058 /* LaunchIntroPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294B494582BF19E983DC0793 /* LaunchIntroPolicy.swift */; };
+		280E3DC7920D0BF621A39F4B /* LaunchIntroPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 294B494582BF19E983DC0793 /* LaunchIntroPolicy.swift */; };
+		7E1A39A230F0AC068F1B9268 /* LaunchIntroOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 332DD64BFAC0ADDAD6BBD044 /* LaunchIntroOverlay.swift */; };
+		4B85CC7AB6E7E7F338950233 /* LaunchIntroOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 332DD64BFAC0ADDAD6BBD044 /* LaunchIntroOverlay.swift */; };
 		005F0F659ADC4D7873165CFC /* StreamingSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07E0008725655B50F71E82F3 /* StreamingSettingsStore.swift */; };
 		00A5C6BE070E60DAC9640F18 /* TMDBDetailClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD78408690896EA58376EB71 /* TMDBDetailClient.swift */; };
 		010B5D2BFF81B7BC06317D4D /* TMDBDetailClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD78408690896EA58376EB71 /* TMDBDetailClient.swift */; };
@@ -1094,6 +1102,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntroStage.swift; sourceTree = "<group>"; };
+		332DD64BFAC0ADDAD6BBD044 /* LaunchIntroOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntroOverlay.swift; sourceTree = "<group>"; };
 		002682111CD0B76200F51D31 /* TVServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = TVServices.framework; path = System/Library/Frameworks/TVServices.framework; sourceTree = SDKROOT; };
 		02D7D0E14C53B17CDA096237 /* SubtitleMatching.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SubtitleMatching.swift; path = PopcornKit/Managers/Playback/SubtitleMatching.swift; sourceTree = SOURCE_ROOT; };
 		035905B79E5DD4A240A877EF /* RemuxIFrames.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemuxIFrames.swift; path = PopcornTime/Resources/Remux/RemuxIFrames.swift; sourceTree = SOURCE_ROOT; };
@@ -2353,6 +2363,7 @@
 				4D990E451DC4F0F1005CDE34 /* AppDelegate.swift */,
 				70EBA1D4C0FFEE0000000020 /* SceneDelegate.swift */,
 				70EBA1D4C0FFEE0000000030 /* LaunchIntro.swift */,
+				2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */,
 				D4515989CCCD0F6AC1F4EE9C /* GCDWebServerLogging.swift */,
 				3884B0654D70EEF22BEF27E3 /* TopShelfReloader.swift */,
 				294B494582BF19E983DC0793 /* LaunchIntroPolicy.swift */,
@@ -2629,6 +2640,7 @@
 				D3E47D5AE31F6942353FEA5C /* DetailComponents.swift */,
 				183512CDB2D5F647BC5011FB /* WhatsNew.swift */,
 				B87CA952C39ECA080A5345DC /* WhatsNewView.swift */,
+				332DD64BFAC0ADDAD6BBD044 /* LaunchIntroOverlay.swift */,
 				CFC9A985DBF7690C1E59C02D /* Glass */,
 				C8289DADB36F307A6C9435E5 /* Home */,
 				679B4D71456A38FEBB011449 /* UpNext */,
@@ -3522,6 +3534,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				25C887E6AF2C4454A05DD54F /* LaunchIntroStage.swift in Sources */,
 				B4724F55F39E68BB38F98181 /* BandwidthDeficitTests.swift in Sources */,
 				3388D86E236845C4252495BA /* BandwidthTests.swift in Sources */,
 				A669FCF59DB7BB3FC1FB92CB /* BoundedStorageRewindTests.swift in Sources */,
@@ -3694,6 +3707,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				414D4FAD75C369167564ED58 /* LaunchIntroStage.swift in Sources */,
 				4DBE60A11E5E634400C2549B /* EpisodesViewController.swift in Sources */,
 				4DE6FDF21F0823C400A7F274 /* UITableView+FocusedCellIndexPath.swift in Sources */,
 				4D990E471DC4F0F1005CDE34 /* AppDelegate.swift in Sources */,
@@ -4288,6 +4302,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B85CC7AB6E7E7F338950233 /* LaunchIntroOverlay.swift in Sources */,
+				280E3DC7920D0BF621A39F4B /* LaunchIntroPolicy.swift in Sources */,
+				444DFBED0ECCF6C718563171 /* LaunchIntroStage.swift in Sources */,
 				72114B921318854DC3928A7B /* PopcornTimeMacApp.swift in Sources */,
 				72FB5D74A7265FD2E05812A2 /* MacRootView.swift in Sources */,
 				84B69C80C51B2BC82713DA87 /* MacGridViews.swift in Sources */,
@@ -4393,6 +4410,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7E1A39A230F0AC068F1B9268 /* LaunchIntroOverlay.swift in Sources */,
+				FC266B7C6510F2B300CE6058 /* LaunchIntroPolicy.swift in Sources */,
+				425CAF9ABD705F630C2F6A9B /* LaunchIntroStage.swift in Sources */,
 				0D4C7FB7179B8942DE7FEE6F /* MediaDetailView.swift in Sources */,
 				894D8123408D471D25966100 /* MoviesGridView.swift in Sources */,
 				5A7046F0F948BD55037378A6 /* PopcornTimeApp.swift in Sources */,

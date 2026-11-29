@@ -1805,6 +1805,13 @@ struct ProfileGate<Content: View>: View {
             if question.isAsking {
                 ProfilePickerView(onPick: { profile in
                     ProfileManager.shared.activate(profile.id)
+                    // The opening titles, when they waited for the pick:
+                    // the picker fades into their black, then the content
+                    // is made under them (`LaunchIntroOverlay`).
+                    if let delay = LaunchIntroCoordinator.shared.titlesAfterPick(reduceMotion: reduceMotion) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { question.answer() }
+                        return
+                    }
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.35)) { question.answer() }
                 })
                 .transition(.opacity)

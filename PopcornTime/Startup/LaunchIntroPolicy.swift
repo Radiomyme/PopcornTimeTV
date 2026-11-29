@@ -1,5 +1,8 @@
-// LaunchIntroPolicy.swift — when the opening titles (`LaunchIntro`, tvOS)
-// play. Pure: the app and the unit tests (PopcornTimeTests) share it.
+// LaunchIntroPolicy.swift — when the opening titles play: on the Apple TV
+// (`LaunchIntro`, its own window over the app's), on the iPhone, the iPad
+// and the Mac (`LaunchIntroOverlay`, over the first window's content). One
+// rule for the three. Pure: the apps and the unit tests (PopcornTimeTests)
+// share it.
 import Foundation
 
 enum LaunchIntroPolicy {
@@ -30,6 +33,15 @@ enum LaunchIntroPolicy {
             argument == "-tosAccepted"
                 || (argument.hasPrefix("-PTDebug") && argument != forceArgument && argument != freezeArgument)
         }
+    }
+
+    /// The same, with the app's own verification hooks (the iPhone's
+    /// `IOSDebugHooks`, the Mac's `MacDebugHooks` and
+    /// `BoundedStorageDebugHooks`, which also read other arguments):
+    /// `-PTDebugLaunchIntro launch` still makes the run a real launch.
+    static func isHarness(arguments: [String], hooksActive: Bool) -> Bool {
+        if followsTheLaunch(arguments: arguments) { return false }
+        return hooksActive || isHarness(arguments: arguments)
     }
 
     /// The titles are asked for (`-PTDebugLaunchIntro YES`,
@@ -81,5 +93,61 @@ enum LaunchIntroPolicy {
         if launch.isForced { return true }
         if !launch.isEnabled || launch.isHarness { return false }
         return !launch.asksSomething
+    }
+
+    // MARK: - iPhone, iPad and Mac: in the first window
+
+    /// What a window of the SwiftUI apps (iOS, macOS) knows as it comes up.
+    /// The titles play in the content of the first window of a launch,
+    /// never in a second one (⌘N, a Dock click, another iPad scene).
+    struct Window: Equatable {
+        var launch = Launch()
+        /// The first window of this run of the app.
+        var isFirst = true
+        /// « Qui regarde ? » (and a profile's code) is on screen: the titles
+        /// wait for the pick, then play over the content, from the picker.
+        var asksProfile = false
+    }
+
+    /// The iPhone's / iPad's scene connection: a link (popcorntime://, a
+    /// web link handed over as a user activity).
+    static func opensLink(urls: Int, activities: [String]) -> Bool {
+        return urls > 0 || activities.contains(NSUserActivityTypeBrowsingWeb)
+    }
+
+    /// The iPhone's / iPad's scene connection: a scene brought back
+    /// (Handoff, Spotlight, a restored state). SwiftUI keeps a record of its
+    /// own for every scene (`com.apple.SwiftUI.stateRestoration`): nothing
+    /// the app shows comes back from it (no @SceneStorage), the window opens
+    /// on Home as at a first launch — no scene brought back.
+    static func restoresScene(activities: [String], restoration: String?) -> Bool {
+        if activities.contains(where: { $0 != NSUserActivityTypeBrowsingWeb }) { return true }
+        guard let restoration else { return false }
+        return !restoration.hasPrefix("com.apple.SwiftUI.")
+    }
+
+    /// What the window does.
+    enum Step: Equatable {
+        /// The titles play now, over the window's content.
+        case play
+        /// Nothing yet: asked again once a profile is picked.
+        case waitForProfile
+        /// No titles for this launch.
+        case none
+    }
+
+    /// The rule of `shouldPlay` for a window: not in a second window, never
+    /// for a link or a scene brought back, never over « Qui regarde ? »
+    /// (the titles wait for it when they could still play after it).
+    static func step(_ window: Window) -> Step {
+        guard window.isFirst else { return .none }
+        if window.asksProfile {
+            if window.launch.opensLink || window.launch.restoresState { return .none }
+            // What the launch asks is asked once a profile is in.
+            var after = window.launch
+            after.asksSomething = false
+            return shouldPlay(after) ? .waitForProfile : .none
+        }
+        return shouldPlay(window.launch) ? .play : .none
     }
 }

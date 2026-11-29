@@ -273,6 +273,18 @@ enum LanguagesScreenGate {
         return true
     }
 
+    /// The rule for a profile without claiming it or saying it: will the
+    /// screen come? (The opening titles of the iPhone, the iPad and the Mac
+    /// ask before their first frame, and then stay away.)
+    @MainActor
+    static func wouldPresent(profileID: String = ProfileManager.shared.activeID, launchedFromURL: Bool,
+                             harness: Bool = false, defaults: UserDefaults = .standard) -> Bool {
+        let asked = ContentLanguageSettings.wasAsked(profile: profileID)
+        return shouldPresent(asked: asked, forced: isForced(defaults), launchedFromURL: launchedFromURL,
+                             harness: harness || isTestHarness(defaults))
+            && !claimed.contains(profileID)
+    }
+
     static func isForced(_ defaults: UserDefaults = .standard) -> Bool {
         #if DEBUG
         return defaults.bool(forKey: forceKey)
