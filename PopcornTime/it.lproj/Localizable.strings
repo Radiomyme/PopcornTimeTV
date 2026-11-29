@@ -849,6 +849,11 @@
 "UpNext.StillWatching.Stop" = "Interrompi";
 "Settings.AutoPlayNext" = "Riproduci l'episodio successivo";
 "Settings.AutoPlayNext.Footer" = "Verso la fine di un episodio, il successivo viene proposto con un conto alla rovescia e parte da solo, nella stessa versione quando possibile.";
+"Settings.Startup" = "Avvio";
+"Settings.LaunchIntro" = "Animazione d'apertura";
+"Settings.LaunchIntro.Footer" = "Il logo animato di Popcorn Time all'apertura dell'app. Qualsiasi tasto lo salta.";
+"Settings.LaunchIntro.Footer.Touch" = "Il logo animato di Popcorn Time all'apertura dell'app. Tocca lo schermo per saltarlo.";
+"Settings.LaunchIntro.Footer.Mac" = "Il logo animato di Popcorn Time all'apertura dell'app. Fai clic o premi un tasto per saltarlo.";
 "Settings.SubtitleSync" = "Sincronizzazione automatica dei sottotitoli";
 "Settings.SubtitleSync.Footer" = "Allinea i sottotitoli scaricati ai dialoghi (file MKV).";
 "Settings.UpNextCard" = "Scheda episodio successivo";

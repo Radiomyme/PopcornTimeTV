@@ -162,8 +162,8 @@ class TVTabBarController: UITabBarController {
     /// that screen had nothing to focus (a page still loading, an error), or
     /// because the user went up to the tabs from a person's page. Menu then
     /// goes back in the tab, as from the screen itself. On a tab's first
-    /// screen, from the tab bar Menu goes to Home (`menuGoesHome`), and from
-    /// Home leaves the app.
+    /// screen, Menu goes to Home's tab (`menuGoesHome`), and from there
+    /// leaves the app.
     private func installBackFromTabBar() {
         let menu = UITapGestureRecognizer(target: self, action: #selector(backFromTabBar))
         menu.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
@@ -189,8 +189,10 @@ class TVTabBarController: UITabBarController {
     /// nothing presented and nothing being pushed or popped. Home's own Menu
     /// (and the second press, once on Home) still leaves the app, as on every
     /// tvOS app. Playback, cards and sheets are presented: they keep theirs.
+    /// Without a Home tab Menu is the system's (it leaves the app).
     private var menuGoesHome: Bool {
-        guard let selected = selectedViewController, name(of: selected) != .home,
+        guard viewController(for: .home) != nil,
+              let selected = selectedViewController, name(of: selected) != .home,
               presentedViewController == nil, selected.presentedViewController == nil else { return false }
         guard let navigation = selected as? UINavigationController else { return true }
         return navigation.viewControllers.count == 1 && navigation.transitionCoordinator == nil
@@ -220,13 +222,24 @@ class TVTabBarController: UITabBarController {
         menuIsGoingHome = false
     }
 
-    /// Home, as it was left; the focus goes into it (left on the tab bar, it
-    /// would stay on the tab Menu came from, and the focus on a tab selects it).
-    private func goHome() {
-        guard let home = viewController(for: .home) else { return }
-        selectedViewController = home
-        let root = (home as? UINavigationController)?.topViewController ?? home
-        moveFocus(to: root)
+    /// Home, as it was left, with the focus on its tab, as Netflix or
+    /// Disney+ do: the next Menu (nothing below takes it in the tab bar on
+    /// Home) leaves the app.
+    func goHome() {
+        // (Without a Home tab: the focus on the tab shown; Menu there is the
+        // system's, `menuGoesHome`.)
+        if let home = viewController(for: .home) { selectedViewController = home }
+        focusSelectedTab()
+    }
+
+    /// The focus on the selected tab, in the tab bar (Menu from Home's page
+    /// at its top, from a grid's top). The tab bar puts it on its selected
+    /// tab, never another one: the focus on a tab would select it.
+    func focusSelectedTab() {
+        environmentsToFocus = [tabBar]
+        setNeedsFocusUpdate()
+        updateFocusIfNeeded()
+        environmentsToFocus.removeAll()
     }
 
     /// The Settings tab shows `GlassSettingsView`. The storyboard's navigation

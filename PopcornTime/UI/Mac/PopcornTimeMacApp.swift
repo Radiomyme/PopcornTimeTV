@@ -122,6 +122,9 @@ struct MacMainWindowScene: Scene {
             // (`MacRootView.onOpenURL`; while « Who's Watching? » asks, the
             // gate holds them for after the pick).
             ProfileGate { MacRootView() }
+                // The opening titles over the first window of a launch
+                // (`LaunchIntroOverlay`).
+                .launchIntro()
                 // The AppKit window, as soon as there is one, whatever the
                 // gate shows (`MacWindowReader`): the launch question's
                 // window is the app's main window too, and the safety net
@@ -201,6 +204,18 @@ private struct MacWhatsNewCommand: View {
 @MainActor
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The opening titles: the launch's event is the one being handled
+        // now (a popcorntime:// link, a file, or a plain launch); the first
+        // window, made just before, waits for it in the titles' black.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let isDefault = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        let opensLink = (event?.eventClass == 0x4755_524C && event?.eventID == 0x4755_524C)     // 'GURL'
+            || (event?.eventClass == 0x6165_7674 && event?.eventID == 0x6F64_6F63)              // 'aevt' 'odoc'
+        LaunchIntroLaunchFacts.opensLink = opensLink
+        LaunchIntroLaunchFacts.restoresState = !isDefault && !opensLink
+        print("[LaunchIntro] launch: link \(opensLink), default \(isDefault), event "
+              + (event.map { String(format: "%08x/%08x", $0.eventClass, $0.eventID) } ?? "none"))
+        LaunchIntroCoordinator.shared.launchFactsKnown()
         MacWindowNet.checkAfterLaunch()
         #if DEBUG
         MacWindowNet.runDebugCheck()

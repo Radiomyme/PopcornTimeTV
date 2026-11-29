@@ -10,6 +10,9 @@ import VLCKit
 /// playback engine are shared. Only the UI layer is iOS-native SwiftUI.
 @main
 struct PopcornTimeApp: App {
+    /// What launched the app, for the opening titles (`IOSLaunchAppDelegate`).
+    @UIApplicationDelegateAdaptor(IOSLaunchAppDelegate.self) private var appDelegate
+
     init() {
         // GCDWebServer (torrent streaming + remux HLS servers): quiet about
         // the players' cancelled requests (GCDWebServerLogging).
@@ -67,6 +70,8 @@ struct PopcornTimeApp: App {
     var body: some Scene {
         WindowGroup {
             ProfileGate { RootTabView() }
+                // The opening titles at a cold launch (`LaunchIntroOverlay`).
+                .launchIntro()
                 .preferredColorScheme(.dark)
                 .tint(.accentColor)
                 .onOpenURL { url in
@@ -83,5 +88,29 @@ struct PopcornTimeApp: App {
                     }
                 }
         }
+    }
+}
+
+/// The scene connection tells, before the first frame, whether the app was
+/// launched to open a link or to bring a scene back: no opening titles then
+/// (`LaunchIntroPolicy`). SwiftUI keeps its own scene delegate: the
+/// configuration returned names none.
+final class IOSLaunchAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        MainActor.assumeIsolated {
+            if !LaunchIntroLaunchFacts.sawFirstScene {
+                LaunchIntroLaunchFacts.sawFirstScene = true
+                let activities = options.userActivities.map(\.activityType)
+                LaunchIntroLaunchFacts.opensLink = LaunchIntroPolicy.opensLink(urls: options.urlContexts.count,
+                                                                               activities: activities)
+                LaunchIntroLaunchFacts.restoresState = LaunchIntroPolicy.restoresScene(
+                    activities: activities, restoration: connectingSceneSession.stateRestorationActivity?.activityType)
+                print("[LaunchIntro] scene: link \(LaunchIntroLaunchFacts.opensLink), restored \(LaunchIntroLaunchFacts.restoresState)"
+                      + " (activities \(options.userActivities.map(\.activityType)), restoration \(connectingSceneSession.stateRestorationActivity?.activityType ?? "none"))")
+            }
+        }
+        return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
     }
 }

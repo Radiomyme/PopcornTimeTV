@@ -48,6 +48,9 @@ struct HomeActions {
     /// The page filtered on a service goes back to the usual one (Menu at
     /// its top, as « All » does).
     var showUsualPage: () -> Void = {}
+    /// The focus on Home's tab in the tab bar (Menu at the top of the usual
+    /// page, as Netflix or Disney+ do; Menu there leaves the app).
+    var focusTabBar: () -> Void = {}
 }
 
 /// What a focus move asks of the scroll view.

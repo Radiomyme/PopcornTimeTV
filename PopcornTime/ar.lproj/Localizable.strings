@@ -852,6 +852,11 @@
 "UpNext.StillWatching.Stop" = "إيقاف";
 "Settings.AutoPlayNext" = "تشغيل الحلقة التالية تلقائيًا";
 "Settings.AutoPlayNext.Footer" = "قرب نهاية الحلقة، تُعرض الحلقة التالية مع عد تنازلي، ثم تبدأ تلقائيًا، بنفس الإصدار عند الإمكان.";
+"Settings.Startup" = "بدء التشغيل";
+"Settings.LaunchIntro" = "الرسوم المتحركة الافتتاحية";
+"Settings.LaunchIntro.Footer" = "شعار Popcorn Time المتحرك عند فتح التطبيق. أي زر يتخطاه.";
+"Settings.LaunchIntro.Footer.Touch" = "شعار Popcorn Time المتحرك عند فتح التطبيق. المس الشاشة لتخطيه.";
+"Settings.LaunchIntro.Footer.Mac" = "شعار Popcorn Time المتحرك عند فتح التطبيق. انقر أو اضغط أي مفتاح لتخطيه.";
 "Settings.SubtitleSync" = "مزامنة الترجمة تلقائيًا";
 "Settings.SubtitleSync.Footer" = "تضبط الترجمات المُنزَّلة على الحوار (ملفات MKV).";
 "Settings.UpNextCard" = "بطاقة الحلقة التالية";

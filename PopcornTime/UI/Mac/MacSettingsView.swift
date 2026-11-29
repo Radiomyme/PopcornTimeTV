@@ -33,6 +33,8 @@ struct MacSettingsView: View {
     @AppStorage(UpNextPreferences.autoPlayNextKey) private var autoPlayNext = true
     /// « Next Episode Card » (seconds before the end; absent = 60).
     @AppStorage(UpNextPreferences.cardLeadKey) private var storedCardLead = Int(UpNextCountdown.defaultCardLead)
+    /// « Animation d'ouverture » (`LaunchIntroPolicy`, on by default).
+    @AppStorage(LaunchIntroPolicy.enabledKey) private var launchIntro = true
     // Localized language NAME ("Français"), same convention as tvOS Settings.
     @AppStorage(PlaybackLanguagePreferences.audioLanguageDefaultsKey)    private var preferredAudioLanguage: String?
     @AppStorage(PlaybackLanguagePreferences.subtitleLanguageDefaultsKey) private var preferredSubtitleLanguage: String?
@@ -325,6 +327,17 @@ struct MacSettingsView: View {
             .accessibilityIdentifier("Settings.Home.BulkLookup")
         } footer: {
             footer("Home.Settings.BulkLookup.Footer")
+        }
+        // The opening titles over the window at launch, which opens on the
+        // Home (`LaunchIntroOverlay`).
+        Section {
+            Toggle(isOn: $launchIntro) {
+                Text("Settings.LaunchIntro")
+                Text("Settings.LaunchIntro.Footer.Mac")
+            }
+            .accessibilityIdentifier("Settings.LaunchIntro")
+        } header: {
+            Text("Settings.Startup")
         }
     }
 

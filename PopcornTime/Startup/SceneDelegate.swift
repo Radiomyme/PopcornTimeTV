@@ -20,6 +20,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
 
+    /// The system brought the scene back (a user activity, restoration):
+    /// no opening titles then.
+    private var restoresState = false
+
     func scene(_ scene: UIScene,
                willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
@@ -38,6 +42,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         AppDelegate.shared.window = window
 
         let launchURL = connectionOptions.urlContexts.first?.url
+        restoresState = !connectionOptions.userActivities.isEmpty || session.stateRestorationActivity != nil
         #if DEBUG
         // `-PTDebugProfilesPick <name>` (with `-PTDebugProfiles "Alex,Sam"`):
         // that profile answers the question at once (screenshots of the
@@ -70,6 +75,29 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// `keptLink`: a link that came while « Who's Watching? » asked.
     private func installInterface(in window: UIWindow, launchURL: URL?,
                                   keptLink: ProfilesPresenter.KeptLink? = nil, animated: Bool) {
+        #if DEBUG
+        // `-PTDebugLaunchURL <url>`: as if the app had been launched to open
+        // that URL (never with autoplay).
+        let debugLaunchURL = launchURL == nil ? DebugLaunchHooks.launchURL : nil
+        #else
+        let debugLaunchURL: URL? = nil
+        #endif
+
+        // The opening titles (`LaunchIntroPolicy`): what is known before the
+        // interface is built; what the launch asks is known at the end.
+        var launch = LaunchIntroPolicy.Launch()
+        launch.isEnabled = LaunchIntroPolicy.isEnabled()
+        #if DEBUG
+        launch.isHarness = LaunchIntroPolicy.isHarness(arguments: ProcessInfo.processInfo.arguments)
+        launch.isForced = LaunchIntroPolicy.isForced(arguments: ProcessInfo.processInfo.arguments)
+        #endif
+        launch.opensLink = launchURL != nil || debugLaunchURL != nil || keptLink != nil
+        launch.restoresState = restoresState
+        // After « Qui regarde ? », the titles come in over a still of it:
+        // the cross-dissolve to the tab bar then happens under them.
+        let screenBefore = animated && !UIAccessibility.isReduceMotionEnabled && LaunchIntroPolicy.shouldPlay(launch)
+            ? still(of: window) : nil
+
         let root = UIStoryboard(name: "tvOS", bundle: nil).instantiateInitialViewController()
         if animated {
             let duration = UIAccessibility.isReduceMotionEnabled ? 0 : 0.35
@@ -81,13 +109,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         AppDelegate.shared.presentTermsOfServiceIfNeeded()
-        #if DEBUG
-        // `-PTDebugLaunchURL <url>`: as if the app had been launched to open
-        // that URL (never with autoplay).
-        let debugLaunchURL = launchURL == nil ? DebugLaunchHooks.launchURL : nil
-        #else
-        let debugLaunchURL: URL? = nil
-        #endif
 
         // Release notes, once per version. A fresh install (Terms of Service
         // not accepted yet) and a launch to open a URL (Top Shelf) skip them.
@@ -139,6 +160,29 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         LanguagesLaunchPresenter.schedule(in: window,
                                           launchedFromURL: launchURL != nil || debugLaunchURL != nil || keptLink != nil,
                                           makeScreen: GlassLanguagesView.makeLaunchScreen)
+
+        // The opening titles, over the app being built under them: never
+        // over what the launch asks first (the Terms of Service, What's
+        // New, « Vos langues »), never for a link.
+        launch.asksSomething = !UserDefaults.standard.bool(forKey: "tosAccepted")
+            || WhatsNewPresenter.presentsAtLaunch || LanguagesLaunchPresenter.isScheduled
+        if LaunchIntroPolicy.shouldPlay(launch) {
+            LaunchIntro.play(over: window, screenBefore: screenBefore)
+        }
+    }
+
+    /// The window as shown now, drawn into an image (a snapshot view of the
+    /// window shows nothing once moved into another window). At scale 1:
+    /// it only fades out, over 0.3 s.
+    private func still(of window: UIWindow) -> UIView {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleToFill
+        return view
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

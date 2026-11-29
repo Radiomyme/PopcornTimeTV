@@ -93,10 +93,12 @@ struct HomeView: View {
         .onPlayPauseCommand(perform: playPausePressed)
         // Menu below the top goes back up; at the top of a page filtered on
         // a service, back to the usual page (as « All »); at the top of the
-        // usual page there is no handler: the system takes it, as on the
-        // other tabs.
+        // usual page, to Home's tab in the tab bar (Netflix, Disney+). From
+        // the tab bar there is no handler: the system takes it and leaves
+        // the app.
         .onExitCommand(perform: model.canGoBackToTop ? { backToTop() }
-                       : model.filteredService != nil ? { model.actions.showUsualPage() } : nil)
+                       : model.filteredService != nil ? { model.actions.showUsualPage() }
+                       : model.contentHasFocus ? { model.actions.focusTabBar() } : nil)
         .onAppear { model.pageAppeared() }
         .onChange(of: model.home.heroItems) { old, _ in model.heroItemsChanged(from: old) }
         .task(id: model.header == .skeleton) {

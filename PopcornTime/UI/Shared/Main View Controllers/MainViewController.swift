@@ -203,15 +203,15 @@ class MainViewController: UIViewController, CollectionViewControllerDelegate {
         bodyTitleLabel?.text = text
     }
 
-    // MARK: Menu: to the top of the grid, then to the tab bar
+    // MARK: Menu: to the top of the grid, then to Home
 
     private let menuGate = MenuGate()
 
     /// Menu on a grid goes up one level at a time, as the user reads the
     /// page: from the rows below, back to the top of the grid (the first
-    /// row, with the header and the tab bar); from the top, to the tab bar;
-    /// from the tab bar Menu goes to Home (`TVTabBarController`), and from
-    /// Home leaves the app. (tvOS 26 leaves the app
+    /// row, with the header and the tab bar); from the top, to Home's tab
+    /// (`TVTabBarController.goHome`), and from there leaves the app, as on
+    /// Netflix or Disney+. (tvOS 26 leaves the app
     /// at once from anywhere on a tab's first screen: a long way from the
     /// fifth page of a list.)
     private func installMenuToTheTop() {
@@ -225,7 +225,7 @@ class MainViewController: UIViewController, CollectionViewControllerDelegate {
     /// Only for a tab's first screen at rest with the focus in it: a page
     /// being pushed or popped keeps its own Back (`TVNavigationController`),
     /// a screen pushed on a tab (a person's titles) goes back with one press,
-    /// and from the tab bar Menu goes to Home (`TVTabBarController`), and
+    /// and from the tab bar Menu goes to Home's tab (`TVTabBarController`), and
     /// from Home leaves the app.
     private var takesMenu: Bool {
         guard let navigationController, navigationController.topViewController === self,
@@ -258,11 +258,8 @@ class MainViewController: UIViewController, CollectionViewControllerDelegate {
             controller.updateFocusIfNeeded()
             controller.updateCaption(animated: false)
         } else if let tabBarController = tabBarController as? TVTabBarController {
-            // At the top: the tab bar, on the tab this screen belongs to.
-            tabBarController.environmentsToFocus = [tabBarController.tabBar]
-            tabBarController.setNeedsFocusUpdate()
-            tabBarController.updateFocusIfNeeded()
-            tabBarController.environmentsToFocus.removeAll()
+            // At the top: Home, the focus on its tab.
+            tabBarController.goHome()
         }
     }
     #endif

@@ -580,6 +580,25 @@ enum WhatsNewGate {
         return decision == .present
     }
 
+    /// The rule of `checkAtLaunch` without marking anything or saying it:
+    /// will the launch show the notes? (The opening titles of the iPhone,
+    /// the iPad and the Mac ask before their first frame, and then stay
+    /// away: `LaunchIntroOverlay`.)
+    static func wouldPresentAtLaunch(isFreshInstall: Bool,
+                                     launchedFromURL: Bool,
+                                     defaults: UserDefaults = .standard,
+                                     appVersion: String = WhatsNewGate.appVersion,
+                                     release: WhatsNewRelease = WhatsNewGate.release) -> Bool {
+        #if DEBUG
+        if defaults.bool(forKey: forceKey) { return !launchedFromURL }
+        #endif
+        return WhatsNewPolicy.decide(appVersion: appVersion,
+                                     notesVersion: release.version,
+                                     lastSeenVersion: defaults.string(forKey: lastSeenKey),
+                                     isFreshInstall: isFreshInstall,
+                                     launchedFromURL: launchedFromURL) == .present
+    }
+
     /// Fresh-install test for the iOS and macOS apps (see
     /// `WhatsNewPolicy.looksLikeFreshInstall`), on the keys this app has
     /// persisted (not the global or registered defaults): the persistent
