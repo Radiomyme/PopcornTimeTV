@@ -32,6 +32,10 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     /// Plays once the page is on screen (a Continue Watching item, a
     /// `play` link, Play/Pause on a poster).
     private var autoPlaysOnAppear: Bool
+    /// The autoplay was asked by a popcorntime:// link (another app, the Top
+    /// Shelf), not a gesture in the app: it never picks a release by itself
+    /// (no remembered release, no automatic quality) — the chooser asks.
+    private var autoPlayFromLink = false
     /// Opens « Choose Source » once the page is on screen (a Continue
     /// Watching card's menu).
     private var choosesSourceOnAppear: Bool
@@ -84,8 +88,9 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     /// `choosesSource`: « Choose Source » once on screen (a Continue
     /// Watching card's menu), instead of `autoPlay`.
     init(media: Media, autoPlay: Bool = false, season linkedSeason: Int? = nil, episode linkedEpisodeNumber: Int? = nil,
-         choosesSource: Bool = false) {
+         choosesSource: Bool = false, fromLink: Bool = false) {
         GlassDetailWarmUp.pageWasMade()
+        autoPlayFromLink = fromLink
         skipsThemeOnce = autoPlay || choosesSource
         autoPlaysOnAppear = autoPlay && !choosesSource
         choosesSourceOnAppear = choosesSource
@@ -140,7 +145,8 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
 
     /// A link to this page while it is on top: its season and episode are
     /// selected, and a `play` link plays.
-    func reopen(autoPlay: Bool, season: Int?, episode: Int?, choosesSource: Bool = false) {
+    func reopen(autoPlay: Bool, season: Int?, episode: Int?, choosesSource: Bool = false, fromLink: Bool = false) {
+        autoPlayFromLink = fromLink
         if show != nil, let season {
             linkedSeason = season
             linkedEpisode = episode.map { (season, $0) }
@@ -647,7 +653,8 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
     /// or the link's episode, with the alert-style chooser the old autoplay
     /// used — once the page's sources are in.
     func startAutoPlay() {
-        if let media = autoPlayTarget, playRemembered(media) { return }
+        let asks = autoPlayFromLink
+        if !asks, let media = autoPlayTarget, playRemembered(media) { return }
         whenSourcesAreIn { [weak self] in
             guard let self else { return }
             guard let media = self.autoPlayTarget else {
@@ -656,8 +663,8 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
                 }
                 return
             }
-            if AppDelegate.shared.playRemembered(media) { return }
-            AppDelegate.shared.chooseQuality(nil, media: media, replaysRemembered: true) { torrent in
+            if !asks, AppDelegate.shared.playRemembered(media) { return }
+            AppDelegate.shared.chooseQuality(nil, media: media, replaysRemembered: !asks, alwaysAsks: asks) { torrent in
                 AppDelegate.shared.play(media, torrent: torrent)
             }
         }

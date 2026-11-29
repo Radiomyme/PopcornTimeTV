@@ -381,7 +381,9 @@ enum MacUpNextDebug {
             if let resume = MacUpNextResume.playback(for: episode, title: title, sources: sources) { return resume }
             print("[UpNextDebug] « Resume » on \(episode.id): no release remembered — the usual flow")
         }
+        #if DEBUG // magnets and release links stay out of release logs
         print("[UpNextDebug] playing \(episode.id) from \(torrent.url)")
+        #endif
         return MacPendingPlayback(torrent: torrent, media: episode, title: title, sources: sources)
     }
 }

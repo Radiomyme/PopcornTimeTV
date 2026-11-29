@@ -61,3 +61,62 @@ public enum ProfilePIN {
         return "pbkdf2$\(rounds)$\(salt.base64EncodedString())$\(Data(derived).base64EncodedString())"
     }
 }
+
+/// How long the PIN keypad waits after wrong PINs, so the 10 000 four-digit
+/// PINs cannot all be tried at « Who's Watching? »: the first few mistakes
+/// cost nothing, then each one doubles the wait (30 s, 1 min, 2 min… up to
+/// 15 min). One count for every profile (trying another profile's PIN does
+/// not start over), kept across launches, cleared by a right PIN.
+public final class ProfilePINLockout {
+
+    public static let shared = ProfilePINLockout()
+
+    /// Wrong PINs allowed before the first wait.
+    public static let freeAttempts = 4
+    public static let firstWait: TimeInterval = 30
+    public static let longestWait: TimeInterval = 15 * 60
+
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private static let failuresKey = "profiles.pin.failures"
+    private static let lockedUntilKey = "profiles.pin.lockedUntil"
+
+    public init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
+        self.defaults = defaults
+        self.now = now
+    }
+
+    /// Wrong PINs since the last right one.
+    public var failures: Int { defaults.integer(forKey: Self.failuresKey) }
+
+    /// Seconds left before a PIN may be typed again; 0 when it may.
+    public var remainingWait: TimeInterval {
+        let until = defaults.double(forKey: Self.lockedUntilKey)
+        guard until > 0 else { return 0 }
+        let left = until - now().timeIntervalSince1970
+        // A clock set back (or a value from the future) never locks for
+        // longer than the longest wait.
+        return left > 0 ? min(left, Self.longestWait) : 0
+    }
+
+    /// The wait after `failures` wrong PINs.
+    public static func wait(afterFailures failures: Int) -> TimeInterval {
+        guard failures > freeAttempts else { return 0 }
+        let doublings = min(failures - freeAttempts - 1, 10)
+        return min(firstWait * pow(2, Double(doublings)), longestWait)
+    }
+
+    public func recordFailure() {
+        let count = failures + 1
+        defaults.set(count, forKey: Self.failuresKey)
+        let wait = Self.wait(afterFailures: count)
+        if wait > 0 {
+            defaults.set(now().timeIntervalSince1970 + wait, forKey: Self.lockedUntilKey)
+        }
+    }
+
+    public func recordSuccess() {
+        defaults.removeObject(forKey: Self.failuresKey)
+        defaults.removeObject(forKey: Self.lockedUntilKey)
+    }
+}

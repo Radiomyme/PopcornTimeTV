@@ -2,15 +2,24 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The torrent streaming server (GCDWebServer, plain HTTP on a local
-	     port), the localhost remux HLS server, and the Time4Popcorn catalog
-	     (http://api.apiabcd.com — the "PopcornTime default" source the
-	     iOS/tvOS apps list first) all require non-TLS connections. Same
-	     exception the iOS/tvOS plists carry. -->
+	<!-- ATS stays on: the local streaming / remux servers are loopback
+	     (NSAllowsLocalNetworking) and the only plain-HTTP host left is the
+	     Time4Popcorn catalog (http://api.apiabcd.com, no TLS). Same as the
+	     iOS/tvOS plists. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsArbitraryLoads</key>
+		<key>NSAllowsLocalNetworking</key>
 		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>apiabcd.com</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
 	</dict>
 	<!-- macOS 15+ asks once before the app reaches the local network: the
 	     torrent engine maps its listen port on the router (UPnP, NAT-PMP)

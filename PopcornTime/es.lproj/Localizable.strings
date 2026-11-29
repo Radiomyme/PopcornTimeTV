@@ -1002,6 +1002,7 @@
 "Profiles.PIN.New" = "Elige un PIN de 4 dígitos";
 "Profiles.PIN.Confirm" = "Vuelve a introducir el PIN";
 "Profiles.PIN.Wrong" = "PIN incorrecto. Inténtalo de nuevo.";
+"Profiles.PIN.Locked" = "Demasiados PIN incorrectos. Inténtalo de nuevo en %d s.";
 "Profiles.PIN.Mismatch" = "Los PIN no coinciden. Inténtalo de nuevo.";
 "Profiles.PIN.DeleteDigit" = "Borrar";
 "Profiles.PIN.LockedValue" = "Bloqueado";

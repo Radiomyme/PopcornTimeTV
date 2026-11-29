@@ -91,7 +91,7 @@ public struct TMDB {
 
 public struct Fanart {
     static let apiKey = "bd2753f04538b01479e39e695308b921"
-    static let base = "http://webservice.fanart.tv/v3"
+    static let base = "https://webservice.fanart.tv/v3"
     static let tv = "/tv"
     static let movies = "/movies"
     

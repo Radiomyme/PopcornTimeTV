@@ -1111,7 +1111,9 @@ struct MediaDetailView: View {
             guard media.id == UpNextDebugHooks.showID, let (episode, torrent) = UpNextDebugHooks.episodeToPlay,
                   pendingPlayback == nil, !startingStream else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            #if DEBUG // magnets and release links stay out of release logs
             print("[UpNextDebug] playing S\(episode.season)E\(episode.episode) from \(torrent.url)")
+            #endif
             play(torrent, media: episode, sources: episode.torrents)
         }
         #endif
@@ -2002,7 +2004,9 @@ struct MediaDetailView: View {
             pendingSwitch = PendingSwitch(torrent: lighter, media: playMedia, sources: known, start: fraction)
             pendingPlayback = nil
         }
+        #if DEBUG // magnets and release links stay out of release logs
         print("[iOS Detail] starting torrent: \(magnet.prefix(80))…")
+        #endif
         // The `[Start]` trace of this playback, and the OpenSubtitles search
         // alongside the stream: the players find its answer when they start
         // instead of searching (and holding their start) then (`SubtitleSearch`).

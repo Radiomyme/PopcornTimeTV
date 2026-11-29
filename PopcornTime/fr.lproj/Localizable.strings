@@ -697,6 +697,7 @@
 "Profiles.PIN.New" = "Choisissez un code PIN à 4 chiffres";
 "Profiles.PIN.Confirm" = "Saisissez le code PIN à nouveau";
 "Profiles.PIN.Wrong" = "Code PIN incorrect. Réessayez.";
+"Profiles.PIN.Locked" = "Trop de codes PIN incorrects. Réessayez dans %d s.";
 "Profiles.PIN.Mismatch" = "Les codes PIN ne correspondent pas. Réessayez.";
 "Profiles.PIN.DeleteDigit" = "Effacer";
 "Profiles.PIN.LockedValue" = "Verrouillé";

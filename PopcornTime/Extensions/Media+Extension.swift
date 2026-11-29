@@ -130,7 +130,9 @@ extension Media {
             // file; only that file's pieces are wanted. Torrentio's packs
             // stay filtered out of iOS/tvOS episode results for now
             // (`TorrentioClient.dropsEpisodePacks` says why).
+            #if DEBUG // magnets and release links stay out of release logs
             print("[Streamer] startStreaming magnet=\(url.prefix(80))…")
+            #endif
             var lastLoggedTenth: Float = -1
             streamer.startStreaming(fromMultiTorrentFileOrMagnetLink: url, progress: { (status) in
                 // Sample every 10% of buffering so the log doesn't drown the console.

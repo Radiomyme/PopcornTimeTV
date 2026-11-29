@@ -350,7 +350,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UITabBarControllerDelegat
         }
         guard let navigationController = tabBarController.selectedViewController as? UINavigationController else { return false }
         afterTransition(of: navigationController) {
-            MainViewController.showDetail(of: media, on: navigationController, autoPlay: autoPlay, season: season, episode: episode)
+            // A popcorntime:// link (another app, the Top Shelf): its `play` never
+            // picks a release alone, the source chooser always comes up.
+            MainViewController.showDetail(of: media, on: navigationController, autoPlay: autoPlay, season: season, episode: episode,
+                                          fromLink: true)
         }
         return true
     }

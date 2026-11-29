@@ -61,7 +61,7 @@ private enum KeychainStore {
 class OAuthCredential: NSObject, NSCoding {
 
     override var description: String {
-        return "<\(type(of: self)): \(String(format: "%p", unsafeBitCast(self, to: Int.self))); accessToken = '\(self.accessToken)'; tokenType = '\(self.tokenType)'; refreshToken = '\(self.refreshToken ?? "none")'; expiration = \(self.expiration ?? Date.distantFuture)>"
+        return "<\(type(of: self)): \(String(format: "%p", unsafeBitCast(self, to: Int.self))); accessToken = <redacted>; tokenType = '\(self.tokenType)'; refreshToken = \(self.refreshToken == nil ? "none" : "<redacted>"); expiration = \(self.expiration ?? Date.distantFuture)>"
     }
 
     private(set) var accessToken: String
