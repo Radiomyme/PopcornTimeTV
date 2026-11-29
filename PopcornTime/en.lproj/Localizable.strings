@@ -554,6 +554,8 @@
 "Settings.Startup" = "Startup";
 "Settings.LaunchIntro" = "Opening Animation";
 "Settings.LaunchIntro.Footer" = "The animated Popcorn Time logo when the app opens. Any button skips it.";
+"Settings.LaunchIntro.Footer.Touch" = "The animated Popcorn Time logo when the app opens. Tap the screen to skip it.";
+"Settings.LaunchIntro.Footer.Mac" = "The animated Popcorn Time logo when the app opens. Click or press any key to skip it.";
 "Settings.SubtitleSync" = "Automatic Subtitle Sync";
 "Settings.SubtitleSync.Footer" = "Lines up downloaded subtitles with the dialogue (MKV files).";
 "Settings.UpNextCard" = "Next Episode Card";

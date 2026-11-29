@@ -859,6 +859,8 @@
 "Settings.Startup" = "Inicio";
 "Settings.LaunchIntro" = "Animación de apertura";
 "Settings.LaunchIntro.Footer" = "El logo animado de Popcorn Time al abrir la app. Cualquier botón lo salta.";
+"Settings.LaunchIntro.Footer.Touch" = "El logo animado de Popcorn Time al abrir la app. Toca la pantalla para saltarlo.";
+"Settings.LaunchIntro.Footer.Mac" = "El logo animado de Popcorn Time al abrir la app. Haz clic o pulsa una tecla para saltarlo.";
 "Settings.SubtitleSync" = "Sincronización automática de subtítulos";
 "Settings.SubtitleSync.Footer" = "Ajusta los subtítulos descargados a los diálogos (archivos MKV).";
 "Settings.UpNextCard" = "Tarjeta del siguiente episodio";

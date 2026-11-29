@@ -23,6 +23,8 @@ struct SettingsView: View {
     @AppStorage(UpNextPreferences.autoPlayNextKey) private var autoPlayNext = true
     /// « Next Episode Card » (seconds before the end; absent = 60).
     @AppStorage(UpNextPreferences.cardLeadKey) private var storedCardLead = Int(UpNextCountdown.defaultCardLead)
+    /// « Animation d'ouverture » (`LaunchIntroPolicy`, on by default).
+    @AppStorage(LaunchIntroPolicy.enabledKey) private var launchIntro = true
     // Localized language NAME ("Français"), same convention as tvOS Settings.
     @AppStorage(PlaybackLanguagePreferences.audioLanguageDefaultsKey)    private var preferredAudioLanguage: String?
     @AppStorage(PlaybackLanguagePreferences.subtitleLanguageDefaultsKey) private var preferredSubtitleLanguage: String?
@@ -144,6 +146,16 @@ struct SettingsView: View {
             homeSections
 
             StreamingSettingsSection(store: streaming)
+
+            // The opening titles at a cold launch (`LaunchIntroOverlay`).
+            Section {
+                Toggle("Settings.LaunchIntro", isOn: $launchIntro)
+                    .accessibilityIdentifier("Settings.LaunchIntro")
+            } header: {
+                Text("Settings.Startup")
+            } footer: {
+                Text("Settings.LaunchIntro.Footer.Touch")
+            }
 
             // Trakt refuses the app's key, so nothing offers to sign in any
             // more. An account connected by an earlier version can still be
