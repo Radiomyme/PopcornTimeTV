@@ -309,20 +309,62 @@ final class KidsProfileTests: CheckedTestCase {
         defaults.removePersistentDomain(forName: "KidsProfileTests.lockout")
         var clock = Date(timeIntervalSince1970: 1_000_000)
         let lockout = ProfilePINLockout(defaults: defaults, now: { clock })
-        for _ in 0..<ProfilePINLockout.freeAttempts { lockout.recordFailure() }
+        for _ in 0..<ProfilePINLockout.freeAttempts { lockout.recordFailure(at: "p1") }
         check(lockout.remainingWait == 0, "the first mistakes cost nothing")
-        lockout.recordFailure()
+        lockout.recordFailure(at: "p1")
         check(lockout.remainingWait == 30, "then 30 s")
         clock += 31
         check(lockout.remainingWait == 0, "which pass")
-        lockout.recordFailure()
+        lockout.recordFailure(at: "p1")
         check(lockout.remainingWait == 60, "then twice as long")
         check(ProfilePINLockout.wait(afterFailures: 40) == ProfilePINLockout.longestWait, "never over 15 min")
         // Kept across launches: a new lockout on the same defaults.
         check(ProfilePINLockout(defaults: defaults, now: { clock }).remainingWait == 60, "kept across launches")
-        lockout.recordSuccess()
+        clock += 61
+        lockout.recordSuccess(at: "p1")
         check(lockout.failures == 0 && lockout.remainingWait == 0, "a right PIN clears it")
         defaults.removePersistentDomain(forName: "KidsProfileTests.lockout")
+    }
+
+    func testARightPINAtOneKeypadDoesNotForgiveTheGuessesAtAParentsOne() {
+        let defaults = UserDefaults(suiteName: "KidsProfileTests.lockout2")!
+        defaults.removePersistentDomain(forName: "KidsProfileTests.lockout2")
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        let lockout = ProfilePINLockout(defaults: defaults, now: { clock })
+        let parent = ProfilePINLockout.parentTarget
+        // A child guesses a parent's PIN four times, then opens their own profile.
+        for _ in 0..<ProfilePINLockout.freeAttempts { lockout.recordFailure(at: parent) }
+        lockout.recordSuccess(at: "kid")
+        check(lockout.failures == ProfilePINLockout.freeAttempts, "the guesses at the parent's keypad stay")
+        lockout.recordFailure(at: parent)
+        check(lockout.remainingWait == 30, "so the next guess waits")
+        // Mistakes at every keypad add up.
+        clock += 31
+        lockout.recordFailure(at: "kid")
+        check(lockout.remainingWait == 60, "a mistake elsewhere counts too")
+        // A parent's right PIN clears the parent's keypad.
+        clock += 61
+        lockout.recordSuccess(at: parent)
+        check(lockout.failures == 1, "only the kid's own mistake is left")
+        // A day without a mistake: forgotten.
+        clock += ProfilePINLockout.forgetAfter + 1
+        check(lockout.failures == 0, "forgotten after a day")
+        defaults.removePersistentDomain(forName: "KidsProfileTests.lockout2")
+    }
+
+    func testAClockSetBackDoesNotKeepTheKeypadLockedForHours() {
+        let defaults = UserDefaults(suiteName: "KidsProfileTests.lockout3")!
+        defaults.removePersistentDomain(forName: "KidsProfileTests.lockout3")
+        var clock = Date(timeIntervalSince1970: 1_000_000 + 86_400)
+        let lockout = ProfilePINLockout(defaults: defaults, now: { clock })
+        for _ in 0..<10 { lockout.recordFailure(at: "p1") }
+        clock = Date(timeIntervalSince1970: 1_000_000)  // the clock is set back a day
+        check(lockout.remainingWait == ProfilePINLockout.longestWait, "at most the longest wait")
+        clock += 60
+        check(lockout.remainingWait == ProfilePINLockout.longestWait - 60, "and it counts down")
+        clock += ProfilePINLockout.longestWait
+        check(lockout.remainingWait == 0, "then it is over")
+        defaults.removePersistentDomain(forName: "KidsProfileTests.lockout3")
     }
 
     // MARK: - Parents

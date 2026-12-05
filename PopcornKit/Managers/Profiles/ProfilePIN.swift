@@ -65,20 +65,31 @@ public enum ProfilePIN {
 /// How long the PIN keypad waits after wrong PINs, so the 10 000 four-digit
 /// PINs cannot all be tried at « Who's Watching? »: the first few mistakes
 /// cost nothing, then each one doubles the wait (30 s, 1 min, 2 min… up to
-/// 15 min). One count for every profile (trying another profile's PIN does
-/// not start over), kept across launches, cleared by a right PIN.
+/// 15 min). Kept across launches; forgotten after a day without a mistake.
+///
+/// The mistakes are counted by keypad (`target`: a profile's id, or
+/// `parentTarget` for a parent's PIN), and the wait comes from all of them
+/// together. A right PIN clears only its own keypad's count: a child who
+/// knows their own PIN cannot wipe the mistakes made at a parent's keypad
+/// by opening their profile, and start over.
 public final class ProfilePINLockout {
 
     public static let shared = ProfilePINLockout()
 
+    /// The keypad that asks a parent's PIN, and the mistakes that may have
+    /// been guesses at one (a profile's editor, which also takes a parent's).
+    public static let parentTarget = "parent"
     /// Wrong PINs allowed before the first wait.
     public static let freeAttempts = 4
     public static let firstWait: TimeInterval = 30
     public static let longestWait: TimeInterval = 15 * 60
+    /// A day without a mistake: the count starts over.
+    public static let forgetAfter: TimeInterval = 24 * 60 * 60
 
     private let defaults: UserDefaults
     private let now: () -> Date
-    private static let failuresKey = "profiles.pin.failures"
+    private static let failuresKey = "profiles.pin.failuresByTarget"
+    private static let lastFailureKey = "profiles.pin.lastFailure"
     private static let lockedUntilKey = "profiles.pin.lockedUntil"
 
     public init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
@@ -86,17 +97,28 @@ public final class ProfilePINLockout {
         self.now = now
     }
 
-    /// Wrong PINs since the last right one.
-    public var failures: Int { defaults.integer(forKey: Self.failuresKey) }
+    private var counts: [String: Int] {
+        let last = defaults.double(forKey: Self.lastFailureKey)
+        guard last > 0, abs(now().timeIntervalSince1970 - last) < Self.forgetAfter else { return [:] }
+        return (defaults.dictionary(forKey: Self.failuresKey) as? [String: Int]) ?? [:]
+    }
+
+    /// Wrong PINs not cleared yet, every keypad together.
+    public var failures: Int { counts.values.reduce(0, +) }
 
     /// Seconds left before a PIN may be typed again; 0 when it may.
     public var remainingWait: TimeInterval {
         let until = defaults.double(forKey: Self.lockedUntilKey)
         guard until > 0 else { return 0 }
         let left = until - now().timeIntervalSince1970
-        // A clock set back (or a value from the future) never locks for
-        // longer than the longest wait.
-        return left > 0 ? min(left, Self.longestWait) : 0
+        guard left > 0 else { return 0 }
+        if left > Self.longestWait {
+            // A clock set back (or a value from the future): from now on the
+            // wait counts down from the longest one, it does not stay there.
+            defaults.set(now().timeIntervalSince1970 + Self.longestWait, forKey: Self.lockedUntilKey)
+            return Self.longestWait
+        }
+        return left
     }
 
     /// The wait after `failures` wrong PINs.
@@ -106,17 +128,26 @@ public final class ProfilePINLockout {
         return min(firstWait * pow(2, Double(doublings)), longestWait)
     }
 
-    public func recordFailure() {
-        let count = failures + 1
-        defaults.set(count, forKey: Self.failuresKey)
-        let wait = Self.wait(afterFailures: count)
+    /// A wrong PIN at `target`'s keypad.
+    public func recordFailure(at target: String) {
+        var counts = self.counts
+        counts[target, default: 0] += 1
+        defaults.set(counts, forKey: Self.failuresKey)
+        defaults.set(now().timeIntervalSince1970, forKey: Self.lastFailureKey)
+        let wait = Self.wait(afterFailures: counts.values.reduce(0, +))
         if wait > 0 {
             defaults.set(now().timeIntervalSince1970 + wait, forKey: Self.lockedUntilKey)
         }
     }
 
-    public func recordSuccess() {
-        defaults.removeObject(forKey: Self.failuresKey)
-        defaults.removeObject(forKey: Self.lockedUntilKey)
+    /// The right PIN at `target`'s keypad: its own mistakes are forgiven,
+    /// not the other keypads'.
+    public func recordSuccess(at target: String) {
+        var counts = self.counts
+        counts[target] = nil
+        defaults.set(counts, forKey: Self.failuresKey)
+        if counts.values.reduce(0, +) <= Self.freeAttempts {
+            defaults.removeObject(forKey: Self.lockedUntilKey)
+        }
     }
 }

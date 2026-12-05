@@ -264,6 +264,8 @@ public struct Show: Media, Equatable {
         // Rewrite the T4P TMDB poster to the image.tmdb.org CDN (see Movie).
         let poster   = ((dict["poster_big"] as? String) ?? (dict["poster_med"] as? String))?
             .replacingOccurrences(of: "://www.themoviedb.org/t/p/", with: "://image.tmdb.org/t/p/")
+            // App Transport Security: TMDB's images over https only.
+            .replacingOccurrences(of: "http://image.tmdb.org/", with: "https://image.tmdb.org/")
         self.largeCoverImage      = ImageProxy.proxied(poster)
         self.largeBackgroundImage = ImageProxy.proxied(poster)
     }

@@ -928,7 +928,7 @@ extension ProfilePINView {
             let check: (String) -> Bool = request.purpose == .edit
                 ? { manager.checkOwnOrParentPIN($0, for: profile.id) }
                 : { manager.checkPIN($0, for: profile.id) }
-            self.init(mode: .verify(profile), check: check, onDone: onDone)
+            self.init(mode: .verify(profile), check: check, acceptsParentPIN: request.purpose == .edit, onDone: onDone)
         } else {
             self.init(mode: .parent, check: { manager.checkParentPIN($0) }, onDone: onDone)
         }
@@ -968,6 +968,10 @@ struct ProfilePINView: View {
     let mode: Mode
     /// `verify`: whether the PIN typed is the profile's.
     var check: (String) -> Bool = { _ in true }
+    /// `verify`: a parent's PIN opens it too (a profile's editor, so a
+    /// forgotten PIN can be changed): its mistakes count as guesses at a
+    /// parent's (`ProfilePINLockout`).
+    var acceptsParentPIN = false
     let onDone: (String?) -> Void
 
     @State private var digits = ""
@@ -1038,7 +1042,7 @@ struct ProfilePINView: View {
                     .font(.system(size: metrics.message, weight: .medium))
                     .foregroundStyle(GlassPalette.accent)
                     .accessibilityIdentifier("Profiles.PIN.Message")
-                    .accessibilityHidden(message == nil)
+                    .accessibilityHidden(message == nil && lockedSeconds == 0)
                 // Not disabled while locked (Cancel stays usable): `type` ignores the digits.
                 keypad
             }
@@ -1054,6 +1058,18 @@ struct ProfilePINView: View {
     private var isChecking: Bool {
         if case .choose = mode { return false }
         return true
+    }
+
+    /// The keypad whose mistakes a wrong PIN counts with, and the one a
+    /// right PIN clears (`ProfilePINLockout`): never a parent's for a right
+    /// PIN that may be the profile's own.
+    private var lockTargets: (failure: String, success: String) {
+        switch mode {
+        case .verify(let profile):
+            return (acceptsParentPIN ? ProfilePINLockout.parentTarget : profile.id, profile.id)
+        case .parent, .choose:
+            return (ProfilePINLockout.parentTarget, ProfilePINLockout.parentTarget)
+        }
     }
 
     private func refreshLock() {
@@ -1146,10 +1162,10 @@ struct ProfilePINView: View {
             refreshLock()
             guard lockedSeconds == 0 else { digits = ""; return }
             if check(typed) {
-                ProfilePINLockout.shared.recordSuccess()
+                ProfilePINLockout.shared.recordSuccess(at: lockTargets.success)
                 return onDone(typed)
             }
-            ProfilePINLockout.shared.recordFailure()
+            ProfilePINLockout.shared.recordFailure(at: lockTargets.failure)
             fail(profilesLocalized("Profiles.PIN.Wrong"))
             refreshLock()
         case .choose:

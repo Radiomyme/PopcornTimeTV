@@ -396,7 +396,9 @@ class PreloadTorrentViewController: UIViewController {
         // not open the player for the source left behind.
         isCancelled = true
         stopPhaseUpdates()
+        #if DEBUG // magnets and release links stay out of release logs
         print("[Loading] \(tracker?.phase.stall.map { "\($0)" } ?? (tracker?.isSlow == true ? "slow" : "?")) — choosing another source than \(sourceURL?.prefix(80) ?? "?")")
+        #endif
         AppDelegate.shared.chooseAnotherSource(for: media, replacing: sourceURL, from: self)
     }
 
