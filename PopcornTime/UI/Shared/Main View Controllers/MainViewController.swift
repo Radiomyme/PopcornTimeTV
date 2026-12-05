@@ -415,22 +415,22 @@ extension MainViewController {
     /// `choosesSource`: the page opens its « Choose Source » chooser (a
     /// Continue Watching card's menu, `SourceChoice`).
     static func showDetail(of media: Media, on navigationController: UINavigationController, autoPlay: Bool = false,
-                           season: Int? = nil, episode: Int? = nil, choosesSource: Bool = false) {
+                           season: Int? = nil, episode: Int? = nil, choosesSource: Bool = false, fromLink: Bool = false) {
         if let top = navigationController.topViewController as? GlassDetailHostingController, top.shows(media) {
             print("[Detail] \(media.id) is the page on top: not opened a second time")
-            top.reopen(autoPlay: autoPlay, season: season, episode: episode, choosesSource: choosesSource)
+            top.reopen(autoPlay: autoPlay, season: season, episode: episode, choosesSource: choosesSource, fromLink: fromLink)
             return
         }
         navigationController.push(detailPage(of: media, autoPlay: autoPlay, season: season, episode: episode,
-                                             choosesSource: choosesSource), animated: true)
+                                             choosesSource: choosesSource, fromLink: fromLink), animated: true)
     }
 
     /// The page `showDetail` pushes (a `showMovie` / `showShow` segue shows
     /// it in place of its storyboard destination).
     static func detailPage(of media: Media, autoPlay: Bool, season: Int? = nil, episode: Int? = nil,
-                           choosesSource: Bool = false) -> UIViewController {
+                           choosesSource: Bool = false, fromLink: Bool = false) -> UIViewController {
         return GlassDetailHostingController(media: media, autoPlay: autoPlay, season: season, episode: episode,
-                                            choosesSource: choosesSource)
+                                            choosesSource: choosesSource, fromLink: fromLink)
     }
 }
 

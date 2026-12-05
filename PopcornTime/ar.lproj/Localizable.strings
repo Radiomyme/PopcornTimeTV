@@ -1003,6 +1003,7 @@
 "Profiles.PIN.New" = "اختر رمز PIN من 4 أرقام";
 "Profiles.PIN.Confirm" = "أدخل رمز PIN مرة أخرى";
 "Profiles.PIN.Wrong" = "رمز PIN غير صحيح. حاول مرة أخرى.";
+"Profiles.PIN.Locked" = "عدد كبير جدًا من رموز PIN الخاطئة. حاول مرة أخرى بعد %d ث.";
 "Profiles.PIN.Mismatch" = "رمزا PIN غير متطابقين. حاول مرة أخرى.";
 "Profiles.PIN.DeleteDigit" = "حذف";
 "Profiles.PIN.LockedValue" = "مقفل";

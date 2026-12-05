@@ -702,6 +702,7 @@
 "Profiles.PIN.New" = "Choose a 4-digit PIN";
 "Profiles.PIN.Confirm" = "Enter the PIN again";
 "Profiles.PIN.Wrong" = "Wrong PIN. Try again.";
+"Profiles.PIN.Locked" = "Too many wrong PINs. Try again in %d s.";
 "Profiles.PIN.Mismatch" = "The PINs don’t match. Try again.";
 "Profiles.PIN.DeleteDigit" = "Delete";
 "Profiles.PIN.LockedValue" = "Locked";

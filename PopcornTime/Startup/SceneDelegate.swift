@@ -376,7 +376,9 @@ private enum DebugLaunchHooks {
         if UpNextTVResumeHook.runIfAsked() { return }
         if let (episode, torrent) = UpNextDebugHooks.episodeToPlay {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                #if DEBUG // magnets and release links stay out of release logs
                 print("[UpNextDebug] playing \(episode.id) from \(torrent.url)")
+                #endif
                 AppDelegate.shared.play(episode, torrent: torrent)
             }
             return

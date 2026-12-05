@@ -975,6 +975,8 @@ struct ProfilePINView: View {
     @State private var firstEntry: String?
     @State private var message: String?
     @State private var attempts = 0
+    /// Seconds before a PIN may be typed again (`ProfilePINLockout`).
+    @State private var lockedSeconds = 0
     #if os(tvOS)
     @FocusState private var focusedKey: Int?
     #endif
@@ -1030,15 +1032,33 @@ struct ProfilePINView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("Profiles.PIN.Title")
                 dots
-                Text(verbatim: message ?? " ")
+                Text(verbatim: lockedSeconds > 0
+                     ? String(format: profilesLocalized("Profiles.PIN.Locked"), lockedSeconds)
+                     : message ?? " ")
                     .font(.system(size: metrics.message, weight: .medium))
                     .foregroundStyle(GlassPalette.accent)
                     .accessibilityIdentifier("Profiles.PIN.Message")
                     .accessibilityHidden(message == nil)
+                // Not disabled while locked (Cancel stays usable): `type` ignores the digits.
                 keypad
             }
             .padding(metrics.spacing)
         }
+        .onAppear(perform: refreshLock)
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            if lockedSeconds > 0 { refreshLock() }
+        }
+    }
+
+    /// A PIN is checked (not chosen): the wrong ones count.
+    private var isChecking: Bool {
+        if case .choose = mode { return false }
+        return true
+    }
+
+    private func refreshLock() {
+        guard isChecking else { return }
+        lockedSeconds = Int(ProfilePINLockout.shared.remainingWait.rounded(.up))
     }
 
     private var dots: some View {
@@ -1105,7 +1125,7 @@ struct ProfilePINView: View {
     }
 
     private func type(_ digit: Int) {
-        guard digits.count < ProfilePIN.length else { return }
+        guard digits.count < ProfilePIN.length, !(isChecking && lockedSeconds > 0) else { return }
         digits.append(String(digit))
         message = nil
         guard digits.count == ProfilePIN.length else { return }
@@ -1122,8 +1142,16 @@ struct ProfilePINView: View {
     private func complete(_ typed: String) {
         switch mode {
         case .verify, .parent:
-            if check(typed) { return onDone(typed) }
+            // Locked meanwhile (another keypad): the PIN is not even checked.
+            refreshLock()
+            guard lockedSeconds == 0 else { digits = ""; return }
+            if check(typed) {
+                ProfilePINLockout.shared.recordSuccess()
+                return onDone(typed)
+            }
+            ProfilePINLockout.shared.recordFailure()
             fail(profilesLocalized("Profiles.PIN.Wrong"))
+            refreshLock()
         case .choose:
             if let first = firstEntry {
                 if first == typed { return onDone(typed) }

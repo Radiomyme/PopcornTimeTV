@@ -304,6 +304,27 @@ final class KidsProfileTests: CheckedTestCase {
         check(!ProfilePIN.matches("1234", hash: "pbkdf2$20000$$\(parts[3])", profileID: "p1"), "no salt: no")
     }
 
+    func testWrongPINsMakeTheKeypadWaitLongerAndLongerUntilARightOne() {
+        let defaults = UserDefaults(suiteName: "KidsProfileTests.lockout")!
+        defaults.removePersistentDomain(forName: "KidsProfileTests.lockout")
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        let lockout = ProfilePINLockout(defaults: defaults, now: { clock })
+        for _ in 0..<ProfilePINLockout.freeAttempts { lockout.recordFailure() }
+        check(lockout.remainingWait == 0, "the first mistakes cost nothing")
+        lockout.recordFailure()
+        check(lockout.remainingWait == 30, "then 30 s")
+        clock += 31
+        check(lockout.remainingWait == 0, "which pass")
+        lockout.recordFailure()
+        check(lockout.remainingWait == 60, "then twice as long")
+        check(ProfilePINLockout.wait(afterFailures: 40) == ProfilePINLockout.longestWait, "never over 15 min")
+        // Kept across launches: a new lockout on the same defaults.
+        check(ProfilePINLockout(defaults: defaults, now: { clock }).remainingWait == 60, "kept across launches")
+        lockout.recordSuccess()
+        check(lockout.failures == 0 && lockout.remainingWait == 0, "a right PIN clears it")
+        defaults.removePersistentDomain(forName: "KidsProfileTests.lockout")
+    }
+
     // MARK: - Parents
 
     func testAChildCannotChangeItsKidsProfileNorAddOneOnceAParentHasAPIN() throws {

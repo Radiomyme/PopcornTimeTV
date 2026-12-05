@@ -22,7 +22,7 @@ public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
      - Parameter id: TVDB id of the show.
      */
     public func playShowTheme(_ id: Int) {
-        playTheme("http://tvthemes.plexapp.com/\(id).mp3")
+        playTheme("https://tvthemes.plexapp.com/\(id).mp3")
     }
     
     /**

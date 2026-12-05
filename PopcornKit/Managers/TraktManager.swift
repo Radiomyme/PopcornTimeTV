@@ -723,7 +723,10 @@ extension TraktManager {
         
         guard let query = url.query?.queryString,
             let code = query["code"],
-            query["state"] == state
+            // A flow must be in progress: with no `state` pending, a link
+            // without one would compare nil == nil and sign in anyone's code.
+            let expected = state, !expected.isEmpty,
+            let received = query["state"], received == expected
             else {
                 delegate?.authenticationDidFail?(with: NSError(domain: "com.popcorntimetv.popcornkit.error", code: -1, userInfo: [NSLocalizedDescriptionKey: "An unknown error occured."]))
                 return
