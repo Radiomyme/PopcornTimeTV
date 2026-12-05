@@ -63,6 +63,12 @@ struct WhatsNewRelease {
 
     /// What is new since 5.6.1 (CHANGELOG.md's "5.6.2").
     static let v5_6_2 = WhatsNewRelease(version: "5.6.2", items: [
+        WhatsNewItem(id: "new-opening", symbol: "sparkles",
+                     titleFR: "Une nouvelle ouverture",
+                     bodyFR: "La mascotte sort de son pot, fait un clin d'œil et vous ouvre l'app.",
+                     titleEN: "A new opening",
+                     bodyEN: "The mascot pops out of its cup, winks and opens the app for you.",
+                     platforms: [.tvOS, .iOS, .macOS]),
         WhatsNewItem(id: "pin-lock", symbol: "lock.shield",
                      titleFR: "Codes PIN mieux protégés",
                      bodyFR: "Après plusieurs codes faux, le clavier fait patienter un moment.",

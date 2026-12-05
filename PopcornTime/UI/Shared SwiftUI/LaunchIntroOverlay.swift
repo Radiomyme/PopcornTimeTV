@@ -462,11 +462,11 @@ final class LaunchIntroInputView: LaunchIntroCanvasNSView {
     override func scrollWheel(with event: NSEvent) {}
 
     #if DEBUG
-    /// `-PTDebugLaunchIntroRender <directory>`: the titles at 0.6, 1.6 and
-    /// 2.9 s, drawn off screen by Core Animation's own renderer at this
-    /// view's size and safe area (a locked session's window server gives no
-    /// image of a window), into `<directory>/titles-<s>.png`; 2.9 s over an
-    /// in-process drawing of the window (the app showing through).
+    /// `-PTDebugLaunchIntroRender <directory>`: the titles at 0.9, 1.35,
+    /// 1.75 and 2.45 s, drawn off screen by Core Animation's own renderer at
+    /// this view's size and safe area (a locked session's window server
+    /// gives no image of a window), into `<directory>/titles-<s>.png`; the
+    /// last over an in-process drawing of the window (the app showing through).
     private var rendered = false
 
     override func viewDidMoveToWindow() {
@@ -486,9 +486,8 @@ final class LaunchIntroInputView: LaunchIntroCanvasNSView {
         let safe = NSRect(x: insets.left, y: insets.top, width: bounds.width - insets.left - insets.right,
                           height: bounds.height - insets.top - insets.bottom)
         let under = windowDrawing(scale: scale)
-        for moment in [0.6, 1.6, 2.9] {
-            let still = LaunchIntroStage(mascotImage: NSImage(named: "Intro Mascot")?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-                                         contentsScale: scale)
+        for moment in [0.9, 1.35, 1.75, 2.45] {
+            let still = LaunchIntroStage(contentsScale: scale)
             still.layout(bounds: bounds, safeArea: safe)
             still.play(calm: false, frozenAt: moment)
             guard let picture = LaunchIntroOffscreen.render(still.layer, size: bounds.size, scale: scale) else {
@@ -500,16 +499,17 @@ final class LaunchIntroInputView: LaunchIntroCanvasNSView {
                                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
             let full = CGRect(x: 0, y: 0, width: width, height: height)
-            if moment > LaunchIntroTimeline.reveal, let under { context.draw(under, in: full) }
-            // The texture's rows run from the bottom up.
+            // The texture's rows run from the bottom up, and so do the
+            // window's as drawn in process.
             context.saveGState()
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: 1, y: -1)
+            if moment > LaunchIntroTimeline.reveal, let under { context.draw(under, in: full) }
             context.draw(picture, in: full)
             context.restoreGState()
             guard let image = context.makeImage(),
                   let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
-            let url = directory.appendingPathComponent(String(format: "titles-%.1f.png", moment))
+            let url = directory.appendingPathComponent(String(format: "titles-%.2f.png", moment))
             try? data.write(to: url)
             print("[LaunchIntro] render \(moment) s (\(width)×\(height)) → \(url.path)")
             fflush(stdout)

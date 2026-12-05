@@ -12,6 +12,12 @@ request of [RougeCiel](https://github.com/RougeCiel),
 [#20](https://github.com/Radiomyme/PopcornTimeTV/pull/20), reviewed and completed. Checked with
 the unit tests and the builds of the three platforms; not yet seen on a real device.
 
+**Opening (Apple TV, iPhone / iPad, Mac)**
+- A new opening, drawn by the app from two pictures of the glass mascot (2048 px, sharp on a 4K
+  screen, about 0.5 MB): the cup rises, the mascot pops out of it among gold sparks, winks, its
+  ▶ lights up, then the picture dives into the ▶ and the app opens through it. About 2.7 s, any
+  button skips it; with Reduce Motion, the mascot winking, faded in and out.
+
 **Profile PINs (Apple TV, iPhone / iPad, Mac)**
 - After 4 wrong PINs the keypad waits 30 s, then twice as long at each mistake, up to 15 min.
   The mistakes are counted per keypad, and a right PIN only clears its own: opening your own

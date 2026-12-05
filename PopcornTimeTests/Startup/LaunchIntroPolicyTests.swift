@@ -10,6 +10,7 @@
 //
 
 import XCTest
+import ImageIO
 
 final class LaunchIntroPolicyTests: CheckedTestCase {
 
@@ -155,83 +156,138 @@ final class LaunchIntroPolicyTests: CheckedTestCase {
     }
 }
 
-/// Where the picture goes (`LaunchIntroLayout`): the Apple TV's sizes at full scale, smaller
-/// where they would not fit, never larger; centred in the safe area; the name always inside it.
+/// Where the mascot goes (`LaunchIntroLayout`): as large as the safe area allows, never larger than
+/// its picture is sharp at, centred.
 final class LaunchIntroLayoutTests: CheckedTestCase {
 
     private typealias Layout = LaunchIntroLayout
-    /// « POPCORN TIME » in the system font, heaviest weight, 76 pt, letters 10 pt apart.
-    private let wordmark = CGSize(width: 700, height: 91)
 
     private func layout(_ width: CGFloat, _ height: CGFloat, top: CGFloat = 0, left: CGFloat = 0,
-                        bottom: CGFloat = 0, right: CGFloat = 0) -> (Layout, CGRect) {
+                        bottom: CGFloat = 0, right: CGFloat = 0, sharp: CGFloat = 1024) -> (Layout, CGRect) {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let safe = CGRect(x: left, y: top, width: width - left - right, height: height - top - bottom)
-        return (Layout(bounds: bounds, safeArea: safe, wordmark: wordmark), safe)
+        return (Layout(bounds: bounds, safeArea: safe, sharpSide: sharp), safe)
     }
 
-    /// Everything inside the safe area, centred across it.
+    /// Inside the safe area, centred across it, the ▶ on its cup.
     private func checkFits(_ layout: Layout, in safe: CGRect, _ label: String) {
-        check(safe.contains(layout.wordmarkFrame), "\(label): the name inside the safe area")
         check(safe.contains(layout.mascotFrame), "\(label): the mascot inside the safe area")
-        check(abs(layout.wordmarkFrame.midX - safe.midX) < 0.5, "\(label): the name centred")
-        check(abs(layout.mascotFrame.midX - safe.midX) < 0.5, "\(label): the mascot centred")
-        check(layout.wordmarkFrame.minY > layout.mascotFrame.maxY, "\(label): the name under the mascot")
-        let top = layout.mascotFrame.minY - safe.minY, bottom = safe.maxY - layout.wordmarkFrame.maxY
-        check(top > 0 && bottom > 0, "\(label): room above and below")
+        check(abs(layout.mascotFrame.midX - safe.midX) < 0.5, "\(label): centred")
+        check(layout.mascotFrame.contains(layout.playCenter), "\(label): the ▶ on the cup")
+        check(layout.playCenter.y > layout.mascotFrame.midY, "\(label): the ▶ low on it")
     }
 
-    func testTheAppleTVKeepsItsSizes() {
+    func testTheAppleTV() {
+        // A 4K television: 1920 × 1080 points at 2x, the picture 2048 px (1024 pt sharp).
         let (tv, safe) = layout(1920, 1080, top: 60, left: 80, bottom: 60, right: 80)
-        eq(tv.scale, 1, "full size")
-        eq(tv.mascotFrame, CGRect(x: 740, y: 250, width: 440, height: 440), "the mascot, 70 pt above the middle")
-        eq(tv.wordmarkFrame, CGRect(x: 610, y: 720, width: 700, height: 91), "the name 30 pt under it")
-        eq(tv.glowFrame.width, 1320, "the glow, three mascots wide")
+        eq(tv.side, 960 * Layout.heightShare, "72 % of the safe height")
         checkFits(tv, in: safe, "Apple TV")
-        // Without a safe area (as before): the same picture.
-        eq(Layout(bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), safeArea: .zero, wordmark: wordmark), tv,
-           "no safe area: the whole screen")
+        check(tv.side * 2 <= 2048, "drawn at most at its pixels on a 4K screen (\(tv.side * 2) px)")
+        eq(Layout(bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), safeArea: .zero, sharpSide: 1024).mascotFrame.midX,
+           960, "no safe area: the whole screen")
+    }
+
+    func testNeverLargerThanItsPictureIsSharp() {
+        let (small, _) = layout(1920, 1080, sharp: 440)
+        eq(small.side, 440, "a smaller picture: smaller on screen, never blurred")
+        let (large, _) = layout(3008, 1692, sharp: 1024)
+        eq(large.side, 1024, "a large window: the picture's own size")
     }
 
     func testAPhoneInBothOrientations() {
-        let (portrait, portraitSafe) = layout(393, 852, top: 59, bottom: 34)
-        check(portrait.scale < 0.5 && portrait.scale > 0.4, "portrait: the name fits the width (\(portrait.scale))")
+        let (portrait, portraitSafe) = layout(393, 852, top: 59, bottom: 34, sharp: 2048 / 3)
+        eq(portrait.side, 393 * Layout.widthShare, "upright: as wide as the phone allows")
         checkFits(portrait, in: portraitSafe, "iPhone portrait")
-        check(portrait.wordmarkFrame.width <= portraitSafe.width * Layout.widthShare + 0.5, "a margin on each side")
-
-        let (landscape, landscapeSafe) = layout(852, 393, left: 59, bottom: 21, right: 59)
-        check(landscape.scale < 0.5 && landscape.scale > 0.4, "landscape: the picture fits the height (\(landscape.scale))")
+        let (landscape, landscapeSafe) = layout(852, 393, left: 59, bottom: 21, right: 59, sharp: 2048 / 3)
+        eq(landscape.side, 372 * Layout.heightShare, "on its side: as tall as the phone allows")
         checkFits(landscape, in: landscapeSafe, "iPhone landscape")
-        check(abs(portrait.scale - landscape.scale) < 0.1, "about the same size either way")
     }
 
     func testATabletAndAMacWindow() {
         let (iPad, iPadSafe) = layout(1194, 834, top: 24, bottom: 20)
-        check(iPad.scale > 0.9 && iPad.scale < 1, "an iPad: almost the Apple TV's size (\(iPad.scale))")
         checkFits(iPad, in: iPadSafe, "iPad landscape")
         let (iPadPortrait, iPadPortraitSafe) = layout(834, 1194, top: 24, bottom: 20)
         checkFits(iPadPortrait, in: iPadPortraitSafe, "iPad portrait")
-
         // The Mac's window at its default size, under its toolbar.
         let (mac, macSafe) = layout(1280, 800, top: 52)
         checkFits(mac, in: macSafe, "Mac window")
-        check(mac.scale < 1, "smaller than on a television")
-        // Full screen on a large display: never larger than the Apple TV's.
-        eq(layout(3008, 1692).0.scale, 1, "never larger")
-    }
-
-    func testTheNameIsMeasuredInTheSystemFont() {
-        let measured = LaunchIntroStage.measureWordmark()
-        check(measured.width > 550 && measured.width < 850, "about 700 pt wide (\(measured.width))")
-        check(measured.height > 70 && measured.height < 110, "one line of 76 pt (\(measured.height))")
+        check(mac.side < 960 * Layout.heightShare, "a window: smaller than on a television (\(mac.side))")
     }
 
     func testTheTimeline() {
         typealias Time = LaunchIntroTimeline
-        check(Time.dive < Time.reveal && Time.reveal < Time.end, "the dive, then the app, then the end")
-        check(Time.end > 3 && Time.end < 3.5, "about 3.3 s")
+        let order = [Time.rise, Time.pop, Time.sweep, Time.wink, Time.light, Time.flare, Time.dive, Time.reveal, Time.end]
+        eq(order, order.sorted(), "the cup, the pop, the light, the wink, the ▶, the dive, the app")
+        check(Time.end < 3, "under 3 s")
         check(Time.calmFadeOut < Time.calmReveal && Time.calmReveal < Time.calmEnd && Time.calmEnd < Time.end,
               "Reduce Motion: shorter, a fade")
         check(Time.skipReveal < Time.skipEnd && Time.skipEnd < 0.5, "a skip: at once")
+    }
+}
+
+/// Where things are in the mascot's picture (`LaunchIntroArt`): the cut between the cup and the
+/// mascot, the ▶, the wink; and the pictures themselves.
+final class LaunchIntroArtTests: CheckedTestCase {
+
+    private typealias Art = LaunchIntroArt
+    private let side: CGFloat = 1000
+
+    private func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * side, y: y * side) }
+
+    func testTheCutFollowsTheCupsTopEdge() {
+        let outline = Art.rimOutline
+        eq(outline.map(\.x), outline.map(\.x).sorted(), "left to right")
+        check(outline.allSatisfy { $0.y > 0.6 && $0.y < Art.clipBottom }, "on the rim, above where the mascot is clipped")
+        let cup = Art.cup(side: side), mascot = Art.mascot(side: side)
+        for (point, label) in [(at(0.5, 0.95), "the cup's bottom"), (at(Art.play.x, Art.play.y), "the ▶"), (at(0.25, 0.75), "a stripe")] {
+            check(cup.contains(point), "\(label): the cup's")
+            check(!mascot.contains(point, using: .evenOdd), "\(label): not the mascot's")
+        }
+        for (point, label) in [(at(0.5, 0.3), "the face"), (at(0.14, 0.45), "a side bubble"), (at(0.5, 0.06), "the top")] {
+            check(!cup.contains(point), "\(label): not the cup's")
+            check(mascot.contains(point, using: .evenOdd), "\(label): the mascot's")
+        }
+        check(Art.popAnchor.y > 0.6 && Art.popAnchor.y < Art.clipBottom, "it pops out from the rim")
+    }
+
+    func testThePlayAndTheWink() {
+        let play = Art.playShape(side: side)
+        check(play.contains(at(Art.play.x, Art.play.y)), "the dive goes into the ▶")
+        let box = play.boundingBoxOfPath
+        let drawn = Art.triangle(around: at(Art.play.x, Art.play.y), size: Art.playSize * side).boundingBoxOfPath
+        // Its round corners make it a little smaller than the sharp ▶ the hole grows from.
+        check(abs(box.midX - drawn.midX) < 0.02 * side && abs(box.midY - drawn.midY) < 0.02 * side,
+              "the hole grows from the ▶'s middle (\(box) / \(drawn))")
+        check(box.width < drawn.width && box.width > drawn.width * 0.8, "about the ▶'s width")
+        check(CGRect(x: 0, y: 0, width: 1, height: 1).contains(Art.winkSquare), "the wink inside the picture")
+        check(Art.winkSquare.midX > 0.5 && Art.winkSquare.midY < 0.5, "the eye on the right, up")
+    }
+
+    func testTheHoleStartsAsAPointAndEndsOverTheScreen() {
+        let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let center = CGPoint(x: 971, y: 886)
+        check(Art.triangle(around: center, size: 0).boundingBoxOfPath.size == .zero, "a point at first")
+        let open = Art.triangle(around: center, size: 1920 * 5)
+        for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 1920, y: 0), CGPoint(x: 0, y: 1080), CGPoint(x: 1920, y: 1080)] {
+            check(open.contains(corner), "covers \(corner)")
+        }
+        check(Art.hole(in: bounds, around: center, size: 0).contains(center, using: .evenOdd), "closed: all black")
+        check(!Art.hole(in: bounds, around: center, size: 400).contains(center, using: .evenOdd), "open: the app shows")
+    }
+
+    /// The pictures in the assets: the mascot 2048 px and cut out, the wink the square it covers.
+    func testThePictures() throws {
+        let assets = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("PopcornTime/Resources/Images.xcassets")
+        func picture(_ path: String) -> CGImage? {
+            guard let source = CGImageSourceCreateWithURL(assets.appendingPathComponent(path) as CFURL, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        let mascot = try XCTUnwrap(picture("Intro Mascot.imageset/IntroMascot.heic"), "the mascot")
+        eq(mascot.width, Int(Art.traced), "2048 px wide: sharp on a 4K screen")
+        eq(mascot.height, mascot.width, "square")
+        check(![.none, .noneSkipLast, .noneSkipFirst].contains(mascot.alphaInfo), "cut out")
+        let wink = try XCTUnwrap(picture("Intro Mascot Wink.imageset/IntroMascotWink.heic"), "the wink")
+        eq(CGFloat(wink.width), (Art.winkSquare.width * Art.traced).rounded(), "the wink: its square of the mascot")
     }
 }
