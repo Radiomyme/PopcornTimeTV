@@ -5,6 +5,31 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.6.2
+
+Its short form is shown once after the update (`WhatsNewRelease.v5_6_2`). Built on the pull
+request of [RougeCiel](https://github.com/RougeCiel),
+[#20](https://github.com/Radiomyme/PopcornTimeTV/pull/20), reviewed and completed. Checked with
+the unit tests and the builds of the three platforms; not yet seen on a real device.
+
+**Profile PINs (Apple TV, iPhone / iPad, Mac)**
+- After 4 wrong PINs the keypad waits 30 s, then twice as long at each mistake, up to 15 min.
+  The mistakes are counted per keypad, and a right PIN only clears its own: opening your own
+  profile does not forgive guesses at a parent's PIN. Kept across launches, forgotten after a
+  day without a mistake. Cancel stays usable, and VoiceOver reads the wait.
+
+**Links (Apple TV)**
+- A `play` link from another app or the Top Shelf always brings up the source chooser, never a
+  remembered release nor the automatic quality, as on the iPhone, the iPad and the Mac.
+
+**Security**
+- App Transport Security is back on (Apple TV, iPhone / iPad, Mac): plain HTTP only for the local
+  streaming servers and the Time4Popcorn catalog. Fanart, the show theme songs and the
+  Time4Popcorn posters go over HTTPS.
+- A Trakt sign-in link is accepted only during a sign-in and with its exact `state`.
+- Release builds no longer log magnets nor release links, and the Trakt tokens never appear in a
+  log.
+
 ## 5.6.1
 
 Its short form is shown once after the update (`WhatsNewRelease.v5_6_1`). Built on the pull

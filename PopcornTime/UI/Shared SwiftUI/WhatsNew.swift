@@ -59,7 +59,23 @@ struct WhatsNewRelease {
 
     /// The notes shown at launch and from Settings: the latest release's
     /// (keep CHANGELOG.md's section of that version in step).
-    static let current = v5_6_1
+    static let current = v5_6_2
+
+    /// What is new since 5.6.1 (CHANGELOG.md's "5.6.2").
+    static let v5_6_2 = WhatsNewRelease(version: "5.6.2", items: [
+        WhatsNewItem(id: "pin-lock", symbol: "lock.shield",
+                     titleFR: "Codes PIN mieux protégés",
+                     bodyFR: "Après plusieurs codes faux, le clavier fait patienter un moment.",
+                     titleEN: "Safer PINs",
+                     bodyEN: "After a few wrong PINs, the keypad makes you wait a little.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "link-source", symbol: "link",
+                     titleFR: "Les liens demandent la source",
+                     bodyFR: "Un lien venu d'une autre app vous laisse choisir la version à lire.",
+                     titleEN: "Links ask for the source",
+                     bodyEN: "A link from another app lets you pick the version to play.",
+                     platforms: [.tvOS]),
+    ])
 
     /// What is new since 5.6.0 (CHANGELOG.md's "5.6.1").
     static let v5_6_1 = WhatsNewRelease(version: "5.6.1", items: [
