@@ -517,7 +517,8 @@ public final class Library {
     }
 
     func replaceWatchlist(_ json: [[String: Any]], list: WatchStateStore.List) {
-        state.replaceWatchlist(json, list)
+        // The same list again tells nobody: every screen would redraw for nothing.
+        guard state.replaceWatchlist(json, list) else { return }
         post(.watchlist, ids: Set(json.compactMap(WatchStateStore.id(ofWatchlistEntry:))))
     }
 

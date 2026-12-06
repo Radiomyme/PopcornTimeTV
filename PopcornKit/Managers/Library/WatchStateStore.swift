@@ -236,11 +236,16 @@ final class WatchStateStore {
         return true
     }
 
-    /// Replaces the list (a Trakt sync).
-    func replaceWatchlist(_ json: [[String: Any]], _ list: List) {
+    /// Replaces the list (a Trakt sync). False when `json` is the list
+    /// already stored (Trakt's answer to each visit, unchanged): nothing is
+    /// written, and the decoded models stay.
+    @discardableResult
+    func replaceWatchlist(_ json: [[String: Any]], _ list: List) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        if (loadedWatchlist(list).json as NSArray).isEqual(to: json) { return false }
         watchlists[list.rawValue] = Watchlist(json: json, ids: Set(json.compactMap(WatchStateStore.id(ofWatchlistEntry:))), models: nil)
         storage.set(json, forKey: WatchStateStore.watchlistKey(list))
+        return true
     }
 
     /// The list's models, decoded by `decode` once per change of the list.
