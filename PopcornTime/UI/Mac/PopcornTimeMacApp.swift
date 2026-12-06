@@ -97,8 +97,8 @@ enum MacAppLaunch {
         // A profile picked (« Who's Watching? », the app menu) gets its own
         // Trakt account's lists.
         TraktManager.shared.followActiveProfile()
-        // A stream on an iPhone's hotspot asks first: the path is known
-        // before the first Play (`meteredNetworkQuestion`).
+        // A stream on a hotspot or in Low Data Mode asks first: the path is
+        // known before the first Play (`meteredNetworkQuestion`).
         NetworkPathObserver.shared.start()
         // Reclaim torrent partials + orphaned remux output from previous
         // sessions/crashes, in the app's streams folder

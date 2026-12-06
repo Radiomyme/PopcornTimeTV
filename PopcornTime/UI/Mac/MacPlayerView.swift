@@ -93,7 +93,7 @@ struct MacPlayerView: View {
         .animation(.easeInOut(duration: 0.25), value: upNext.card?.kind)
         // The sheet closes: nothing starts.
         .onDisappear { upNext.playerClosed() }
-        // On an iPhone's hotspot: asked first (`CellularStreamingPolicy`).
+        // On a hotspot or in Low Data Mode: asked first (`CellularStreamingPolicy`).
         .meteredNetworkQuestion()
         #if DEBUG
         .onChange(of: upNext.card?.kind) { _, kind in
