@@ -1098,8 +1098,8 @@ final class MacPlayerController: ObservableObject {
         // Nap (a stream buffering behind another app's window), no idle
         // sleep while it loads or plays; the Mac's sleep and the app's quit
         // save the position and stop the stream (`MacPlaybackLifecycle`).
-        MacPlaybackLifecycle.shared.join(self, willSleep: { [weak self] in self?.systemWillSleep() },
-                                         willTerminate: { [weak self] in self?.appWillTerminate() })
+        MacPlaybackLifecycle.shared.join(self, stream: streamer, willSleep: { [weak self] in self?.systemWillSleep() },
+                                         willTerminate: { [weak self] in self?.appWillTerminate() ?? [] })
 
         media = playback.media
         playbackTitle = playback.title
@@ -1161,6 +1161,9 @@ final class MacPlayerController: ObservableObject {
             DispatchQueue.main.async {
                 guard let self = self, !self.stopped else { return }
                 self.loadingDone = true
+                // The file answers (a source « not responding » a moment
+                // ago let the Mac sleep): awake while playback gets ready.
+                MacPlaybackLifecycle.shared.setKeepsSystemAwake(true, for: self)
                 self.buffering = 1
                 self.loadingPhase = .buffering(progress: 1, eta: nil)
                 let fileName = videoFilePath.lastPathComponent
@@ -1247,6 +1250,9 @@ final class MacPlayerController: ObservableObject {
                 self.showsLoadingSpinner = false
                 self.loadingPhase = .starting
                 self.statusLine = String(format: "Failed: %@".localized, message)
+                // Nothing loads or plays any more: the Mac may sleep while
+                // the message waits for the user.
+                MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
             }
         }, selectFileToStream: streamer.measuringSelection(PTTorrentStreamer.fileSelection(for: magnet, media: playback.media,
                                                                                       torrent: playback.torrent, log: "[Player]")))
@@ -1285,6 +1291,9 @@ final class MacPlayerController: ObservableObject {
             }
         }
         loadingPhase = phase
+        // A source that does not answer waits for the user (another source,
+        // or « Keep waiting », which raises it again): the Mac may sleep.
+        MacPlaybackLifecycle.shared.setKeepsSystemAwake(!phase.isNotResponding, for: self)
         let slow = loadingTracker.isSlow
         if slow != loadingIsSlow { loadingIsSlow = slow }
         if case .buffering(let progress, _) = phase { buffering = Double(progress) }
@@ -2436,6 +2445,7 @@ final class MacPlayerController: ObservableObject {
         guard let url = directURL else {
             showsLoadingSpinner = false
             statusLine = String(format: "Cannot play: %@".localized, reason)
+            MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
             return
         }
         // The native part of the session, up to now (VLC gets it as nativeHighWater).
@@ -2922,12 +2932,14 @@ final class MacPlayerController: ObservableObject {
     }
 
     /// The app quits: the position saved, the stream stopped and its data
-    /// deleted (the remux's copy too) — the folder the quit waits for.
-    private func appWillTerminate() -> String? {
-        guard !stopped else { return nil }
-        let folder = streamer.savePath
+    /// deleted, the remux's copy too (on the remux's own queue, after the
+    /// segment it may be writing) — the folders the quit waits for.
+    private func appWillTerminate() -> [String] {
+        guard !stopped else { return [] }
+        var folders = [streamer.savePath].compactMap { $0 }
+        if let remux, !RemuxPlayback.keepsOutputAfterStop { folders.append(remux.outputDirectory.path) }
         stop(deletingData: true)
-        return folder
+        return folders
     }
 
     /// Another window starts a stream: this one is saved and stopped, its
@@ -2937,6 +2949,9 @@ final class MacPlayerController: ObservableObject {
         guard !stopped else { return }
         print("[Player] another window starts a stream: this one is saved and closed (one stream at a time)")
         upNext?.playerClosed()
+        // Its VLC fallback first: it saves where it is and stops reading
+        // before the stream under it is deleted.
+        MacPlaybackLifecycle.shared.stopOthers(of: streamer, besides: self)
         stop(deletingData: true)
         closedByAnotherStream = true
     }

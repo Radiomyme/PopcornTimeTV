@@ -234,16 +234,21 @@ enum MacPlaybackProgress {
 /// - The app quitting (`applicationShouldTerminate`): each player saves and
 ///   stops its stream, then the app waits a moment (at most
 ///   `terminationWait`) for libtorrent and the remux to delete their files.
+/// - Another window's stream (`stopOthers`): the VLC fallback of a stream
+///   saves and stops before the stream under it is deleted.
 @MainActor
 final class MacPlaybackLifecycle {
     static let shared = MacPlaybackLifecycle()
 
     private struct Participant {
         weak var owner: AnyObject?
+        /// The stream it plays (the torrent streamer): the native player
+        /// and its VLC fallback share it.
+        weak var stream: AnyObject?
         var keepsSystemAwake: Bool
         var willSleep: () -> Void
-        /// Saves and stops; the folder whose deletion the quit waits for.
-        var willTerminate: () -> String?
+        /// Saves and stops; the folders whose deletion the quit waits for.
+        var willTerminate: () -> [String]
     }
 
     private var participants: [Participant] = []
@@ -257,12 +262,12 @@ final class MacPlaybackLifecycle {
 
     private init() {}
 
-    /// `owner` plays a stream from now on (again: its entry is replaced).
-    func join(_ owner: AnyObject, keepsSystemAwake: Bool = true, willSleep: @escaping () -> Void,
-              willTerminate: @escaping () -> String?) {
+    /// `owner` plays `stream` from now on (again: its entry is replaced).
+    func join(_ owner: AnyObject, stream: AnyObject?, keepsSystemAwake: Bool = true, willSleep: @escaping () -> Void,
+              willTerminate: @escaping () -> [String]) {
         participants.removeAll { $0.owner == nil || $0.owner === owner }
-        participants.append(Participant(owner: owner, keepsSystemAwake: keepsSystemAwake, willSleep: willSleep,
-                                        willTerminate: willTerminate))
+        participants.append(Participant(owner: owner, stream: stream, keepsSystemAwake: keepsSystemAwake,
+                                        willSleep: willSleep, willTerminate: willTerminate))
         if sleepObserver == nil {
             sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
@@ -286,6 +291,13 @@ final class MacPlaybackLifecycle {
         let count = participants.count
         participants.removeAll { $0.owner == nil || $0.owner === owner }
         if participants.count != count { updateActivity() }
+    }
+
+    /// The players of `stream` other than `owner` (its VLC fallback) save
+    /// and stop now — before `owner` deletes the stream under them.
+    func stopOthers(of stream: AnyObject, besides owner: AnyObject) {
+        let others = participants.filter { $0.owner != nil && $0.owner !== owner && $0.stream === stream }
+        others.forEach { _ = $0.willTerminate() }
     }
 
     /// A stream lives (some player joined and has not left).
@@ -331,7 +343,7 @@ final class MacPlaybackLifecycle {
         let live = participants.filter { $0.owner != nil }
         guard !live.isEmpty, !isTerminating else { return .terminateNow }
         isTerminating = true
-        let folders = live.reversed().compactMap { $0.willTerminate() }
+        let folders = live.reversed().flatMap { $0.willTerminate() }
         print("[Player] quitting during playback: \(live.count) player(s) saved and stopped, "
               + "waiting for \(folders.count) stream folder(s) to be deleted")
         let started = ProcessInfo.processInfo.systemUptime
