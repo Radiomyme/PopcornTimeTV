@@ -660,6 +660,14 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
                 self.lastSaves[Self.mediaID(of: download) ?? ""] = nil
                 self.measureStorage()
             }
+            #if os(iOS)
+            // The manager's foreground resume also restarts one the user
+            // paused that was still finding its file (`foregroundReturned`
+            // sees it « processing »): paused again once it runs.
+            if downloadStatus == .downloading, let id = Self.mediaID(of: download), self.userPaused.contains(id) {
+                download.pause()
+            }
+            #endif
         }
     }
 

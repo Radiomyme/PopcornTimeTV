@@ -3065,8 +3065,10 @@ final class MacPlayerController: ObservableObject {
         remux?.stop()
         remux = nil
         BoundedStorageSession.session(for: streamer)?.detachHTTPPlayer(self)
-        // Never an offline download's file: it stays until deleted in Downloads.
-        streamer.cancelStreamingAndDeleteData(deletingData && !(streamer is PTTorrentDownload))
+        // An offline download plays from its file, no torrent runs: nothing
+        // to cancel (a cancel would zero its progress for the next play),
+        // and its file stays until it is deleted in Downloads.
+        if !(streamer is PTTorrentDownload) { streamer.cancelStreamingAndDeleteData(deletingData) }
     }
 }
 
