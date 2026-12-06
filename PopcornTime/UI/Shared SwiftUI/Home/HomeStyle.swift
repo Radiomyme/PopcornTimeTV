@@ -286,6 +286,9 @@ struct HomeCardButtonStyle: ButtonStyle {
 
         #if os(macOS)
         private func hover(_ inside: Bool) {
+            #if DEBUG
+            HomeHoverCount.value += 1
+            #endif
             isHovered = inside
             onHover(inside)
         }
@@ -387,3 +390,11 @@ extension View {
         #endif
     }
 }
+
+#if DEBUG && os(macOS)
+/// Hover changes of the Home's cards (the scroll bench's count).
+@MainActor
+enum HomeHoverCount {
+    static var value = 0
+}
+#endif

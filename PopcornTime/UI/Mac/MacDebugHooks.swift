@@ -66,7 +66,8 @@ import PopcornKit
 ///   not in front gets no pointer events: the synthetic pointer then does
 ///   nothing);
 ///   `wheel:<x>:<y>:<dx>:<dy>:<n>[:<ms>]` scrolls there as a
-///   two-finger swipe of n events (`swipe`);
+///   two-finger swipe of n events (`swipe`); `fling:<x>:<y>:<dy>:<n>[:<decay>]`
+///   a flick with its momentum, posted through the window server (`fling`);
 ///   `rightclick:<x>:<y>` opens the context menu there, logs its items and
 ///   cancels it a second later; `click:<x>:<y>[:2]` clicks there (`:2`: a
 ///   double click); `type:<text>` sets the search field;
@@ -539,6 +540,32 @@ enum MacDebugHooks {
                     await swipe(at: NSPoint(x: x, y: Double(window.frame.height) - y), dx: dx, dy: dy,
                                 events: count, interval: interval, in: window)
                 }
+            case "fling":
+                // `fling:<x>:<y>:<dy>:<n>[:<decay>]`: a flick with its momentum.
+                if let window = mainWindow, parts.count > 4, let x = Double(parts[1]), let y = Double(parts[2]),
+                   let dy = Double(parts[3]), let count = Int(parts[4]) {
+                    let decay = parts.count > 5 ? Double(parts[5]) ?? 0.95 : 0.95
+                    await fling(at: NSPoint(x: x, y: Double(window.frame.height) - y), dy: dy, events: count,
+                                decay: decay, in: window)
+                }
+            case "flingcontrol":
+                // `flingcontrol:<dy>:<n>`: the same flick over a plain AppKit
+                // scroll view in a window of its own (the bench's control).
+                let control = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 600),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+                control.isReleasedWhenClosed = false
+                let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+                scroll.hasVerticalScroller = true
+                let document = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 6000))
+                scroll.documentView = document
+                control.contentView = scroll
+                control.orderFront(nil)
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: 5400))
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                if parts.count > 2, let dy = Double(parts[1]), let count = Int(parts[2]) {
+                    await fling(at: NSPoint(x: 400, y: 300), dy: dy, events: count, decay: 0.95, in: control)
+                }
+                control.close()
             case "rightclick":
                 if let window = mainWindow, parts.count > 2, let x = Double(argument), let y = Double(parts[2]) {
                     rightClick(at: NSPoint(x: x, y: Double(window.frame.height) - y), in: window)
@@ -1016,6 +1043,140 @@ enum MacDebugHooks {
         }
         print(String(format: "[MacDebug] wheel %.0f,%.0f ×%d in %.2f s", dx, dy, events, Date().timeIntervalSince(start))
               + " · scroll view at \(target?.enclosingScrollView?.contentView.bounds.origin ?? .zero)")
+    }
+
+    /// `fling:<x>:<y>:<dy>:<n>[:<decay>]`: a real two-finger flick as the
+    /// trackpad sends it — n moves of dy points at 120 Hz, then the momentum
+    /// the system adds (dy × decay^k until under a point) — posted through
+    /// the window server to this app, so it is routed as a real one (the
+    /// view under the pointer first, its scroll views up the chain). Logs
+    /// what the page's scroll view really did: the distance it moved
+    /// against the gesture's, the frames it stood still while the gesture
+    /// still moved, and the main thread's late frames.
+    @MainActor
+    private static func fling(at point: NSPoint, dy: Double, events: Int, decay: Double, in window: NSWindow) async {
+        let screen = window.convertPoint(toScreen: point)
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let location = CGPoint(x: screen.x, y: top - screen.y)
+        // The page: the outermost scroll view under the point that scrolls vertically.
+        var page: NSScrollView?
+        var view = window.contentView?.superview?.hitTest(point)
+        while let current = view {
+            if let scroll = current as? NSScrollView,
+               let document = scroll.documentView, document.frame.height > scroll.contentSize.height + 1 { page = scroll }
+            view = current.superview
+        }
+        guard let page else { print("[MacDebug] fling: no vertical scroll view there"); return }
+        let hit = window.contentView?.superview?.hitTest(point)
+        var samples: [(t: Double, y: Double)] = []
+        let start = CACurrentMediaTime()
+        func sample() { samples.append((CACurrentMediaTime() - start, page.contentView.bounds.origin.y)) }
+        let sampler = Timer(timeInterval: 1.0 / 240, repeats: true) { _ in MainActor.assumeIsolated { sample() } }
+        RunLoop.main.add(sampler, forMode: .common)
+        sample()
+        let y0 = page.contentView.bounds.origin.y
+        func post(phase: Int64, momentum: Int64, delta: Double) {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                   wheel1: Int32(delta.rounded()), wheel2: 0, wheel3: 0) else { return }
+            cg.location = location
+            // The time of a real one: AppKit reads the flick's speed from it.
+            cg.timestamp = CGEventTimestamp(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+            cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: delta)
+            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: delta)
+            // The window under the pointer, as the window server stamps it:
+            // `NSWindow.sendEvent` then routes it as a real one.
+            if let under = CGEventField(rawValue: 91), let handles = CGEventField(rawValue: 92) {
+                cg.setIntegerValueField(under, value: Int64(window.windowNumber))
+                cg.setIntegerValueField(handles, value: Int64(window.windowNumber))
+            }
+            guard let event = NSEvent(cgEvent: cg) else { return }
+            if !loggedRoute {
+                loggedRoute = true
+                print("[MacDebug] fling: event window \(event.window?.windowNumber ?? -1) (main \(window.windowNumber)), "
+                      + "at \(event.locationInWindow)")
+            }
+            // As `NSWindow.sendEvent` does with a real one: the view under
+            // the pointer, up its responder chain to its scroll views.
+            if event.window != nil { window.sendEvent(event) } else { hit?.scrollWheel(with: event) }
+        }
+        var loggedRoute = false
+        // `-PTDebugFlingPointer YES`: the real pointer rests over the point
+        // during the flick (cards pass under it, as under a user's), then
+        // goes back where it was.
+        let pointerBack = NSEvent.mouseLocation
+        let movesPointer = UserDefaults.standard.bool(forKey: "PTDebugFlingPointer")
+        if movesPointer {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            CGWarpMouseCursorPosition(location)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        let hovers = HomeHoverCount.value
+        defer {
+            if movesPointer { CGWarpMouseCursorPosition(CGPoint(x: pointerBack.x, y: top - pointerBack.y)) }
+        }
+        let tick: UInt64 = 8_333_333
+        var expected = 0.0
+        var postedAt: [Double] = []
+        post(phase: 1, momentum: 0, delta: 0)
+        try? await Task.sleep(nanoseconds: tick)
+        for _ in 0..<events {
+            post(phase: 2, momentum: 0, delta: dy); expected += dy
+            postedAt.append(CACurrentMediaTime() - start)
+            try? await Task.sleep(nanoseconds: tick)
+        }
+        post(phase: 4, momentum: 0, delta: 0)
+        var delta = UserDefaults.standard.bool(forKey: "PTDebugFlingNoMomentum") ? 0 : dy * decay
+        var first = true
+        while abs(delta) >= 1 {
+            post(phase: 0, momentum: first ? 1 : 2, delta: delta); expected += delta
+            postedAt.append(CACurrentMediaTime() - start)
+            first = false
+            delta *= decay
+            try? await Task.sleep(nanoseconds: tick)
+        }
+        post(phase: 0, momentum: 3, delta: 0)
+        let gestureEnd = CACurrentMediaTime() - start
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        sampler.invalidate()
+        sample()
+        // Flipped page: a flick down the page (negative deltas) raises the origin.
+        let moved = page.contentView.bounds.origin.y - y0
+        let wanted = -expected
+        // While the gesture moved: 240 Hz samples with no change, the longest still stretch.
+        let active = samples.filter { $0.t >= (postedAt.first ?? 0) + 0.02 && $0.t <= gestureEnd }
+        var still = 0, longest = 0.0, run = 0.0, longestEnd = 0.0, longestY = 0.0
+        for (a, b) in zip(active, active.dropFirst()) {
+            if a.y == b.y {
+                still += 1; run += b.t - a.t
+                if run > longest { longest = run; longestEnd = b.t; longestY = b.y }
+            } else { run = 0 }
+        }
+        // Where the page froze longest: when (from the first move), at which offset, and the
+        // gesture's own moves around it (the deltas posted then).
+        let firstMove = postedAt.first ?? 0
+        let around = postedAt.enumerated().filter { $0.element >= longestEnd - longest - 0.01 && $0.element <= longestEnd }
+        print("[MacDebug] fling: \(HomeHoverCount.value - hovers) hover change(s) of the cards during it")
+        let hitches = zip(samples, samples.dropFirst()).filter { ($1.t - $0.t) > 0.012 }
+            .map { String(format: "%.0f ms at %.0f ms (y %.0f)", ($1.t - $0.t) * 1000, ($0.t - (postedAt.first ?? 0)) * 1000, $0.y) }
+        print("[MacDebug] fling: main thread late: \(hitches.joined(separator: ", "))")
+        print(String(format: "[MacDebug] fling: longest still %.0f ms ending %.0f ms after the first move, at %.0f pt; %d gesture events in it",
+                     longest * 1000, (longestEnd - firstMove) * 1000, longestY, around.count))
+        if UserDefaults.standard.bool(forKey: "PTDebugFlingTrace") {
+            let trace = samples.map { String(format: "%.0f:%.0f", ($0.t - firstMove) * 1000, $0.y) }.joined(separator: " ")
+            print("[MacDebug] fling trace (ms:y) \(trace)")
+        }
+        let gaps = zip(samples, samples.dropFirst()).map { ($1.t - $0.t) * 1000 }
+        let late = gaps.filter { $0 > 8.4 }.count, veryLate = gaps.filter { $0 > 16.7 }.count
+        let document = page.documentView?.frame.height ?? 0
+        print(String(format: "[MacDebug] fling dy %.0f ×%d decay %.2f over %@ in %@: page moved %.0f of %.0f pt (%.0f %%) — " +
+                     "still %d of %d samples while moving (longest %.0f ms) — main thread: %d samples over 8.4 ms, %d over 16.7 ms of %d — page %.0f→%.0f of %.0f",
+                     dy, events, decay, String(describing: hit.map { type(of: $0) } as Any), String(describing: type(of: page)),
+                     moved, wanted, wanted == 0 ? 0 : moved / wanted * 100,
+                     still, active.count, longest * 1000, late, veryLate, gaps.count, y0, page.contentView.bounds.origin.y, document))
     }
 
     /// The app in front before `-PTDebugTour activate`.

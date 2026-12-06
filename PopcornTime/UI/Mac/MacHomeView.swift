@@ -89,8 +89,10 @@ struct MacHomeView: View {
     /// `.inactive` while another window, or another app, is in front.
     @Environment(\.controlActiveState) private var controlActiveState
     /// The page scrolled past its carousel: the window's bar gets its
-    /// title and its background back, as over a grid.
-    @State private var pastHero = false
+    /// shade. Held, not observed: only the shade draws again when the page
+    /// crosses the carousel's end. Read here, the whole Home was drawn
+    /// again mid-scroll — a 35 ms stall in each trackpad flick.
+    @State private var barShadeState = MacHomeBarShadeState()
 
     var body: some View {
         // Read here: a value read only inside the toolbar's closure would
@@ -103,7 +105,10 @@ struct MacHomeView: View {
                    turnsByItself: controlActiveState != .inactive,
                    initialShelf: initialShelf,
                    pinnedHeroPage: pinnedHeroPage,
-                   onPastHero: { past in withAnimation(.easeInOut(duration: 0.2)) { pastHero = past } },
+                   onPastHero: { [barShadeState] past in
+                       guard barShadeState.pastHero != past else { return }
+                       withAnimation(.easeInOut(duration: 0.2)) { barShadeState.pastHero = past }
+                   },
                    // The margins of the Mac's title pages, in a narrow window too.
                    sizeClass: .wide,
                    controls: navigator.homeControls,
@@ -141,22 +146,9 @@ struct MacHomeView: View {
                     }
                 }
             }
-            // Past the carousel the cards go under the window's bar: a
-            // black shade, not the bar's material and hairline. Solid black
-            // over the whole bar — at 92 % the text of the row under it
-            // still showed through, a ghost under the window's buttons —
-            // then a fade to nothing below it.
+            // Past the carousel the cards go under the window's bar.
             .overlay(alignment: .top) {
-                let bar = MacHomeView.barShade.bar, fade = MacHomeView.barShade.fade
-                LinearGradient(stops: [.init(color: .black, location: 0),
-                                       .init(color: .black, location: bar / (bar + fade)),
-                                       .init(color: .black.opacity(0), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: bar + fade)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .opacity(isShown && pastHero ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                MacHomeBarShade(state: barShadeState, isShown: isShown)
             }
             .modifier(MacHomeToolbarStyle(overHero: isShown, isShown: isShown))
             // A click on the page gives it the keyboard back — from the
@@ -375,6 +367,33 @@ struct MacShelfGridView: View {
 
 /// The catalogue pages after a shelf's own cards.
 @MainActor
+/// Whether the Home's page is scrolled past its carousel (`MacHomeView`).
+final class MacHomeBarShadeState: ObservableObject {
+    @Published var pastHero = false
+}
+
+/// Past the carousel the cards go under the window's bar: a black shade,
+/// not the bar's material and hairline. Solid black over the whole bar — at
+/// 92 % the text of the row under it still showed through, a ghost under
+/// the window's buttons — then a fade to nothing below it.
+private struct MacHomeBarShade: View {
+    @ObservedObject var state: MacHomeBarShadeState
+    let isShown: Bool
+
+    var body: some View {
+        let bar = MacHomeView.barShade.bar, fade = MacHomeView.barShade.fade
+        LinearGradient(stops: [.init(color: .black, location: 0),
+                               .init(color: .black, location: bar / (bar + fade)),
+                               .init(color: .black.opacity(0), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: bar + fade)
+            .ignoresSafeArea(.container, edges: .top)
+            .opacity(isShown && state.pastHero ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 final class MacShelfMore: ObservableObject {
     @Published private(set) var movies: [Movie] = []
     @Published private(set) var shows: [Show] = []
