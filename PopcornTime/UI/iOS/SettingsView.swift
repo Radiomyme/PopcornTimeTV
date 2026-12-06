@@ -42,6 +42,10 @@ struct SettingsView: View {
     /// A screen of the streaming section pushed by a DEBUG launch
     /// (`-PTDebugSettingsScreen`).
     @State private var pushedScreen: StreamingSettingsScreen?
+    /// « Clear Cache », as on the Apple TV and the Mac (no stream plays
+    /// while Settings shows: the player covers the screen).
+    @StateObject private var cache = AppCacheModel(streamsInUse: { false })
+    @State private var confirmsClear = false
 
     /// The stored card time, one of the choices (anything else reads as 60 s).
     private var upNextCardLead: Binding<Int> {
@@ -173,6 +177,24 @@ struct SettingsView: View {
                 }
             }
 
+            Section {
+                Button {
+                    confirmsClear = true
+                } label: {
+                    LabeledContent {
+                        if cache.isClearing { ProgressView() } else { Text(verbatim: cache.sizeText) }
+                    } label: {
+                        Text("Clear Cache")
+                    }
+                }
+                .disabled(cache.isClearing || cache.bytes == nil)
+                .accessibilityIdentifier("Settings.ClearCache")
+            } header: {
+                Text("Storage")
+            } footer: {
+                Text("Temporary video files, posters and network caches.")
+            }
+
             Section("Sources") {
                 LabeledContent("Movies", value: "YTS · Time4Popcorn")
                 LabeledContent("Shows", value: "EZTV · TVMaze · Time4Popcorn")
@@ -195,12 +217,30 @@ struct SettingsView: View {
         .sheet(isPresented: $showWhatsNew) {
             WhatsNewView { showWhatsNew = false }
         }
+        .alert("Clear Cache", isPresented: $confirmsClear) {
+            Button("Clear Cache", role: .destructive) {
+                cache.clear()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(String(format: "About %@ will be freed.".localized, cache.sizeText))
+        }
+        .alert("Cache Cleared", isPresented: Binding(get: { cache.reclaimed != nil }, set: { if !$0 { cache.reclaimed = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            if let reclaimed = cache.reclaimed, reclaimed > 0 {
+                Text(String(format: "%@ reclaimed.".localized, AppCacheModel.format(reclaimed)))
+            } else {
+                Text("Cache was already empty, no disk space was reclaimed.")
+            }
+        }
         .navigationDestination(item: $pushedScreen) { screen in
             StreamingSettingsDestination(screen: screen, store: streaming)
         }
         .onAppear {
             reloadHomeSettings()
             streaming.reload()
+            cache.measure()
             #if DEBUG
             if pushedScreen == nil, let screen = IOSDebugHooks.takeSettingsScreen() { pushedScreen = screen }
             #endif

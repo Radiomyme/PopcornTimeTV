@@ -33,6 +33,7 @@
 		0499A047768E4087BC0E3C3D /* HomeLibraryHooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E5E2ABF0130319D16A64105 /* HomeLibraryHooks.swift */; };
 		04A2208063AC6E8D9CA81969 /* HomeShelfRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92EA5B85F317F8FA490EF748 /* HomeShelfRow.swift */; };
 		04E98525F0113EAC03980E5A /* MacPlaybackSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E8935DDA3E556F1F3DFA3B /* MacPlaybackSupport.swift */; };
+		084E6CCF3FA20915EFE9C074 /* MacStreamRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BF5085D8813794F4CABC05A /* MacStreamRecovery.swift */; };
 		04F4209BB78798B2353778E5 /* Pods_PopcornKit_tvOS.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 44441B28B134A26461FAE05C /* Pods_PopcornKit_tvOS.framework */; };
 		051250FB95B955F1E9FBAA55 /* UIImageView+Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FA57F949F4490BF46FB4CBF /* UIImageView+Artwork.swift */; };
 		05E34BF89A3345AFE0C624B0 /* Subtitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0F9D221E6F298000860852 /* Subtitle.swift */; };
@@ -641,6 +642,7 @@
 		899C777BFBD3325997ABB6D3 /* DeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF893D67A9283294355F54A /* DeepLink.swift */; };
 		89A552697C1920E064A6142A /* EpisodeSourceResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C2B504FB1AD3A9CF658A9EB /* EpisodeSourceResolverTests.swift */; };
 		89DBE2E881F1A8BC5638E9B6 /* NetworkPathObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5F2CE59BFDFA5B3B26DC7C /* NetworkPathObserver.swift */; };
+		EE2A8D458B874D539D765850 /* NetworkPathObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5F2CE59BFDFA5B3B26DC7C /* NetworkPathObserver.swift */; };
 		8A1A0792DAADAC13961859AF /* HomeItem+Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D22079106706AD2BC40EE1 /* HomeItem+Media.swift */; };
 		8A23EF0D9ACED15BAFD8F224 /* HomeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E11AB0C19AA361C69299E4F /* HomeModel.swift */; };
 		8B8C07295D8050233811E0FE /* DetailMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 432967E06FD47203CB71C3C5 /* DetailMerge.swift */; };
@@ -1199,6 +1201,7 @@
 		383706534E1BC6C3E1A47C8A /* PopcornKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = PopcornKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		3884B0654D70EEF22BEF27E3 /* TopShelfReloader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopShelfReloader.swift; path = PopcornTime/Startup/TopShelfReloader.swift; sourceTree = SOURCE_ROOT; };
 		38E8935DDA3E556F1F3DFA3B /* MacPlaybackSupport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MacPlaybackSupport.swift; sourceTree = "<group>"; };
+		1BF5085D8813794F4CABC05A /* MacStreamRecovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MacStreamRecovery.swift; sourceTree = "<group>"; };
 		3ADA2B8C6EFAB91CB81AED98 /* BandwidthTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BandwidthTests.swift; path = PopcornTimeTests/Playback/BandwidthTests.swift; sourceTree = SOURCE_ROOT; };
 		3ADF95B9DDB389CAF0F85570 /* MirrorChain.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MirrorChain.swift; path = PopcornKit/Managers/Providers/MirrorChain.swift; sourceTree = SOURCE_ROOT; };
 		3AEFEF5E2FD4C29075F17B67 /* TMDBStreamingClientTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TMDBStreamingClientTests.swift; path = PopcornTimeTests/Home/TMDBStreamingClientTests.swift; sourceTree = SOURCE_ROOT; };
@@ -1920,6 +1923,7 @@
 				41C3A2739F2F129E38750FC7 /* MacSettingsView.swift */,
 				D68B9D49F99BBA923F0A9374 /* MacVLCPlayerView.swift */,
 				38E8935DDA3E556F1F3DFA3B /* MacPlaybackSupport.swift */,
+				1BF5085D8813794F4CABC05A /* MacStreamRecovery.swift */,
 				8A1134AC8E1F14F3C9F9D3B7 /* MacDebugHooks.swift */,
 				B31A9AA2915FD44E190D6533 /* Glass */,
 				5D2374556133ADFF76963053 /* MacCommands.swift */,
@@ -4339,6 +4343,8 @@
 				723CE9DD429C59FD7646307B /* GlassArtwork.swift in Sources */,
 				986FFCD4CC46E281091810BD /* Show+Extension.swift in Sources */,
 				04E98525F0113EAC03980E5A /* MacPlaybackSupport.swift in Sources */,
+				084E6CCF3FA20915EFE9C074 /* MacStreamRecovery.swift in Sources */,
+				EE2A8D458B874D539D765850 /* NetworkPathObserver.swift in Sources */,
 				3BCE2FBB946BF0A6C2EB01CD /* MacDebugHooks.swift in Sources */,
 				2CEC3E362B95F4805B99A2FB /* MacGlassComponents.swift in Sources */,
 				E2703873318182FFF634B2DD /* MacGlassDetailView.swift in Sources */,

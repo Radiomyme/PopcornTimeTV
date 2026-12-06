@@ -97,18 +97,25 @@ enum MacAppLaunch {
         // A profile picked (« Who's Watching? », the app menu) gets its own
         // Trakt account's lists.
         TraktManager.shared.followActiveProfile()
+        // A stream on an iPhone's hotspot asks first: the path is known
+        // before the first Play (`meteredNetworkQuestion`).
+        NetworkPathObserver.shared.start()
         // Reclaim torrent partials + orphaned remux output from previous
-        // sessions/crashes.
+        // sessions/crashes, in the app's streams folder
+        // (`StreamStorageLocation`).
         #if DEBUG
         // Not in a snapshot run (-PTDebugSection, -PTDebugTour…): it plays
-        // nothing, and the temporary folder is shared with any other copy
-        // of the app on this Mac — one that is streaming would lose its
-        // file. (The bounded-storage runs do play: they purge as usual.)
+        // nothing, and the streams folder is shared with any other copy of
+        // the app with this bundle identifier — one that is streaming would
+        // lose its file. (The bounded-storage runs do play: they purge as
+        // usual.)
         if MacDebugHooks.isActive && !BoundedStorageDebugHooks.isActive { return }
         // Nor in a run that streams into its own `-PTDebugDownloadDir`.
         if BoundedStorageDebugHooks.leavesTemporaryFolderAlone { return }
         #endif
         purgeOrphanTorrentDownloads()
+        // What 5.6.4 and earlier left in the shared $TMPDIR.
+        sweepLegacyStreamFolders()
     }
 }
 

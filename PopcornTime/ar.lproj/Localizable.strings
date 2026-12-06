@@ -1049,6 +1049,19 @@
 "The automatic choice stays at or below it. Higher sources stay in the list." = "يبقى الاختيار التلقائي عند هذه الدقة أو أقل. تبقى المصادر الأعلى في القائمة.";
 "If the picture flickers, try HDR10." = "إذا كانت الصورة تومض، جرّب HDR10.";
 "Your TV: %@." = "تلفازك: %@.";
+/* iPhone, iPad and Mac: the « Dolby Vision 8.1 » setting's line (%@ = the HDR formats the display takes). */
+"Your display: %@." = "شاشتك: %@.";
+/* Mac: the question before a stream on a metered connection (an iPhone's hotspot), and its setting. */
+"Hotspot.Title" = "هل تريد التشغيل عبر نقطة الاتصال الشخصية؟";
+"Hotspot.Message" = "قد يستهلك الفيلم عدة غيغابايت من بيانات الجوال.";
+"Hotspot.AlwaysAllow" = "السماح دائمًا";
+"Settings.StreamOnHotspot" = "التشغيل عبر نقطة الاتصال الشخصية";
+"Settings.StreamOnHotspot.Footer" = "عند إيقاف هذا الخيار، يسأل Popcorn Time قبل التشغيل عبر نقطة اتصال.";
+/* Mac: a stream that does not fit the disk; the button opens System Settings › Storage. */
+"DiskFull.Mac.Title" = "لا توجد مساحة كافية على هذا الـ Mac";
+"DiskFull.Mac.Message" = "حرّر بعض المساحة على هذا الـ Mac ثم أعد المحاولة.";
+"DiskFull.Freeing" = "جارٍ تحرير المساحة…";
+"DiskFull.ManageStorage" = "إدارة التخزين…";
 "The automatic choice stays at or below the maximum resolution." = "يبقى الاختيار التلقائي عند الدقة القصوى أو أقل.";
 "Prefer Your Language" = "تفضيل لغتك";
 "A release in your audio language comes before a higher resolution in another language." = "تأتي النسخة بلغة الصوت المفضلة لديك قبل دقة أعلى بلغة أخرى.";

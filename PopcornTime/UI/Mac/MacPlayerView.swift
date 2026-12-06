@@ -93,6 +93,8 @@ struct MacPlayerView: View {
         .animation(.easeInOut(duration: 0.25), value: upNext.card?.kind)
         // The sheet closes: nothing starts.
         .onDisappear { upNext.playerClosed() }
+        // On an iPhone's hotspot: asked first (`CellularStreamingPolicy`).
+        .meteredNetworkQuestion()
         #if DEBUG
         .onChange(of: upNext.card?.kind) { _, kind in
             guard let kind, let card = upNext.card else { return }
@@ -559,6 +561,10 @@ private struct MacPlayerSession: View {
             }
             if controller.resumeQuestion != nil {
                 // The question's own buttons are the only ones.
+            } else if let failure = controller.startFailure {
+                MacStartFailureActions(failure: failure, hasAlternatives: !alternatives.isEmpty,
+                                       retry: { controller.retryStream(with: $0) },
+                                       chooseAnotherSource: { onChooseAnotherSource(playback.torrent) })
             } else if controller.episodeNotInTorrent {
                 // A season pack without the episode: the title's other releases.
                 if !alternatives.isEmpty {
@@ -672,6 +678,8 @@ final class MacPlayerController: ObservableObject {
     /// The stream failed because the torrent lacks the episode (a season
     /// pack, PopcornTorrent -9): the loading screen offers another source.
     @Published private(set) var episodeNotInTorrent = false
+    /// The stream did not start: what the loading screen offers (`MacStreamRecovery`).
+    @Published var startFailure: MacStartFailure?
     /// The download against the release's bitrate (`BandwidthDeficitBanner`).
     @Published private(set) var deficitMonitor: BandwidthDeficitMonitor?
     /// The offer shown now (DEBUG snapshots).
@@ -728,10 +736,14 @@ final class MacPlayerController: ObservableObject {
     private var statsTimer: Timer?
     /// The `[Start]` trace's first-frame mark (`attachPlayer`).
     private var firstFrameWatch: FirstFrameWatch?
-    private var stopped = false
+    private(set) var stopped = false
     /// The controllers that started a stream (weak): one still playing in
     /// another window keeps the purge before a new stream away (`start`).
     private static let liveControllers = NSHashTable<MacPlayerController>.weakObjects()
+    /// A stream other than `controller`'s runs (« Clear Cache » keeps its folder).
+    static func hasLiveStream(besides controller: MacPlayerController? = nil) -> Bool {
+        liveControllers.allObjects.contains { $0 !== controller && !$0.stopped }
+    }
     private var loggedAtmosVerdict = false
     private var engineLine = "…"
     /// What AVPlayer plays (master playlist / torrent HTTP endpoint): the
@@ -1064,6 +1076,7 @@ final class MacPlayerController: ObservableObject {
                 self.showsLoadingSpinner = false
                 self.loadingPhase = .starting
                 self.statusLine = String(format: "Failed: %@".localized, message)
+                self.handleStartFailure(failure, message: message)
             }
         }, selectFileToStream: streamer.measuringSelection(PTTorrentStreamer.fileSelection(for: magnet, media: playback.media,
                                                                                       torrent: playback.torrent, log: "[Player]")))

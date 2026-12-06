@@ -126,6 +126,9 @@ private struct MacPlaybackSettingsPane: View {
     @AppStorage(UpNextPreferences.autoPlayNextKey) private var autoPlayNext = true
     /// « Next Episode Card » (seconds before the end; absent = 60).
     @AppStorage(UpNextPreferences.cardLeadKey) private var storedCardLead = Int(UpNextCountdown.defaultCardLead)
+    /// « Stream on a Personal Hotspot » (the iPhone's « Stream on Cellular
+    /// Data » key, off by default: `CellularStreamingPolicy`).
+    @AppStorage(CellularStreamingPolicy.defaultsKey) private var streamOnHotspot = false
     // Localized language NAME ("Français"), same convention as tvOS Settings.
     @AppStorage(PlaybackLanguagePreferences.audioLanguageDefaultsKey)    private var preferredAudioLanguage: String?
     @AppStorage(PlaybackLanguagePreferences.subtitleLanguageDefaultsKey) private var preferredSubtitleLanguage: String?
@@ -215,6 +218,13 @@ private struct MacPlaybackSettingsPane: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("Settings.UpNextCard")
+            // Off: a stream on a metered connection asks first
+            // (`meteredNetworkQuestion`).
+            Toggle(isOn: $streamOnHotspot) {
+                Text("Settings.StreamOnHotspot")
+                Text("Settings.StreamOnHotspot.Footer")
+            }
+            .accessibilityIdentifier("Settings.StreamOnHotspot")
         } header: {
             Text("Playback")
         } footer: {
@@ -287,18 +297,61 @@ private struct MacPlaybackSettingsPane: View {
 
 // MARK: About
 
-/// The About pane: where the catalogue comes from, the version, What's
-/// New and the source code.
+/// The About pane: the app's cache (« Clear Cache », as on the Apple TV),
+/// where the catalogue comes from, the version, What's New and the source
+/// code.
 private struct MacAboutSettingsPane: View {
     @Environment(\.openWindow) private var openWindow
+    /// « Clear Cache » leaves a stream playing in a window alone.
+    @StateObject private var cache = AppCacheModel(streamsInUse: { MacPlayerController.hasLiveStream() })
+    @State private var confirmsClear = false
 
     var body: some View {
         Form { aboutSections }
             .macSettingsPane()
+            .onAppear { cache.measure() }
+            .alert("Clear Cache", isPresented: $confirmsClear) {
+                Button("Clear Cache", role: .destructive) {
+                    cache.clear()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(String(format: "About %@ will be freed.".localized, cache.sizeText))
+            }
+            .alert("Cache Cleared", isPresented: Binding(get: { cache.reclaimed != nil }, set: { if !$0 { cache.reclaimed = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                if let reclaimed = cache.reclaimed, reclaimed > 0 {
+                    Text(String(format: "%@ reclaimed.".localized, AppCacheModel.format(reclaimed)))
+                } else {
+                    Text("Cache was already empty, no disk space was reclaimed.")
+                }
+            }
     }
 
     @ViewBuilder
     private var aboutSections: some View {
+        Section {
+            LabeledContent {
+                HStack(spacing: 10) {
+                    if cache.isClearing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Text(verbatim: cache.sizeText)
+                            .monospacedDigit()
+                    }
+                    Button("Clear Cache") { confirmsClear = true }
+                        .disabled(cache.isClearing || cache.bytes == nil)
+                        .accessibilityIdentifier("Settings.ClearCache")
+                }
+            } label: {
+                Text("Storage")
+            }
+        } footer: {
+            macSettingsFooter("Temporary video files, posters and network caches.")
+        }
+
         // What the catalogue is really read from today (PopcornKit's
         // providers), by name: an About pane, not a diagnostics page.
         Section("Sources") {
