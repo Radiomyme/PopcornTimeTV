@@ -10,7 +10,8 @@
 //
 // The size drawn can grow while the image shows (a Mac window made larger
 // or full screen, moved to a Retina screen): the picture is then loaded
-// again at the new size and replaces the shown one without a fade.
+// again at the new size and replaces the shown one without a fade — once
+// its page shows, for a page kept alive hidden (`homeArtworkHidden`).
 import Foundation
 import SwiftUI
 import PopcornKit
@@ -38,6 +39,8 @@ struct HomeArtwork<Placeholder: View>: View {
     @State private var failed = false
     /// A row of the Mac's Home far below what shows (`HomeRowNearness`).
     @Environment(\.homeArtworkDeferred) private var deferred
+    /// A page of the Mac kept alive under another one (`MacRootView`).
+    @Environment(\.homeArtworkHidden) private var hidden
 
     init(urls: [URL], maxPixelSize: CGFloat, contentMode: ContentMode = .fill, alignment: Alignment = .center,
          rejectsMontages: Bool = false, @ViewBuilder placeholder: @escaping (_ failed: Bool) -> Placeholder) {
@@ -72,13 +75,15 @@ struct HomeArtwork<Placeholder: View>: View {
             }
         }
         // Started again when the addresses change, or the size drawn moves
-        // to another step (not at every point of a live resize).
-        .task(id: Load(urls: urls, step: ArtworkNeed.step(ofSide: maxPixelSize))) {
+        // to another step (not at every point of a live resize), or the
+        // page of a shown picture comes back (a sharper one may be due).
+        .task(id: Load(urls: urls, step: ArtworkNeed.step(ofSide: maxPixelSize), waits: shown != nil && hidden)) {
             await load()
         }
-        .onChange(of: deferred) { _, deferred in
-            // The row came near: its loads go ahead of the other rows'.
-            guard !deferred, shown == nil else { return }
+        .onChange(of: deferred || hidden) { _, behind in
+            // The row came near, the page shows again: its loads go ahead
+            // of the other rows' and pages'.
+            guard !behind, shown == nil else { return }
             let need = ArtworkNeed(longestSide: maxPixelSize)
             urls.forEach { GlassImageCache.shared.promote($0, need: need) }
         }
@@ -87,6 +92,8 @@ struct HomeArtwork<Placeholder: View>: View {
     private struct Load: Equatable {
         let urls: [URL]
         let step: Int
+        /// A shown picture on a hidden page: no sharper one until it shows.
+        let waits: Bool
     }
 
     @MainActor
@@ -94,10 +101,11 @@ struct HomeArtwork<Placeholder: View>: View {
         let need = ArtworkNeed(longestSide: maxPixelSize)
         let wanted = ArtworkNeed.step(ofSide: maxPixelSize)
         if loaded == urls, image != nil {
-            // Shown: loaded again only for a larger step, once the size has
-            // settled (a live resize goes through several), and swapped
-            // without a fade: the same picture, sharper.
-            guard wanted > step, let source else { return }
+            // Shown: loaded again only for a larger step, on a page that
+            // shows, once the size has settled (a live resize goes through
+            // several), and swapped without a fade: the same picture,
+            // sharper.
+            guard wanted > step, !hidden, let source else { return }
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
             if let sharper = await picture(source, need: need), !Task.isCancelled {
@@ -106,6 +114,10 @@ struct HomeArtwork<Placeholder: View>: View {
             }
             return
         }
+        // None of the addresses gave a picture: asked again only when they
+        // change, not at each size step (a source's route would be counted
+        // down for nothing).
+        if loaded == urls, failed { return }
         for url in urls {
             // Decoded meanwhile (a prefetch, another card): at once.
             if let hit = Self.cached(url, maxPixelSize: maxPixelSize, rejectsMontages: rejectsMontages) {
@@ -147,7 +159,7 @@ struct HomeArtwork<Placeholder: View>: View {
     /// view turns away.
     @MainActor
     private func picture(_ url: URL, need: ArtworkNeed) async -> GlassPlatformImage? {
-        let priority: ArtworkPriority = deferred ? .prefetch : .visible
+        let priority: ArtworkPriority = deferred || hidden ? .prefetch : .visible
         guard let image = await GlassImageCache.shared.image(for: url, need: need, priority: priority) else { return nil }
         guard rejectsMontages, let cgImage = image.glassCGImage else { return image }
         return await HomeMontages.shared.isMontage(cgImage, of: url) ? nil : image
@@ -198,9 +210,13 @@ final class HomeMontages: @unchecked Sendable {
     }
 }
 
-// MARK: - Rows far below
+// MARK: - Rows far below, pages hidden
 
 private struct HomeArtworkDeferredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct HomeArtworkHiddenKey: EnvironmentKey {
     static let defaultValue = false
 }
 
@@ -211,6 +227,15 @@ extension EnvironmentValues {
     var homeArtworkDeferred: Bool {
         get { self[HomeArtworkDeferredKey.self] }
         set { self[HomeArtworkDeferredKey.self] = newValue }
+    }
+
+    /// The artwork inside is on a page kept alive under another one (the
+    /// Mac's Home and grids, `MacRootView`): its loads go behind the shown
+    /// page's, and a picture shown is not loaded again sharper (the window
+    /// resized meanwhile) until the page shows.
+    var homeArtworkHidden: Bool {
+        get { self[HomeArtworkHiddenKey.self] }
+        set { self[HomeArtworkHiddenKey.self] = newValue }
     }
 }
 
