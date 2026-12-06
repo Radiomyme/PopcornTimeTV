@@ -79,11 +79,15 @@ extension MacPlayerController {
     }
 
     /// Plays `torrent` in this sheet instead of this stream, which stops
-    /// with its data deleted first (`MacPlayerView`'s switch).
+    /// with its data deleted first (`MacPlayerView`'s switch). From the
+    /// start this stream was given (a « Lighter version » switch's
+    /// position, a « Resume »): not asked again. A failed start already had
+    /// a peer, so the remembered release's patience has nothing left to do.
     func retryStream(with torrent: Torrent) {
         guard let onSwitch else { return }
-        print("[Player] start again with \(torrent.quality ?? "?")")
-        onSwitch(torrent, 0)
+        let start = decidedStart ?? 0
+        print("[Player] start again with \(torrent.quality ?? "?")" + (start > 0 ? " at \(Int(start * 100)) %" : ""))
+        onSwitch(torrent, start)
     }
 
     /// The Apple TV's first answer to a full disk: the app's caches freed
@@ -91,16 +95,11 @@ extension MacPlayerController {
     private func freeSpaceAndRetry(_ torrent: Torrent) {
         print("[Player] not enough space — freeing the app's caches, then \(torrent.quality ?? "?") again")
         statusLine = "DiskFull.Freeing".localized
-        let includingStreams = !Self.hasLiveStream(besides: self)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            AppCacheCleaner.clear(includingStreams: includingStreams)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    // Not when the sheet closed meanwhile.
-                    guard let self, !self.stopped, let torrent = PlaybackStreamContext.of(self.streamer)?.torrent else { return }
-                    self.retryStream(with: torrent)
-                }
-            }
+        // This failed stream's folder goes too; another window's does not.
+        AppCacheCleaner.clear(unless: { Self.hasLiveStream(besides: self) }) { [weak self] _ in
+            // Not when the sheet closed meanwhile.
+            guard let self, !self.stopped, let torrent = PlaybackStreamContext.of(self.streamer)?.torrent else { return }
+            self.retryStream(with: torrent)
         }
     }
 }

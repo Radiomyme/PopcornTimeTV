@@ -79,31 +79,65 @@ func sweepLegacyStreamFolders() {
 /// retry when a stream found the disk full: the streams' leftovers, the
 /// artwork cache and the network caches. Never the offline downloads, the
 /// preferences or the library.
+///
+/// So that a stream starting meanwhile keeps its folder, the slow walks and
+/// deletions run off the main thread but the streams' folders are renamed
+/// aside ON it, right after checking that no stream runs: every stream
+/// starts on the main thread, so the rename never takes a folder a stream
+/// has begun writing (verify-storage F6).
 enum AppCacheCleaner {
 
     /// Bytes the caches hold now (allocated: a stream's file is a hole at
     /// the film's size). Walks folders: off the main thread.
-    static func measure() -> Int64 {
-        var total = Int64(URLCache.shared.currentDiskUsage)
-        if let artwork = ArtworkPipeline.shared.store?.cache { total += Int64(artwork.currentDiskUsage) }
+    static func measure() -> AppCacheUsage {
+        var usage = AppCacheUsage(other: Int64(URLCache.shared.currentDiskUsage))
+        if let artwork = ArtworkPipeline.shared.store?.cache { usage.other += Int64(artwork.currentDiskUsage) }
         let streams = StreamStorageLocation.current
-        let fm = FileManager.default
-        for entry in (try? fm.contentsOfDirectory(atPath: streams.path)) ?? []
-            where entry == "Downloads" || entry.hasPrefix("remux-") || entry.hasPrefix(TorrentCachePurge.trashPrefix) {
-            total += TorrentCachePurge.allocatedSize(of: streams.appendingPathComponent(entry, isDirectory: true))
+        for entry in (try? FileManager.default.contentsOfDirectory(atPath: streams.path)) ?? [] {
+            let folder = streams.appendingPathComponent(entry, isDirectory: true)
+            if entry == "Downloads" || entry.hasPrefix("remux-") {
+                usage.streams += TorrentCachePurge.allocatedSize(of: folder)
+            } else if entry.hasPrefix(TorrentCachePurge.trashPrefix) {
+                usage.other += TorrentCachePurge.allocatedSize(of: folder)
+            }
         }
-        return total
+        return usage
     }
 
-    /// Empties the caches; returns once their space is back. Off the main
-    /// thread. `includingStreams` false while a stream plays: its folder is
-    /// not a leftover.
-    static func clear(includingStreams: Bool) {
-        if includingStreams { purgeOrphanTorrentDownloads(waitsForDeletion: true) }
+    /// Step 1, on the main thread: the streams' leftovers renamed aside
+    /// (`TorrentCachePurge.setAside`, immediate), unless `streamsInUse`
+    /// says a stream runs now. True when they were.
+    @MainActor
+    @discardableResult
+    static func setAsideStreams(unless streamsInUse: () -> Bool) -> Bool {
+        guard !streamsInUse() else { return false }
+        TorrentCachePurge.setAside(in: StreamStorageLocation.current)
+        return true
+    }
+
+    /// Step 2, off the main thread; returns once the space is back: what
+    /// was set aside deleted (after any deletion already queued), the
+    /// network and artwork caches emptied.
+    static func deleteSetAsideAndCaches() {
+        let freed = TorrentCachePurge.queue.sync { TorrentCachePurge.deleteSetAside(in: StreamStorageLocation.current) }
         URLCache.shared.removeAllCachedResponses()
         // Through its URLCache, which would otherwise keep its files open.
         ArtworkPipeline.shared.removeAllCachedData()
-        print("[Cache] caches cleared" + (includingStreams ? "" : " (a stream plays: its folder kept)"))
+        print("[Cache] caches cleared (\(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file)) of stream leftovers)")
+    }
+
+    /// The whole clear, from the main thread; `completion` on the main
+    /// thread once the space is back, with whether the streams' leftovers
+    /// went too.
+    @MainActor
+    static func clear(unless streamsInUse: () -> Bool, completion: @escaping @MainActor (_ streamsCleared: Bool) -> Void) {
+        let streamsCleared = setAsideStreams(unless: streamsInUse)
+        DispatchQueue.global(qos: .userInitiated).async {
+            deleteSetAsideAndCaches()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { completion(streamsCleared) }
+            }
+        }
     }
 }
 
@@ -116,7 +150,8 @@ final class AppCacheModel: ObservableObject {
     @Published private(set) var isClearing = false
     /// The bytes the last clear reclaimed, until its message is closed.
     @Published var reclaimed: Int64?
-    /// A stream plays now: its folder is not cleared.
+    /// A stream runs now (loading or playing): its folder is neither
+    /// counted nor cleared. Main thread.
     private let streamsInUse: () -> Bool
 
     init(streamsInUse: @escaping () -> Bool) {
@@ -131,11 +166,9 @@ final class AppCacheModel: ObservableObject {
     }
 
     func measure() {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let measured = AppCacheCleaner.measure()
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.bytes = measured }
-            }
+        Task {
+            let usage = await Self.measured()
+            bytes = usage.total(includingStreams: !streamsInUse())
         }
     }
 
@@ -143,18 +176,20 @@ final class AppCacheModel: ObservableObject {
     func clear() {
         guard !isClearing else { return }
         isClearing = true
-        let includingStreams = !streamsInUse()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let before = AppCacheCleaner.measure()
-            AppCacheCleaner.clear(includingStreams: includingStreams)
-            let after = AppCacheCleaner.measure()
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self?.bytes = after
-                    self?.isClearing = false
-                    self?.reclaimed = max(0, before - after)
-                }
-            }
+        Task {
+            let before = await Self.measured()
+            // Checked again here, right before the rename: a stream may
+            // have started during the measure.
+            let streamsCleared = AppCacheCleaner.setAsideStreams(unless: streamsInUse)
+            await Task.detached(priority: .userInitiated) { AppCacheCleaner.deleteSetAsideAndCaches() }.value
+            let after = await Self.measured()
+            bytes = after.total(includingStreams: !streamsInUse())
+            reclaimed = AppCacheUsage.reclaimed(before: before, after: after, streamsCleared: streamsCleared)
+            isClearing = false
         }
+    }
+
+    private static func measured() async -> AppCacheUsage {
+        await Task.detached(priority: .utility) { AppCacheCleaner.measure() }.value
     }
 }

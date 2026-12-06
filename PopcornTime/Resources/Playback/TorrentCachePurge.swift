@@ -194,3 +194,27 @@ enum StreamStorageLocation {
         return latest
     }
 }
+
+/// What the app's caches hold on disk, in two parts (« Clear Cache »:
+/// `AppCacheCleaner.measure`).
+struct AppCacheUsage: Equatable, Sendable {
+    /// Torrent partials (`Downloads/`) and remux copies (`remux-*`):
+    /// a stream running now writes there.
+    var streams: Int64 = 0
+    /// The network and artwork caches, and what earlier purges set
+    /// aside (`purged-*`): never a running stream's.
+    var other: Int64 = 0
+
+    /// The figure the Settings show: a running stream's folder is not
+    /// cleared, so it is not counted.
+    func total(includingStreams: Bool) -> Int64 {
+        other + (includingStreams ? streams : 0)
+    }
+
+    /// Bytes a clear reclaimed. The streams' part only when they were set
+    /// aside: kept, a stream's folder grows; and one that starts after
+    /// the clear only lowers the figure, never below zero.
+    static func reclaimed(before: AppCacheUsage, after: AppCacheUsage, streamsCleared: Bool) -> Int64 {
+        max(0, before.other - after.other) + (streamsCleared ? max(0, before.streams - after.streams) : 0)
+    }
+}

@@ -2,6 +2,7 @@
 
 import SwiftUI
 import PopcornKit
+import PopcornTorrent
 
 /// Settings, opened by the gear of the root screens (a sheet of
 /// `RootTabView`). Same UserDefaults keys as the tvOS and macOS settings, so
@@ -42,9 +43,10 @@ struct SettingsView: View {
     /// A screen of the streaming section pushed by a DEBUG launch
     /// (`-PTDebugSettingsScreen`).
     @State private var pushedScreen: StreamingSettingsScreen?
-    /// « Clear Cache », as on the Apple TV and the Mac (no stream plays
-    /// while Settings shows: the player covers the screen).
-    @StateObject private var cache = AppCacheModel(streamsInUse: { false })
+    /// « Clear Cache », as on the Apple TV and the Mac. A stream may still
+    /// be loading behind another tab (the player is not up yet): its folder
+    /// is kept while it runs (`timeSinceStart` is 0 once it is cancelled).
+    @StateObject private var cache = AppCacheModel(streamsInUse: { (PTTorrentStreamer.current?.timeSinceStart ?? 0) > 0 })
     @State private var confirmsClear = false
 
     /// The stored card time, one of the choices (anything else reads as 60 s).

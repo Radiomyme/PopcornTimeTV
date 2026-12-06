@@ -823,7 +823,7 @@ final class MacPlayerController: ObservableObject {
     private var startFraction: Float = 0
     /// Where the user already chose to start (a switch to a lighter
     /// release): wins over the saved position, never asked about.
-    private var decidedStart: Float?
+    private(set) var decidedStart: Float?
     /// The start seek waits for the item to be ready.
     private var startSeekObservation: NSKeyValueObservation?
     /// A start seek is to come: its item is not ready yet.

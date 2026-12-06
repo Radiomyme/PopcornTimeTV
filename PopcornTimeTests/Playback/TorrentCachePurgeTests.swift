@@ -153,4 +153,18 @@ final class TorrentCachePurgeTests: CheckedTestCase {
         eq(StreamStorageLocation.legacyLeftovers(in: tmp.appendingPathComponent("missing"), writtenBefore: Date()).stale.count, 0,
            "a missing folder is not an error")
     }
+
+    // MARK: « Clear Cache »'s figures (AppCacheUsage)
+
+    func testClearCacheLeavesARunningStreamOutOfItsFigures() {
+        let usage = AppCacheUsage(streams: 12_000, other: 250)
+        eq(usage.total(includingStreams: true), 12_250, "no stream runs: everything is offered")
+        eq(usage.total(includingStreams: false), 250, "a film plays: its folder is not counted")
+        let cleared = AppCacheUsage.reclaimed(before: usage, after: AppCacheUsage(streams: 0, other: 10), streamsCleared: true)
+        eq(cleared, 12_240, "streams set aside: both parts reclaimed")
+        let kept = AppCacheUsage.reclaimed(before: usage, after: AppCacheUsage(streams: 14_000, other: 10), streamsCleared: false)
+        eq(kept, 240, "a film plays: only the caches, its growing folder left out")
+        let started = AppCacheUsage.reclaimed(before: usage, after: AppCacheUsage(streams: 20_000, other: 0), streamsCleared: true)
+        eq(started, 250, "a stream started right after the clear: never a negative part")
+    }
 }
