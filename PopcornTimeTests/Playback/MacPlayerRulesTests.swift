@@ -4,7 +4,7 @@
 //
 //  The Mac player's small rules (MacPlayerRules.swift): what the app holds against App Nap
 //  and idle sleep while a stream lives, when the Now Playing info is written again, the ±10 s
-//  skips, and when the buttons over a full-screen video hide.
+//  skips, when the buttons over a full-screen video hide and which keys they answer.
 //
 
 import XCTest
@@ -99,5 +99,20 @@ final class MacPlayerRulesTests: CheckedTestCase {
         check(!watch.note(CGPoint(x: 10, y: 10), now: 60), "still resting")
         check(watch.note(CGPoint(x: 11, y: 10), now: 61), "it moves: shown again")
         check(!watch.note(CGPoint(x: 11, y: 10), now: 64.5), "and hides again")
+    }
+
+    // MARK: FullScreenKey
+
+    func testTheKeysOverAFullScreenVideo() {
+        check(FullScreenKey(keyCode: 36, characters: "\r", hasModifiers: false) == .returnKey, "Return")
+        check(FullScreenKey(keyCode: 76, characters: "\u{3}", hasModifiers: false) == .returnKey, "the keypad's Enter")
+        check(FullScreenKey(keyCode: 53, characters: "\u{1b}", hasModifiers: false) == .escape, "Escape")
+        check(FullScreenKey(keyCode: 3, characters: "f", hasModifiers: false) == .toggleFullScreen, "F")
+        check(FullScreenKey(keyCode: 3, characters: "F", hasModifiers: false) == .toggleFullScreen, "F, caps lock on")
+        check(FullScreenKey(keyCode: 3, characters: "f", hasModifiers: true) == nil, "⌃⌘F is the menus'")
+        check(FullScreenKey(keyCode: 53, characters: "\u{1b}", hasModifiers: true) == nil, "⌥Escape is not ours")
+        check(FullScreenKey(keyCode: 49, characters: " ", hasModifiers: false) == nil, "Space is AVKit's")
+        check(FullScreenKey(keyCode: 124, characters: "\u{F703}", hasModifiers: false) == nil, "→ is AVKit's")
+        check(FullScreenKey(keyCode: 3, characters: nil, hasModifiers: false) == nil, "no characters: not F")
     }
 }

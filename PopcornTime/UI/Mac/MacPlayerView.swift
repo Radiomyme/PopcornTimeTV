@@ -59,8 +59,17 @@ struct MacPlayerView: View {
                                      choosing = alternatives(to: active)
                                  },
                                  onSwitch: { torrent, fraction in
-                                     current = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
-                                                                  sources: active.knownSources, startFraction: fraction)
+                                     let lighter = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
+                                                                      sources: active.knownSources, startFraction: fraction)
+                                     // Accepted over a video in AVKit's full screen: its
+                                     // view leaves it first (not torn down inside it), and
+                                     // the lighter release's view goes back to it.
+                                     if let controller = upNext.controller {
+                                         upNext.reentersFullScreen = controller.isVideoFullScreen
+                                         controller.leaveVideoFullScreen { current = lighter }
+                                     } else {
+                                         current = lighter
+                                     }
                                  },
                                  upNext: upNext,
                                  onStarted: { controller in
@@ -419,6 +428,7 @@ private struct MacPlayerSession: View {
                        AnyView(MacPlayerChrome(controller: controller, upNext: upNext, pointer: pointer,
                                                close: { controller.leaveVideoFullScreen { dismiss() } }))
                    },
+                   fullScreenKeys: { [controller, upNext] key in Self.fullScreenKey(key, controller: controller, upNext: upNext) },
                    onVideoFullScreenChanged: { [controller] elsewhere in controller.videoFullScreenChanged(elsewhere) },
                    fullScreen: controller.videoFullScreen)
                     // Never laid out at zero size (sheet appearing, VLC swap):
@@ -478,6 +488,30 @@ private struct MacPlayerSession: View {
                                                keepWaiting: { controller.keepWaiting() })
         }
         #endif
+    }
+
+    /// A key over the video in AVKit's full screen (`FullScreenKey`): what
+    /// it does in the window — Return plays the next episode now, Escape
+    /// cancels its card or its « Choose Version » list (with neither,
+    /// Escape is AVKit's: it leaves full screen), F leaves full screen.
+    private static func fullScreenKey(_ key: FullScreenKey, controller: MacPlayerController, upNext: MacUpNext) -> Bool {
+        switch key {
+        case .returnKey:
+            guard upNext.choosing == nil, upNext.card != nil, let session = upNext.session else { return false }
+            session.accept()
+        case .escape:
+            if upNext.choosing != nil {
+                upNext.choosing = nil
+                upNext.session?.choiceCancelled()
+            } else if upNext.card != nil, let session = upNext.session {
+                session.cancel()
+            } else {
+                return false
+            }
+        case .toggleFullScreen:
+            controller.videoFullScreen.toggle()
+        }
+        return true
     }
 
     /// The close button, Escape, another window's stream: a video in AVKit's
@@ -3477,6 +3511,9 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
     /// The buttons over the video while it is in AVKit's full screen
     /// (`MacVideoChromePanel`), given the pointer's activity; nil: none.
     var fullScreenChrome: ((MacPointerActivity) -> AnyView)? = nil
+    /// Those buttons' keys there (`FullScreenKey`): true when handled,
+    /// false to leave the key to AVKit.
+    var fullScreenKeys: ((FullScreenKey) -> Bool)? = nil
     /// The video went into AVKit's full screen (true) or came back to the sheet.
     var onVideoFullScreenChanged: ((Bool) -> Void)? = nil
     /// AVKit's full screen of this view (the player's: leave it, enter it again).
@@ -3530,7 +3567,7 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
             coordinator.overlayHost = host
         }
         if let fullScreenChrome {
-            coordinator.chromePanel = MacVideoChromePanel(rootView: fullScreenChrome)
+            coordinator.chromePanel = MacVideoChromePanel(rootView: fullScreenChrome, keys: fullScreenKeys)
         }
         container.onWindowChange = { [weak coordinator] in coordinator?.videoWindowChanged() }
         #if DEBUG
@@ -3782,7 +3819,9 @@ final class MacVideoFullScreen {
 /// would end that): elsewhere the clicks, and the pointer's moves that
 /// show AVKit's controls, reach AVKit below. The panel never becomes key
 /// (the keyboard stays AVKit's: Space, the arrows, Escape) and its buttons
-/// take the first click. It goes during AVKit's animations and when the
+/// take the first click; the few keys its buttons answer in the window
+/// (`FullScreenKey`: the next episode's card, F) are read before AVKit's
+/// window gets them, by a local key monitor while the panel is up. It goes during AVKit's animations and when the
 /// video comes back to the sheet, which then draws the buttons itself.
 @MainActor
 final class MacVideoChromePanel {
@@ -3803,8 +3842,11 @@ final class MacVideoChromePanel {
     private weak var anchor: NSView?
     private weak var parentWindow: NSWindow?
     private var observers: [NSObjectProtocol] = []
+    private let keys: ((FullScreenKey) -> Bool)?
+    private var keyMonitor: Any?
 
-    init(rootView: (MacPointerActivity) -> AnyView) {
+    init(rootView: (MacPointerActivity) -> AnyView, keys: ((FullScreenKey) -> Bool)? = nil) {
+        self.keys = keys
         panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
@@ -3834,6 +3876,7 @@ final class MacVideoChromePanel {
             reposition()
             window.addChildWindow(panel, ordered: .above)
             pointer.start()
+            watchKeys()
         } else {
             reposition()
         }
@@ -3843,6 +3886,8 @@ final class MacVideoChromePanel {
     func detach() {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
         pointer.stop()
         if let parentWindow { parentWindow.removeChildWindow(panel) }
         panel.orderOut(nil)
@@ -3855,6 +3900,26 @@ final class MacVideoChromePanel {
         detach()
         panel.contentView = nil
         panel.close()
+    }
+
+    /// The keys sent to the video's window (AVKit's, which has the
+    /// keyboard) while the panel is over it: the buttons' own first.
+    private func watchKeys() {
+        guard keys != nil, keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let key = FullScreenKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
+                                          hasModifiers: !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty)
+            else { return event }
+            let windowNumber = event.windowNumber
+            let handled = MainActor.assumeIsolated { self?.handle(key, inWindow: windowNumber) ?? false }
+            return handled ? nil : event
+        }
+    }
+
+    /// Only a key sent to the window under the panel (AVKit's).
+    private func handle(_ key: FullScreenKey, inWindow windowNumber: Int) -> Bool {
+        guard let keys, let window = parentWindow, window.windowNumber == windowNumber else { return false }
+        return keys(key)
     }
 
     private func reposition() {

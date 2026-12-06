@@ -3,7 +3,7 @@ import Foundation
 // The Mac player's small rules (pure — the unit tests check them): the
 // guard against App Nap and idle sleep while a stream lives, when the Now
 // Playing info is written again, the ±10 s skips, and when the buttons over
-// a full-screen video hide.
+// a full-screen video hide and which keys they answer.
 
 /// What the app holds while a stream lives (`MacPlaybackLifecycle`): from
 /// the moment it starts loading until its player closes, App Nap never
@@ -110,5 +110,30 @@ struct PointerIdleWatch {
         }
         guard let movedAt else { return false }
         return now - movedAt < Self.visibleSeconds
+    }
+}
+
+/// The keys the player's own buttons answer over a video in AVKit's full
+/// screen, where AVKit's window has the keyboard (the buttons' panel never
+/// takes it): Return and Escape for the next episode's card and its
+/// « Choose Version » list, as in the window, and F for the full screen
+/// itself (the Playback menu's key; the menu's bare keys follow the
+/// sheet's window, which is not the key one there). Any other key — Space,
+/// the arrows, a ⌘ shortcut — is AVKit's or the menus'.
+enum FullScreenKey: Equatable {
+    case returnKey
+    case escape
+    case toggleFullScreen
+
+    /// nil: not one of these (or with ⌘, ⌃, ⌥ or ⇧ held).
+    init?(keyCode: UInt16, characters: String?, hasModifiers: Bool) {
+        guard !hasModifiers else { return nil }
+        switch keyCode {
+        case 36, 76: self = .returnKey      // Return, the keypad's Enter
+        case 53: self = .escape
+        default:
+            guard characters?.lowercased() == "f" else { return nil }
+            self = .toggleFullScreen
+        }
     }
 }
