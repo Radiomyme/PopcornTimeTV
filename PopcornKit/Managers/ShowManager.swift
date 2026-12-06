@@ -116,6 +116,8 @@ open class ShowManager: NetworkManager {
             // carries the page's torrents; the show's page loads its own).
             encode: { shows in Mapper<Show>().toJSONArray(shows) },
             decode: { Mapper<Show>().mapArray(JSONArray: $0) },
+            // The saved page read and decoded, the new one encoded, off the main queue.
+            offMain: true,
             load: network,
             snapshot: snapshot,
             completion: completion)

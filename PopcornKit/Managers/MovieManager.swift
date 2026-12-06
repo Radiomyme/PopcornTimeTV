@@ -112,6 +112,8 @@ open class MovieManager: NetworkManager {
             store: .shared,
             encode: { Mapper<Movie>().toJSONArray($0) },
             decode: { Mapper<Movie>().mapArray(JSONArray: $0) },
+            // The saved page read and decoded, the new one encoded, off the main queue.
+            offMain: true,
             load: network,
             snapshot: snapshot,
             completion: completion)

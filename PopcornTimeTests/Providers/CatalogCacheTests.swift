@@ -454,6 +454,49 @@ final class CatalogCacheTests: CheckedTestCase {
         eq(expired().events, ["completion nil error"], "nor handed over as a snapshot")
     }
 
+    /// The grids' loads (`offMain`): the saved page is read and decoded,
+    /// and the network's encoded, off the main queue; the answers still
+    /// come on the main queue, the saved page first.
+    func testOffTheMainQueueTheSavedPageIsPaintedThenReplaced() {
+        let clock = self.clock!
+        let store = snapshotStore()
+        store.write("list", items: [["id": "a"], ["id": "b"]])
+        clock.advance(1000)
+        let lock = NSLock()
+        var events: [String] = []
+        var decodedOnMain: Bool?, encodedOnMain: Bool?
+        func note(_ event: String) { lock.lock(); events.append(event); lock.unlock() }
+        let done = expectation(description: "the network's list")
+        CatalogSnapshotLoader.load(
+            key: "list", freshness: CatalogFreshness(fresh: 600, stale: 6000), store: store,
+            encode: { (items: [String]) -> [[String: Any]] in
+                encodedOnMain = Thread.isMainThread
+                return items.map { ["id": $0] }
+            },
+            decode: { json -> [String] in
+                decodedOnMain = Thread.isMainThread
+                return json.compactMap { $0["id"] as? String }
+            },
+            offMain: true,
+            load: { done in
+                note("load \(Thread.isMainThread ? "main" : "off main")")
+                // After the saved page has been painted.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { done(["c"], nil, false) }
+            },
+            snapshot: { note("snapshot \($0.joined()) \(Thread.isMainThread ? "main" : "off main")") },
+            completion: { items, _ in
+                note("completion \(items?.joined() ?? "nil") \(Thread.isMainThread ? "main" : "off main")")
+                done.fulfill()
+            })
+        wait(for: [done], timeout: 5)
+        store.flush()
+        lock.lock(); let seen = events; lock.unlock()
+        eq(seen, ["load main", "snapshot ab main", "completion c main"], "on the main queue, the saved page first")
+        eq(decodedOnMain, false, "the saved page is decoded off the main queue")
+        eq(encodedOnMain, false, "the network's is encoded off the main queue")
+        eq(savedList(store), "c", "and saved")
+    }
+
     // MARK: BoundedPump
 
     func testThePumpRunsAFewJobsAtATime() {
