@@ -62,6 +62,17 @@ struct PopcornTimeMacApp14: App {
 /// What the app does before its first scene.
 enum MacAppLaunch {
     static func prepare() {
+        // The offline downloads' folder is the app's own (Application
+        // Support), before anything asks the download manager: its default
+        // is the user's ~/Documents/Downloads.
+        DownloadsLocation.install()
+        #if DEBUG
+        // `-PTDebugDownloadFixtures`: made-up downloads, before the manager loads.
+        DownloadsDebug.prepareAtLaunch()
+        #endif
+        // The progress saved as they go, the ones running at the last quit
+        // resumed, the folders nothing owns removed.
+        DownloadsStore.shared.start()
         // The torrent lists favour releases in the preferred audio language:
         // PopcornKit reads the setting through the app's language names.
         PlaybackLanguagePreferences.installReleaseLanguageResolver()

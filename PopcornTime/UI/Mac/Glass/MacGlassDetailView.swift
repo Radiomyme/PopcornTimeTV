@@ -38,6 +38,8 @@ final class MacGlassPageState {
     @ObservationIgnored var chooseQuality: () -> Void = {}
     /// An episode's context menu: the same for that episode.
     @ObservationIgnored var chooseEpisodeQuality: (_ episodeID: String) -> Void = { _ in }
+    /// A Download control's menu on the movie or an episode (by its id).
+    @ObservationIgnored var downloadAction: (_ id: String, _ action: DownloadsAction) -> Void = { _, _ in }
 }
 
 /// What the Home says of a title (`HomeTitleFacts`), for the hero: its
@@ -640,6 +642,11 @@ struct MacGlassActionRow: View {
                     caption: watched ? Text("Watched") : Text("Mark as Watched"),
                     action: actions.toggleWatched
                 )
+            }
+            // A movie that can be downloaded (`MacDownloadsView.swift`).
+            if let download = model.download, let id = page.imdbId {
+                MacGlassDownloadControl(state: download, mediaID: id, title: model.title,
+                                        start: actions.download, menu: page.downloadAction)
             }
         }
     }

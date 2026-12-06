@@ -406,6 +406,7 @@ enum MacDebugHooks {
             case .search:
                 let all: [Media] = navigator.search.movies + navigator.search.shows
                 return all.indices.contains(index) ? all[index] : nil
+            case .downloads: return nil
             }
         }
         for step in script.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {

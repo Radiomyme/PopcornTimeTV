@@ -11,6 +11,7 @@ enum MacSection: String, CaseIterable, Identifiable {
     case movies
     case shows
     case watchlist
+    case downloads
     case search
 
     var id: String { rawValue }
@@ -28,6 +29,7 @@ enum MacSection: String, CaseIterable, Identifiable {
         case .movies: return "film"
         case .shows: return "play.tv"
         case .watchlist: return "bookmark"
+        case .downloads: return "arrow.down.circle"
         case .search: return "magnifyingglass"
         }
     }
@@ -40,6 +42,7 @@ enum MacSection: String, CaseIterable, Identifiable {
         case .movies: return "Movies"
         case .shows: return "Shows"
         case .watchlist: return "Watchlist"
+        case .downloads: return "Downloads"
         case .search: return "Search"
         }
     }
@@ -49,7 +52,13 @@ enum MacSection: String, CaseIterable, Identifiable {
 
     /// The sections the Go menu numbers (⌘1…⌘9, in sidebar order). Search
     /// is not one of them: it has ⌘F, which also focuses its field.
-    static var numbered: [MacSection] { allCases.filter { $0 != .search } }
+    static var numbered: [MacSection] { sidebar.filter { $0 != .search } }
+
+    /// The sidebar's sections: Downloads only when the app has them
+    /// (`DownloadsStore.isAvailable`).
+    static var sidebar: [MacSection] {
+        allCases.filter { $0 != .downloads || DownloadsStore.isAvailable }
+    }
 
     /// ⌘ + this digit selects the section (Go menu).
     var shortcut: KeyEquivalent? {
@@ -263,7 +272,7 @@ final class MacNavigator: ObservableObject {
         switch action {
         case .tab(let tab):
             // The iOS tabs and the Mac sections have the same names.
-            guard let section = MacSection(rawValue: tab.rawValue) else { return false }
+            guard let section = MacSection(rawValue: tab.rawValue), MacSection.sidebar.contains(section) else { return false }
             select(section)
         case .settings:
             openSettings()
@@ -333,6 +342,7 @@ final class MacNavigator: ObservableObject {
         case .movies: movies.refresh()
         case .shows: shows.refresh()
         case .watchlist: library.reload()
+        case .downloads: DownloadsStore.shared.refreshNow()
         case .search: search.retry()
         }
     }
