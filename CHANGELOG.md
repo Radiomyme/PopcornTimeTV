@@ -5,6 +5,86 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.7.0
+
+The Mac catches up with the Apple TV, after the audit of 5.6.4
+([docs/audits/mac-vs-apple-tv-5.6.4.md](docs/audits/mac-vs-apple-tv-5.6.4.md)), and offline
+downloads come to the Mac, the iPhone and the iPad. Its short form is shown once after the
+update on the Mac, the iPhone and the iPad (`WhatsNewRelease.v5_7_0`); the Apple TV keeps
+5.6.2's notes (nothing visible changes there). Checked with the unit tests, the builds of the
+three platforms, three review rounds of the merged code and a local seeder (display-sleep
+assertions, close and quit clean-up, the Downloads page); not yet seen on a real device.
+
+**Playback (Mac)**
+- The screen no longer sleeps during a film: the native player keeps the display awake while it
+  plays (paused, it may sleep), and the Mac itself stays awake while a stream loads or plays
+  (no App Nap behind another window).
+- In full screen, every card of the player shows and answers clicks: Up Next (with Cancel),
+  Skip Intro / Recap / Credits, the lighter version offer, the subtitle menu, Close, the
+  storage notice. Next episode and lighter version go back to full screen. Playback menu:
+  Enter / Exit Full Screen (F).
+- Now Playing: Control Center shows the title, episode and poster; the media keys, AirPods and
+  the widget play, pause and skip.
+- The position is saved at each pause, when the player closes, when the Mac sleeps (playback
+  pauses) and when the app quits (the stream stops cleanly and its data goes). Resume shows
+  the time left. One stream at a time: a film started in another window saves and closes the
+  first.
+- The loading screen shows the title over its backdrop; ±10 s from the menu is fast on big
+  remuxes; Live Text no longer analyses paused frames.
+- In Picture in Picture on a direct MP4, a short notice says the downloaded subtitles cannot
+  follow (they still show in the window).
+
+**The fallback player (Mac)**
+- Hardware decoding (VideoToolbox) instead of the processor, kept off only for the files that
+  need it; the Apple TV's caching (fewer stalls while the torrent downloads).
+- Real full screen (F, double click, Escape), entered again when the native player was in
+  full screen; controls and pointer hide after 3 s of playback; no redraw twice a second.
+- Now Playing and the media keys, the display kept awake while it plays, audio and subtitle
+  delay.
+
+**Downloads (Mac, iPhone, iPad)**
+- Download a film or an episode from its page, follow it in a Downloads page (sidebar on the
+  Mac; a button by Settings on the iPhone, a tab on a wide iPad), pause, resume, retry, delete,
+  and play it offline through the normal player, at its saved position.
+- Downloads live in the app's own folder; the space they will need is counted before a stream
+  or another download starts. On a metered connection (cellular, hotspot, Low Data Mode) they
+  follow the « Stream on cellular » choice and wait for Wi-Fi otherwise.
+- The Mac stays awake while a download moves. An iPhone or iPad app that is suspended pauses
+  its downloads (torrents need the app running); they resume when it comes back.
+
+**Disk and network (Mac)**
+- Streams live in the app's own cache folder; the partial file goes when the player closes.
+- A full disk frees the app's caches and tries again, then offers a lighter version, Try Again
+  or Manage Storage. Settings › Clear Cache (Mac and iPhone) shows what it frees.
+- Bounded storage counts the space macOS can purge. Before a stream on an iPhone hotspot or in
+  Low Data Mode, the Mac asks once (« Always Allow » remembers).
+- Dolby Vision 8.1 « Automatic » keeps Dolby Vision on SDR Macs (macOS tone-maps it); the
+  setting says « Your display » on the Mac and the iPhone.
+
+**Home, grids and images (Mac)**
+- Home rows are drawn again only when their content changes; hidden pages follow window
+  resizes without work; a library change updates only what changed.
+- The Home refreshes after the Mac wakes or the app comes back, when its lists are stale.
+- Grids and See All ask for the next page well before the end and draw the next posters ahead;
+  See All says when a page failed, with Try Again.
+- Sharper artwork on Retina title pages (posters, related titles, cast) and when the window
+  grows or goes full screen; decoded images are trimmed under memory pressure; montage
+  backdrops are skipped as on the Apple TV.
+
+**Features (Mac, iPhone, iPad)**
+- The Service filter in the Movies and Shows grids (Mac).
+- Theme songs on title pages (Mac, iPhone, iPad; on the iPhone they mix with other audio).
+- Trailers play inside the app (Mac; Escape closes).
+- Grids: Play on hover, arrow keys, Return opens, Space plays (Mac).
+- The parental PIN locks again after sleep, a lock or hiding the app (Mac); Trakt syncs at
+  launch (Mac, iPhone, iPad).
+
+**Known limits**
+- Nothing of 5.7.0 ran on a real Mac, iPhone or iPad, nor with a real swarm; full-screen clicks
+  and the fallback player's full screen need a check on a real screen.
+- Picture in Picture of the fallback player: the Mac's VLCKit has none.
+- The Mac target has no hardened runtime yet: a public build could not be notarised.
+
 ## 5.6.4
 
 The Mac only: its short form is shown once after the update on the Mac

@@ -208,9 +208,10 @@ final class WhatsNewTests: CheckedTestCase {
 
     // MARK: The notes
 
-    func testTheLatestNotesAre563AndTheEarlierOnesAreKept() {
-        eq(WhatsNewRelease.latest.version, "5.6.4", "latest")
-        eq(WhatsNewRelease.latest.shortVersion, "5.6.4", "the title's number")
+    func testTheLatestNotesAre570AndTheEarlierOnesAreKept() {
+        eq(WhatsNewRelease.latest.version, "5.7.0", "latest")
+        eq(WhatsNewRelease.latest.shortVersion, "5.7", "the title's number (no « .0 »)")
+        eq(WhatsNewRelease.v5_6_4.version, "5.6.4", "5.6.4 kept")
         eq(WhatsNewRelease.v5_6_2.version, "5.6.2", "5.6.2 kept")
         eq(WhatsNewRelease.v5_6_1.version, "5.6.1", "5.6.1 kept")
         eq(WhatsNewRelease.v5_6_0.version, "5.6.0", "5.6.0 kept")
@@ -250,14 +251,14 @@ final class WhatsNewTests: CheckedTestCase {
         }
     }
 
-    /// 5.6.3 and 5.6.4 are for the Mac only: the Apple TV, the iPhone and the iPad keep 5.6.2's notes
-    /// (already seen after 5.6.2: nothing shows) instead of an empty screen.
+    /// 5.7.0 is for the Mac, the iPhone and the iPad (5.6.3 and 5.6.4: the Mac only): the Apple TV
+    /// keeps 5.6.2's notes (already seen after 5.6.2: nothing shows) instead of an empty screen.
     func testAReleaseForOnePlatformLeavesTheOthersOnTheirNewestNotes() {
-        eq(WhatsNewRelease.newest(for: .macOS).version, "5.6.4", "the Mac")
+        eq(WhatsNewRelease.newest(for: .macOS).version, "5.7.0", "the Mac")
         eq(WhatsNewRelease.newest(for: .tvOS).version, "5.6.2", "the Apple TV")
-        eq(WhatsNewRelease.newest(for: .iOS).version, "5.6.2", "the iPhone and the iPad")
-        eq(decide(app: "5.6.4", notes: WhatsNewRelease.newest(for: .tvOS).version, seen: "5.6.2"), .skip,
-           "5.6.2 seen, app updated to 5.6.4: nothing on the Apple TV")
+        eq(WhatsNewRelease.newest(for: .iOS).version, "5.7.0", "the iPhone and the iPad")
+        eq(decide(app: "5.7.0", notes: WhatsNewRelease.newest(for: .tvOS).version, seen: "5.6.2"), .skip,
+           "5.6.2 seen, app updated to 5.7.0: nothing on the Apple TV")
         eq(WhatsNewRelease.all.map(\.version), WhatsNewRelease.all.map(\.version).sorted { $0.compare($1, options: .numeric) == .orderedDescending },
            "all: newest first")
     }

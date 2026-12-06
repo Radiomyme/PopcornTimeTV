@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-5.6.4-blue.svg?style=flat" alt="Version 5.6.4"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-5.7.0-blue.svg?style=flat" alt="Version 5.7.0"></a>
   <img src="https://img.shields.io/badge/platform-tvOS%20%7C%20iOS%20%7C%20iPadOS%20%7C%20macOS-lightgrey.svg?style=flat" alt="tvOS, iOS, iPadOS, macOS">
   <img src="https://img.shields.io/badge/swift-5-orange.svg?style=flat" alt="Swift 5">
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-GPL_v3-373737.svg?style=flat" alt="GPL v3"></a>
@@ -53,6 +53,8 @@
 - A quality picker that weighs each release's bitrate against your connection.
 - Films larger than the free space play anyway (Apple TV, Mac): only the part around the
   playhead is kept.
+- **Downloads** on every app: a film or an episode kept for offline viewing, played later from
+  where you stopped.
 - VLC only as a last resort, for what Apple's player can't decode (TrueHD- or DTS-only files,
   AVI, MPEG-TS…). Details in [Supported formats](docs/TECHNICAL.md#supported-formats).
 
@@ -79,7 +81,8 @@
   releases full screen, ready to play.
 - The Siri Remote: Play/Pause on a poster plays it, a long press opens its shortcuts, Menu goes
   back to Home.
-- A native Mac app with its own menus and shortcuts (⌘1 Home, ⇧⌘P Switch Profile).
+- A native Mac app with its own menus and shortcuts (⌘1 Home, ⇧⌘P Switch Profile), the media
+  keys and Now Playing, and a screen that stays on during a film.
 
 What changed in each version is in the [changelog](CHANGELOG.md).
 

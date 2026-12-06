@@ -59,21 +59,74 @@ struct WhatsNewRelease {
 
     /// The latest release's notes: the version the app is numbered with
     /// (keep CHANGELOG.md's section of that version in step).
-    static let latest = v5_6_4
+    static let latest = v5_7_0
 
     /// Every release's notes, newest first.
-    static let all = [v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
+    static let all = [v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
 
     /// The notes shown at launch and from Settings: the newest release
-    /// with something for this platform. A release made for one platform
-    /// only (5.6.3 and 5.6.4, the Mac) then shows nothing new elsewhere, instead of
-    /// an empty screen.
+    /// with something for this platform. A release without items for a
+    /// platform (5.6.3 and 5.6.4: the Mac only; 5.7.0: not the Apple TV) then
+    /// shows nothing new there, instead of an empty screen.
     static var current: WhatsNewRelease { newest(for: .current) }
 
     /// The newest release with at least one item for `platform`.
     static func newest(for platform: WhatsNewPlatform) -> WhatsNewRelease {
         all.first { !$0.items(for: platform).isEmpty } ?? latest
     }
+
+    /// What is new since 5.6.4 (CHANGELOG.md's "5.7.0"): the Mac, the iPhone
+    /// and the iPad; nothing the Apple TV would see.
+    static let v5_7_0 = WhatsNewRelease(version: "5.7.0", items: [
+        WhatsNewItem(id: "downloads", symbol: "arrow.down.circle",
+                     titleFR: "Téléchargements",
+                     bodyFR: "Gardez un film ou un épisode pour le regarder hors connexion.",
+                     titleEN: "Downloads",
+                     bodyEN: "Keep a film or an episode to watch offline.",
+                     platforms: [.iOS, .macOS]),
+        WhatsNewItem(id: "mac-screen-on", symbol: "display",
+                     titleFR: "L'écran reste allumé",
+                     bodyFR: "Pendant un film, le Mac ne se met plus en veille.",
+                     titleEN: "The screen stays on",
+                     bodyEN: "During a film, the Mac no longer goes to sleep.",
+                     platforms: [.macOS]),
+        WhatsNewItem(id: "mac-full-screen", symbol: "arrow.up.left.and.arrow.down.right",
+                     titleFR: "Un vrai plein écran",
+                     bodyFR: "Épisode suivant, Passer l'intro et les sous-titres restent visibles en plein écran.",
+                     titleEN: "A true full screen",
+                     bodyEN: "Next Episode, Skip Intro and subtitles stay visible in full screen.",
+                     platforms: [.macOS]),
+        WhatsNewItem(id: "mac-media-keys", symbol: "playpause",
+                     titleFR: "Touches média",
+                     bodyFR: "Le clavier, les AirPods et le Centre de contrôle pilotent le film.",
+                     titleEN: "Media keys",
+                     bodyEN: "The keyboard, AirPods and Control Center control the film.",
+                     platforms: [.macOS]),
+        WhatsNewItem(id: "theme-songs", symbol: "music.note",
+                     titleFR: "Génériques",
+                     bodyFR: "La musique du film ou de la série joue sur sa page.",
+                     titleEN: "Theme songs",
+                     bodyEN: "The film's or show's music plays on its page.",
+                     platforms: [.iOS, .macOS]),
+        WhatsNewItem(id: "mac-trailers", symbol: "film",
+                     titleFR: "Bandes-annonces dans l'app",
+                     bodyFR: "Elles se lisent ici, sans ouvrir le navigateur.",
+                     titleEN: "Trailers in the app",
+                     bodyEN: "They play right here, without opening the browser.",
+                     platforms: [.macOS]),
+        WhatsNewItem(id: "mac-sharper", symbol: "photo",
+                     titleFR: "Plus net, plus fluide",
+                     bodyFR: "Des images nettes sur écran Retina et des grilles chargées en avance.",
+                     titleEN: "Sharper and smoother",
+                     bodyEN: "Sharp artwork on Retina screens and grids loaded ahead.",
+                     platforms: [.macOS]),
+        WhatsNewItem(id: "clear-cache", symbol: "trash",
+                     titleFR: "Vider le cache",
+                     bodyFR: "Dans les Réglages, libérez la place prise par l'app.",
+                     titleEN: "Clear Cache",
+                     bodyEN: "In Settings, free the space the app takes.",
+                     platforms: [.iOS, .macOS]),
+    ])
 
     /// What is new since 5.6.3 (CHANGELOG.md's "5.6.4"): the Mac only.
     static let v5_6_4 = WhatsNewRelease(version: "5.6.4", items: [

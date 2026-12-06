@@ -180,3 +180,24 @@ Le moteur PopcornTorrent est un paquet séparé : ses réglages internes n'ont p
 **Lot 2 : fluidité et netteté.** Points 9 et 10, plus les mineurs « Interface et images » : préchargement et pagination anticipée des grilles, images plus nettes, cache vidé quand la mémoire manque. À mesurer avant et après avec le banc de défilement.
 
 **Lot 3 : fonctions.** Repli VLC complet (point 5, et la partie VLC du point 6), filtre Service, chansons de générique, bandes-annonces dans l'app, « Vider le cache ». Puis les téléchargements hors ligne (point 8), à faire sur Mac **et** iPhone/iPad.
+
+## Suite : version 5.7.0
+
+Les trois lots sont faits dans la 5.7.0 (détail dans le [CHANGELOG](../../CHANGELOG.md)) :
+- **Point 1, critique :** corrigé et vérifié sur le banc local. macOS montre l'assertion « écran allumé » pendant la lecture, native comme VLC ; elle est rendue à la pause et à la fermeture.
+- **Points 2 à 7 :** corrigés. Seule exception : l'image dans l'image du repli VLC, que le VLCKit du Mac ne propose pas.
+- **Point 8 :** les téléchargements existent maintenant sur Mac, iPhone et iPad.
+- **Points 9 et 10 :** corrigés. Le défilement a été mesuré égal ou un peu meilleur qu'en 5.6.4.
+- **Mineurs :** presque tous corrigés.
+  - En PiP sur un MP4 direct, les sous-titres téléchargés ne suivent toujours pas. Un message le dit maintenant.
+  - Le lecteur reste une feuille sur la fenêtre.
+
+**Méthode :** sept équipes ont travaillé en parallèle, chacune relue par un relecteur indépendant. Le tout fusionné a ensuite passé trois tours de relecture croisée, chaque constat contre-vérifié deux fois. Le troisième tour n'a trouvé que deux points mineurs.
+
+**Reste à voir sur un vrai Mac, avec un vrai écran :**
+- les clics sur les cartes en plein écran ;
+- le plein écran du repli VLC ;
+- les touches média ;
+- un vrai téléchargement.
+
+La notarisation n'est toujours pas possible : il faut le « hardened runtime » et un fichier de droits.
