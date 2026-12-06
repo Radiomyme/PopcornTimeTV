@@ -550,6 +550,7 @@ struct VLCPlayheadWatch {
 struct BoundedStorageToastMessage: Identifiable, Equatable {
     let id = UUID()
     let text: String
+    var symbol: String = BoundedStorageUX.symbolName
     /// How long it stays up.
     static let visibleSeconds: TimeInterval = 4
 }
@@ -557,12 +558,13 @@ struct BoundedStorageToastMessage: Identifiable, Equatable {
 /// SwiftUI: the short message over the video (macOS players).
 struct BoundedStorageToast: View {
     let message: String
+    var symbol: String = BoundedStorageUX.symbolName
 
     var body: some View {
         Label {
             Text(message)
         } icon: {
-            Image(systemName: BoundedStorageUX.symbolName)
+            Image(systemName: symbol)
         }
         .font(.callout.weight(.semibold))
         .padding(.horizontal, 16)
@@ -578,7 +580,7 @@ extension View {
     func boundedStorageToast(_ toast: BoundedStorageToastMessage?) -> some View {
         overlay(alignment: .top) {
             if let toast = toast {
-                BoundedStorageToast(message: toast.text)
+                BoundedStorageToast(message: toast.text, symbol: toast.symbol)
                     .padding(.top, 52)
                     .padding(.horizontal, 20)
                     .transition(.move(edge: .top).combined(with: .opacity))

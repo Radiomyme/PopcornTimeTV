@@ -84,26 +84,34 @@ extension View {
     /// Hotspot or Low Data Mode » off (`CellularStreamingPolicy`), a
     /// question comes before the stream starts — the sheet's content (and
     /// its stream) only once the user said yes.
-    /// - Parameter needed: what plays now uses the network (false: a
-    ///   download played from its file). A later stream of the same sheet
-    ///   that needs it (the next episode) is asked about then, unless the
-    ///   user already said yes in this sheet.
-    func meteredNetworkQuestion(needed: Bool = true) -> some View {
-        modifier(MeteredNetworkQuestion(needed: needed))
+    /// - Parameters:
+    ///   - needed: what plays now uses the network (false: a download
+    ///     played from its file).
+    ///   - playback: what plays now. A later playback of the same sheet
+    ///     that needs the network (the next episode) is asked about before
+    ///     its content (and its stream) is built, unless the user already
+    ///     said yes in this sheet; once per playback, never mid-film.
+    func meteredNetworkQuestion(needed: Bool = true, playback: AnyHashable) -> some View {
+        modifier(MeteredNetworkQuestion(needed: needed, playback: playback))
     }
 }
 
 private struct MeteredNetworkQuestion: ViewModifier {
     let needed: Bool
+    let playback: AnyHashable
     @Environment(\.dismiss) private var dismiss
     /// nil: nothing to ask (or « Stream on Hotspot or Low Data Mode » is on).
     @State private var asking: MeteredConnection?
     /// The user said yes: the answer holds for the sheet's later streams.
     @State private var answered = false
+    /// The playback the question was decided for.
+    @State private var decided: AnyHashable
 
-    init(needed: Bool) {
+    init(needed: Bool, playback: AnyHashable) {
         self.needed = needed
+        self.playback = playback
         _asking = State(initialValue: needed ? Self.question() : nil)
+        _decided = State(initialValue: playback)
     }
 
     private static func question() -> MeteredConnection? {
@@ -112,14 +120,18 @@ private struct MeteredNetworkQuestion: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        Group { questionOrContent(content) }
-            .onChange(of: needed) { _, needed in
+        // A new playback is decided while its body is built: its content
+        // (and its stream) never starts before the answer. Then kept.
+        let undecided = playback != decided && needed && !answered
+        Group { questionOrContent(content, asking: asking ?? (undecided ? Self.question() : nil)) }
+            .onChange(of: playback) { _, playback in
                 if needed, !answered, asking == nil { asking = Self.question() }
+                decided = playback
             }
     }
 
     @ViewBuilder
-    private func questionOrContent(_ content: Content) -> some View {
+    private func questionOrContent(_ content: Content, asking: MeteredConnection?) -> some View {
         if let asking {
             VStack(spacing: 12) {
                 Image(systemName: asking == .hotspot ? "personalhotspot" : "network")
@@ -191,8 +203,18 @@ private struct DownloadNetworkQuestion: ViewModifier {
     @Binding var pending: DownloadNetworkAction?
     let notice: (String) -> Void
 
+    /// The Mac: a hotspot or Low Data Mode (`meteredConnection`), told apart
+    /// as the stream's question does.
+    private var title: LocalizedStringKey {
+        #if os(macOS)
+        NetworkPathObserver.shared.meteredConnection == .lowData ? "Downloads.Metered.Title.LowData" : "Downloads.Metered.Title.Hotspot"
+        #else
+        "Downloads.Metered.Title"
+        #endif
+    }
+
     func body(content: Content) -> some View {
-        content.alert(Text("Downloads.Metered.Title"),
+        content.alert(Text(title),
                       isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             Button("Turn On") {
                 let action = pending

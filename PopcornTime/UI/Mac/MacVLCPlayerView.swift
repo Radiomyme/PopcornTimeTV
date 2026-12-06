@@ -1769,11 +1769,13 @@ extension MacVLCController {
     /// failed or ended lets it sleep while the sheet waits (an input that
     /// died would hold it awake for hours otherwise). The user's pause
     /// already let it go (`noteUserPlayback`); this follows VLC once its
-    /// pause landed.
+    /// pause landed. During a resume wait VLC plays on to reach the
+    /// position: the user's pause for the arrival lets the Mac sleep.
     fileprivate func noteSystemAwake() {
         guard !isStopped else { return }
         switch player.state {
-        case .playing: MacPlaybackLifecycle.shared.setKeepsSystemAwake(true, for: self)
+        case .playing:
+            MacPlaybackLifecycle.shared.setKeepsSystemAwake(!(resumeWait?.pausesAtArrival ?? false), for: self)
         case .paused, .error: MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
         // Not stopped before its start (VLC starts once its view is drawn).
         case .stopped where didReachPlayingWithTracks: MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)

@@ -89,11 +89,12 @@ struct MacPlayerView: View {
         }
         // (The next episode's card and « Choose Version » are the
         // session's: `MacPlayerChrome`, in the sheet or over a full-screen video.)
-        // The sheet closes: nothing starts.
-        .onDisappear { upNext.playerClosed() }
         // On a hotspot or in Low Data Mode: asked first (`CellularStreamingPolicy`)
         // — not for a download played from its file, which needs no network.
-        .meteredNetworkQuestion(needed: active.offlineDownload == nil)
+        .meteredNetworkQuestion(needed: active.offlineDownload == nil, playback: active.id)
+        // The sheet closes: nothing starts (outside the question: the
+        // question standing in for the next episode does not end it).
+        .onDisappear { upNext.playerClosed() }
         #if DEBUG
         .onChange(of: upNext.card?.kind) { _, kind in
             guard let kind, let card = upNext.card else { return }
@@ -135,6 +136,15 @@ struct MacPlayerView: View {
             fallBack: { episode in
                 upNext.choosing = nil
                 let lookUp = {
+                    // Downloaded: played from its file, as the page's Play
+                    // does (no sources to find offline, no picker to ask).
+                    if DownloadsStore.shared.finishedDownload(of: episode.id) != nil {
+                        upNext.fallback = nil
+                        unanswered = []
+                        current = MacUpNext.playback(of: episode, torrent: DownloadsStore.shared.release(of: episode.id),
+                                                     sources: [], subtitles: nil)
+                        return
+                    }
                     upNext.lookUp(episode) { next in
                         unanswered = []
                         current = next
@@ -161,7 +171,10 @@ struct MacPlayerView: View {
                 guard let torrent else { return dismiss() }
                 upNext.fallback = nil
                 unanswered = []
-                current = MacUpNext.playback(of: episode, torrent: torrent, sources: torrents, subtitles: nil)
+                // The user's pick streams (a download finished meanwhile included).
+                var picked = MacUpNext.playback(of: episode, torrent: torrent, sources: torrents, subtitles: nil)
+                picked.playsDownloadIfAny = false
+                current = picked
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if DEBUG
@@ -3090,6 +3103,15 @@ final class MacPlayerController: ObservableObject {
     /// `MacAVPlayerRepresentable`: Picture in Picture started / ended.
     func pictureInPictureChanged(_ active: Bool) {
         isPictureInPictureActive = active
+        // Direct path: the subtitles found online are drawn over the video
+        // in the sheet (`SubtitleOverlayText`), which AVKit's window leaves
+        // out. Said in the sheet, where Picture in Picture was started.
+        guard active, isDirectPlayback, vlcURL == nil, let cues = cueController,
+              cues.selected != nil, !cues.isNativeSubtitleShown else { return }
+        print("[Player] Picture in Picture: the subtitles drawn over the video stay out of it")
+        showToast(NSLocalizedString("Player.PiP.NoSubtitles", value: "These subtitles don't show in Picture in Picture.",
+                                    comment: "Toast: the downloaded subtitles are not shown in the Picture in Picture window"),
+                  symbol: "captions.bubble")
     }
 
     // MARK: - Playback menu
@@ -3320,15 +3342,20 @@ final class MacPlayerController: ObservableObject {
                   + "(bounded, never downloaded)")
         }
         player?.seek(to: CMTime(seconds: landing, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        let toast = BoundedStorageToastMessage(text: BoundedStorageUX.rewindLimitedMessage(for: boundedStorage))
+        showToast(BoundedStorageUX.rewindLimitedMessage(for: boundedStorage))
+        #if DEBUG
+        MacDebugHooks.snapshotPlayerWindow(named: "bounded-toast", after: 1)
+        #endif
+    }
+
+    /// A short message at the top of the video, for a few seconds.
+    private func showToast(_ text: String, symbol: String = BoundedStorageUX.symbolName) {
+        let toast = BoundedStorageToastMessage(text: text, symbol: symbol)
         boundedToast = toast
         DispatchQueue.main.asyncAfter(deadline: .now() + BoundedStorageToastMessage.visibleSeconds) { [weak self] in
             guard let self, self.boundedToast?.id == toast.id else { return }
             self.boundedToast = nil
         }
-        #if DEBUG
-        MacDebugHooks.snapshotPlayerWindow(named: "bounded-toast", after: 1)
-        #endif
     }
 
     /// Bounded storage: the hand-off to VLC at `resumeTime` (nil: the
@@ -3817,7 +3844,10 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
         }
 
         func playerViewDidEnterFullScreen(_ playerView: AVPlayerView) {
-            MainActor.assumeIsolated { endTransition() }
+            MainActor.assumeIsolated {
+                endTransition()
+                fullScreen?.noteDidEnter()
+            }
         }
 
         func playerViewWillExitFullScreen(_ playerView: AVPlayerView) {
@@ -3856,8 +3886,13 @@ final class MacVideoFullScreen {
     weak var playerView: AVPlayerView?
     /// From AVKit's « will enter » to its « did exit ».
     private(set) var isActive = false
-    /// Enter once the view is shown in the sheet (the next episode).
+    /// Enter once the view is shown in the sheet (the next episode). Kept
+    /// until the delayed entry goes: a hand-off to VLC before it reads it.
     var entersWhenShown = false
+    private var entryScheduled = false
+    /// From AVKit's « will enter » to its « did enter »: a way out asked for
+    /// meanwhile waits for the entry's end (AVKit may ignore it mid-way).
+    private var isEntering = false
     private var exitWaiters: [() -> Void] = []
 
     private static let enterAction = NSSelectorFromString("enterFullScreen:")
@@ -3871,8 +3906,9 @@ final class MacVideoFullScreen {
         exitWaiters.append(done)
         guard exitWaiters.count == 1 else { return }
         print("[Player] leaving AVKit's full screen first")
-        view.perform(Self.exitAction, with: nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.exitWait) { [weak self] in
+        if !isEntering { view.perform(Self.exitAction, with: nil) }
+        let wait = isEntering ? 2 * Self.exitWait : Self.exitWait
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             MainActor.assumeIsolated { self?.finishExit() }
         }
     }
@@ -3893,21 +3929,35 @@ final class MacVideoFullScreen {
     /// The view is in the sheet's window: a pending entry goes (after the
     /// sheet's own layout).
     func viewIsShown() {
-        guard entersWhenShown else { return }
-        entersWhenShown = false
+        guard entersWhenShown, !entryScheduled else { return }
+        entryScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             MainActor.assumeIsolated {
-                if self?.enter() == true { print("[Player] the next episode goes back to AVKit's full screen") }
+                guard let self else { return }
+                self.entryScheduled = false
+                // Cleared meanwhile: VLC took over (and the entry with it).
+                guard self.entersWhenShown else { return }
+                self.entersWhenShown = false
+                if self.enter() { print("[Player] the next episode goes back to AVKit's full screen") }
             }
         }
     }
 
     func noteWillEnter() {
         isActive = true
+        isEntering = true
+    }
+
+    /// The entry is done: a way out asked for during it goes now.
+    func noteDidEnter() {
+        isEntering = false
+        guard !exitWaiters.isEmpty, let view = playerView, view.responds(to: Self.exitAction) else { return }
+        view.perform(Self.exitAction, with: nil)
     }
 
     func noteDidExit() {
         isActive = false
+        isEntering = false
         finishExit()
     }
 
