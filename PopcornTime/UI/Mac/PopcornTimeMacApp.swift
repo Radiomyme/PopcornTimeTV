@@ -71,6 +71,7 @@ enum MacAppLaunch {
         // The profiles' tastes keep a position saved again in memory a
         // while: written when the app goes behind another and when it quits.
         ProfileTaste.flushes(on: [NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification])
+        MacAppLaunch.relocksParentProfile()
         // GCDWebServer (torrent streaming + remux HLS servers): quiet about
         // the players' cancelled requests. First: -PTDebugHTTPTrace replaces it.
         GCDWebServerLogging.configure()
@@ -95,7 +96,8 @@ enum MacAppLaunch {
         // Pre-warm the provider chain (same as the iOS app).
         _ = MediaProviders.shared
         // A profile picked (« Who's Watching? », the app menu) gets its own
-        // Trakt account's lists.
+        // Trakt account's lists; the launch's sync runs once the question
+        // is answered (`ProfileGate`, `TraktManager.syncAtLaunch`).
         TraktManager.shared.followActiveProfile()
         // Reclaim torrent partials + orphaned remux output from previous
         // sessions/crashes.
@@ -109,6 +111,22 @@ enum MacAppLaunch {
         if BoundedStorageDebugHooks.leavesTemporaryFolderAlone { return }
         #endif
         purgeOrphanTorrentDownloads()
+    }
+
+    /// Manage Profiles asks a parent's PIN again once the Mac is left — the
+    /// Apple TV's and the iPhone's rule at their Home Screen: the app hidden
+    /// (⌘H), the screen asleep or locked, the Mac asleep, another user's
+    /// session, or the app back after ten minutes behind other apps. Not
+    /// at every click into another app. A relaunch forgets it anyway.
+    static func relocksParentProfile() {
+        let profiles = ProfileManager.shared
+        profiles.forgetsUnlock(on: [NSApplication.didHideNotification])
+        profiles.forgetsUnlock(on: [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification,
+                                    NSWorkspace.sessionDidResignActiveNotification],
+                               center: NSWorkspace.shared.notificationCenter)
+        profiles.forgetsUnlock(on: [Notification.Name("com.apple.screenIsLocked")], center: DistributedNotificationCenter.default())
+        profiles.forgetsUnlock(afterAway: 10 * 60, away: NSApplication.didResignActiveNotification,
+                               back: NSApplication.didBecomeActiveNotification)
     }
 }
 

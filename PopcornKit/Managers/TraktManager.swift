@@ -561,16 +561,39 @@ open class TraktManager: NetworkManager {
     }
     
     private var profileObserver: NSObjectProtocol?
+    /// The profile in use has had its lists synced in this run (main queue).
+    private var syncedThisRun = false
+    /// `syncAtLaunch` was asked (main queue).
+    private var launchSyncAsked = false
 
     /// Syncs the user data of each profile that becomes active (its own
     /// Trakt account; nothing is asked for a profile without one), for the
     /// app's life. Once is enough: later calls do nothing. The Apple TV app
     /// starts it after « Who's Watching? » has been answered, with its
-    /// launch sync; the iPhone, iPad and Mac apps at launch.
+    /// launch sync; the iPhone, iPad and Mac apps at launch, their launch
+    /// sync once the question is answered (`syncAtLaunch`).
     public func followActiveProfile(center: NotificationCenter = .default) {
         guard profileObserver == nil else { return }
         profileObserver = center.addObserver(forName: .activeProfileDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.syncedThisRun = true
             self?.syncUserData()
+        }
+    }
+
+    /// The launch's sync of the iPhone, iPad and Mac apps (main queue), as
+    /// the Apple TV's: the lists and the playback progress of the profile in
+    /// use, `delay` seconds later — after the first frame, not competing
+    /// with the first catalogue pages. Once a run, and not when a profile
+    /// picked since the launch already synced (`followActiveProfile`).
+    /// Signed out, nothing is asked; Trakt not answering changes nothing
+    /// (every list keeps what it has).
+    public func syncAtLaunch(after delay: TimeInterval = 0.5) {
+        guard !launchSyncAsked else { return }
+        launchSyncAsked = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.syncedThisRun else { return }
+            self.syncedThisRun = true
+            self.syncUserData()
         }
     }
 

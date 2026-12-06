@@ -575,6 +575,39 @@ public final class ProfileManager {
         }
     }
 
+    /// `forgetUnlock` when the app comes back (`back`) after `minimum`
+    /// seconds or more behind other apps (`away`): a Mac app is rarely put
+    /// away, and whoever comes back to it after a long while is not known
+    /// to be the parent either. A short trip to another app keeps it.
+    public func forgetsUnlock(afterAway minimum: TimeInterval, away: Notification.Name, back: Notification.Name,
+                              center: NotificationCenter = .default) {
+        let left = AwaySince()
+        _ = center.addObserver(forName: away, object: nil, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            left.set(self.now())
+        }
+        _ = center.addObserver(forName: back, object: nil, queue: nil) { [weak self] _ in
+            guard let self, let since = left.take() else { return }
+            if self.now().timeIntervalSince(since) >= minimum { self.forgetUnlock() }
+        }
+    }
+
+    /// When the app went behind another, under a lock (notifications may
+    /// come on any thread).
+    private final class AwaySince: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date: Date?
+
+        func set(_ value: Date) {
+            lock.lock(); date = value; lock.unlock()
+        }
+
+        func take() -> Date? {
+            lock.lock(); defer { date = nil; lock.unlock() }
+            return date
+        }
+    }
+
     /// Deletes a profile and every piece of its data. Deleting the active
     /// profile makes the primary one active — not opened: when it has a
     /// PIN, `activeNeedsPick` asks « Who's Watching? » first.

@@ -1898,6 +1898,11 @@ struct ProfileGate<Content: View>: View {
         .onOpenURL { url in
             if question.isAsking, DeepLink(url: url) != nil { question.hold(url) }
         }
+        // The launch's Trakt sync, with the account of the profile watching
+        // (never before « Who's Watching? » is answered), as on the Apple TV.
+        .onChange(of: question.isAsking, initial: true) { _, asking in
+            if !asking { TraktManager.shared.syncAtLaunch() }
+        }
     }
 }
 
