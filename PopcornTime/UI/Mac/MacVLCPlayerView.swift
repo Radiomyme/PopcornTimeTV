@@ -82,7 +82,11 @@ struct MacVLCPlayerView: View {
                 // nothing was released (the head is still there to read).
                 boundedStorage?.isBounded != true || streamer?.lowestAvailableOffset == 0
             }
-            controller.chrome.showsStats = showsStats.wrappedValue
+            // Off at the start: the native player shows its stats for its
+            // first 10 s (a glance at the Atmos verdict), and VLC may take
+            // over before it hid them, or without it ever playing.
+            if showsStats.wrappedValue { showsStats.wrappedValue = false }
+            controller.chrome.showsStats = false
             controller.chrome.toggleStatsAction = { [showsStats] in showsStats.wrappedValue.toggle() }
             controller.play(url, subtitles: subtitles, media: media, startPosition: startPosition,
                             resumePoint: resumePoint, nativeHighWater: nativeHighWater,
@@ -95,8 +99,9 @@ struct MacVLCPlayerView: View {
             controller.refreshStats()
         }
         .onDisappear {
-            controller.chrome.tearDown()
+            // VLC stops before its picture leaves the full-screen window.
             controller.stop()
+            controller.chrome.tearDown()
         }
     }
 }
@@ -559,7 +564,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var decoding: MacVLCDecodeGuard.Decoding = .hardware
     /// The played file's name (the decode guard's key).
     private var fileName = ""
-    /// This start's decoding was confirmed (pictures shown) or ruled out.
+    /// This start's video was known: its decoding settled (`settleDecodingIfDue`).
     private var didSettleDecoding = false
     /// The delays were applied to this input (VLC's are the input's).
     private var didApplyDelays = false
@@ -637,6 +642,9 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         fileName = url.lastPathComponent
         decoding = decodeGuard.decoding(forStartOf: fileName)
         didSettleDecoding = false
+        NotificationCenter.default.removeObserver(self, name: NSApplication.willTerminateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillTerminate(_:)),
+                                               name: NSApplication.willTerminateNotification, object: nil)
         if decoding == .software { print("[MacVLC] '\(fileName)': software decoding (VLC's OpenGL output, see MacVLCDecodeGuard)") }
         // A stream, full and bounded storage alike: the Matroska demuxer
         // this start needs (`BoundedStorageUX.vlcMediaOptions`).
@@ -1006,6 +1014,16 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         }
     }
 
+    /// A video track: its projection is read at once, before its first
+    /// picture if the main queue allows (`settleDecodingIfDue`).
+    nonisolated func mediaPlayerTrackAdded(_ trackId: String, with trackType: VLCMedia.TrackType) {
+        guard trackType == .video else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.timer != nil else { return }
+            self.settleDecodingIfDue()
+        }
+    }
+
     func togglePlay() {
         // A resume on its way: VLC is not paused while it gets there (the
         // press is kept for the arrival, `VLCResumeWait.pausesAtArrival`).
@@ -1223,6 +1241,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         displaySleep.set(active: false)
         // Closed normally: whatever this start did, the app survived it.
         decodeGuard.startEnded()
+        NotificationCenter.default.removeObserver(self, name: NSApplication.willTerminateNotification, object: nil)
         deficitMonitor?.detach(self)
         deficitMonitor = nil
         timer?.invalidate()
@@ -1311,6 +1330,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
 
     func resetSubtitleDelay() {
+        chrome.noteActivity()
         subtitleDelay = 0
         player.currentVideoSubTitleDelay = 0
     }
@@ -1323,6 +1343,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
 
     func resetAudioDelay() {
+        chrome.noteActivity()
         audioDelay = 0
         player.currentAudioPlaybackDelay = 0
     }
@@ -1339,22 +1360,46 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
     // MARK: - Decoding, Now Playing, stats
 
-    /// Hardware decoding showed pictures: the guard lets the file go. A 360°
-    /// video (VLC's OpenGL output) is decoded in software from its next
-    /// start on (`MacVLCDecodeGuard`).
+    /// The selected video track's projection is flat (nil: no video track
+    /// listed yet).
+    private var videoIsRectangular: Bool? {
+        let tracks = player.videoTracks
+        guard let video = (tracks.first(where: { $0.isSelected }) ?? tracks.first)?.video else { return nil }
+        return video.projection == .rectangular
+    }
+
+    /// Once VLC knows the video: a flat one lets the decode guard go (it
+    /// can't reach the OpenGL output), a 360° one is decoded in software
+    /// from its next start on (`MacVLCDecodeGuard`). The full screen
+    /// follows it (`MacVLCVideoMobility`).
     private func settleDecodingIfDue() {
-        guard !didSettleDecoding, decoding == .hardware, !isStopped else { return }
-        let video = player.videoTracks.first(where: { $0.isSelected }) ?? player.videoTracks.first
-        if let projection = video?.video?.projection, projection != .rectangular {
-            didSettleDecoding = true
+        guard !isStopped else { return }
+        let verdict = MacVLCDecodeGuard.verdict(isRectangular: videoIsRectangular,
+                                                hasNoVideo: didReachPlayingWithTracks && player.videoTracks.isEmpty)
+        if let videoView {
+            chrome.setVideoMobility(.of(hasOpenGLOutput: MacVLCOutput.isOpenGL(in: videoView), verdict: verdict))
+        }
+        guard !didSettleDecoding, verdict != .undecided else { return }
+        didSettleDecoding = true
+        switch (verdict, decoding) {
+        case (.flat, .hardware):
+            decodeGuard.startSucceeded()
+        case (.flat, .software):
+            // Sent to software by a start the app did not survive, but flat:
+            // the app died of something else.
+            decodeGuard.forgetSoftware(fileName)
+            print("[MacVLC] '\(fileName)': a flat video — VideoToolbox again from its next start")
+        case (.projected, .hardware):
             decodeGuard.rememberSoftware(fileName)
             print("[MacVLC] '\(fileName)': a 360° video — software decoding from its next start")
-            return
+        case (.projected, .software), (.undecided, _):
+            break
         }
-        let shown = player.media?.statistics.displayedPictures ?? 0
-        guard shown > 0 || player.hasVideoOut else { return }
-        didSettleDecoding = true
-        decodeGuard.startSucceeded()
+    }
+
+    /// The app quits (Cmd-Q, a logout): no crash, whatever this start did.
+    @objc private func appWillTerminate(_ note: Notification) {
+        decodeGuard.startEnded()
     }
 
     /// Now Playing follows what the controls show.

@@ -46,10 +46,14 @@ enum MacVLCTuning {
 /// output, which goes first, shows every hardware frame, 10-bit HDR included;
 /// it only refuses 360° projections, which then go to VLC's OpenGL output —
 /// and that one aborts the app on 10-bit hardware frames. A 360° file is
-/// remembered as soon as VLC reports its projection, and a hardware start the
-/// app did not survive (no picture shown, no close) sends its file to
-/// software decoding from the next start on: the crash, if any, never
-/// happens twice. Keyed by file name; the last `limit` files are kept.
+/// remembered as soon as VLC reports its projection. A hardware start stays
+/// pending until its video is known (a flat picture can't reach the OpenGL
+/// output) or the player closes or the app quits: a pending start found at
+/// the next one is a start the app did not survive, and its file goes to
+/// software decoding — the crash, if any, never happens twice. A file sent
+/// there by that guess and then seen to be flat goes back to hardware (the
+/// app may have died of something else). Keyed by file name; the last
+/// `limit` files are kept.
 struct MacVLCDecodeGuard {
     static let softwareFilesKey = "MacVLC.SoftwareDecodingFiles"
     static let pendingStartKey = "MacVLC.PendingHardwareStart"
@@ -71,6 +75,23 @@ struct MacVLCDecodeGuard {
         defaults.stringArray(forKey: Self.softwareFilesKey) ?? []
     }
 
+    /// What a start's video says about its decoding.
+    enum Verdict: Equatable {
+        /// Not known yet (the demuxer has not registered the video).
+        case undecided
+        /// A flat picture, or no video: the OpenGL output can't take it.
+        case flat
+        /// A 360° projection: VLC's OpenGL output draws it.
+        case projected
+    }
+
+    /// `isRectangular`: the selected video track's projection (nil: no
+    /// video track listed yet); `hasNoVideo`: the input runs without one.
+    static func verdict(isRectangular: Bool?, hasNoVideo: Bool) -> Verdict {
+        if let isRectangular { return isRectangular ? .flat : .projected }
+        return hasNoVideo ? .flat : .undecided
+    }
+
     /// A start of `file`: how VLC decodes it. A hardware start stays
     /// pending until `startSucceeded()` or `startEnded()`.
     func decoding(forStartOf file: String) -> Decoding {
@@ -85,12 +106,13 @@ struct MacVLCDecodeGuard {
         return .hardware
     }
 
-    /// The start showed pictures: hardware decoding works for this file.
+    /// The start's video is flat: hardware decoding is safe for this file.
     func startSucceeded() {
         defaults.removeObject(forKey: Self.pendingStartKey)
     }
 
-    /// The player closed: whatever the start did, the app survived it.
+    /// The player closed or the app quits: whatever the start did, the app
+    /// survived it.
     func startEnded() {
         defaults.removeObject(forKey: Self.pendingStartKey)
     }
@@ -101,6 +123,36 @@ struct MacVLCDecodeGuard {
         files.append(file)
         if files.count > Self.limit { files.removeFirst(files.count - Self.limit) }
         defaults.set(files, forKey: Self.softwareFilesKey)
+    }
+
+    /// `file` is flat after all: hardware decoding from its next start on.
+    func forgetSoftware(_ file: String) {
+        let files = softwareFiles
+        guard files.contains(file) else { return }
+        defaults.set(files.filter { $0 != file }, forKey: Self.softwareFilesKey)
+    }
+}
+
+// MARK: - Full screen
+
+/// Whether VLC's picture may move to the full-screen window and back. VLC's
+/// OpenGL output (360° video only) aborts the app when its view changes
+/// window; its AVSampleBufferDisplayLayer output does not mind. Until the
+/// video is known, a full screen waits.
+enum MacVLCVideoMobility: Equatable {
+    case movable
+    /// Not known yet: a full screen asked now waits.
+    case pending
+    /// VLC's OpenGL output draws (or will): the picture stays where it is.
+    case fixed
+
+    static func of(hasOpenGLOutput: Bool, verdict: MacVLCDecodeGuard.Verdict) -> Self {
+        if hasOpenGLOutput { return .fixed }
+        switch verdict {
+        case .flat: return .movable
+        case .projected: return .fixed
+        case .undecided: return .pending
+        }
     }
 }
 
@@ -147,13 +199,25 @@ struct MacVLCControlsIdle {
         lastActivity = now
     }
 
-    func shouldHide(now: TimeInterval, isPlaying: Bool, isPointerOnControls: Bool, isInteracting: Bool) -> Bool {
-        isPlaying && !isPointerOnControls && !isInteracting && now - lastActivity >= Self.delay
-    }
-
     /// How long until the controls may hide (0: now).
     func remaining(now: TimeInterval) -> TimeInterval {
         max(0, Self.delay - (now - lastActivity))
+    }
+
+    enum Next: Equatable {
+        case hide
+        /// Recent activity: look again then.
+        case wait(TimeInterval)
+        /// Paused, the pointer on the controls, a drag or a resume: no timer
+        /// (the change that ends it is an activity, which starts one).
+        case stay
+    }
+
+    /// What the hide timer does when it fires.
+    func next(now: TimeInterval, isPlaying: Bool, isPointerOnControls: Bool, isInteracting: Bool) -> Next {
+        guard isPlaying, !isPointerOnControls, !isInteracting else { return .stay }
+        let left = remaining(now: now)
+        return left > 0 ? .wait(left) : .hide
     }
 }
 

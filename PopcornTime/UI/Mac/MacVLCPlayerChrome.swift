@@ -30,11 +30,19 @@ final class MacVLCChrome: ObservableObject {
     private var isInteracting = false
     private var idle = MacVLCControlsIdle(now: MacVLCChrome.clock)
     private var hideTimer: Timer?
+    /// The player closed: no timer any more.
+    private var isTornDown = false
+    /// Whether VLC's picture may change window, from the controller's
+    /// refreshes (`MacVLCVideoMobility`).
+    private(set) var videoMobility: MacVLCVideoMobility = .pending
 
     /// The host view's full-screen toggle (`MacVLCHostView`).
     var toggleFullScreenAction: (() -> Void)?
     /// The host view leaves full screen at once (the player closes).
     var tearDownAction: (() -> Void)?
+    /// The host view: `videoMobility` changed (a full screen may be waiting
+    /// for it).
+    var videoMobilityChanged: (() -> Void)?
     /// The sheet's stats switch (« n »), shared with the native player.
     var toggleStatsAction: (() -> Void)?
     /// The pointer is over the picture, in the active app (the host view's):
@@ -86,17 +94,26 @@ final class MacVLCChrome: ObservableObject {
         toggleFullScreenAction?()
     }
 
+    func setVideoMobility(_ mobility: MacVLCVideoMobility) {
+        guard mobility != videoMobility else { return }
+        videoMobility = mobility
+        videoMobilityChanged?()
+    }
+
     func toggleStats() {
         if let toggleStatsAction { toggleStatsAction() } else { showsStats.toggle() }
     }
 
-    /// The player closes: no timer, full screen left.
+    /// The player closes: full screen left, no timer.
     func tearDown() {
-        hideTimer?.invalidate()
-        hideTimer = nil
+        // First: leaving full screen notes an activity (a new timer).
         tearDownAction?()
         tearDownAction = nil
+        isTornDown = true
+        hideTimer?.invalidate()
+        hideTimer = nil
         toggleFullScreenAction = nil
+        videoMobilityChanged = nil
         isPointerOverPlayer = nil
     }
 
@@ -106,7 +123,7 @@ final class MacVLCChrome: ObservableObject {
     private func scheduleHide() {
         hideTimer?.invalidate()
         hideTimer = nil
-        guard isPlaying, controlsVisible else { return }
+        guard isPlaying, controlsVisible, !isTornDown else { return }
         let timer = Timer(timeInterval: max(0.1, idle.remaining(now: Self.clock)), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.hideIfIdle() }
         }
@@ -117,15 +134,19 @@ final class MacVLCChrome: ObservableObject {
 
     private func hideIfIdle() {
         hideTimer = nil
-        let now = Self.clock
-        guard idle.shouldHide(now: now, isPlaying: isPlaying, isPointerOnControls: isPointerOnControls,
-                              isInteracting: isInteracting) else {
-            scheduleHide()
+        switch idle.next(now: Self.clock, isPlaying: isPlaying, isPointerOnControls: isPointerOnControls,
+                         isInteracting: isInteracting) {
+        case .stay:
+            // No polling: the pause's end, the pointer leaving the controls
+            // or the drag's end is an activity, which schedules again.
             return
+        case .wait:
+            scheduleHide()
+        case .hide:
+            controlsVisible = false
+            // The pointer goes with the controls, back at its next move.
+            if isPointerOverPlayer?() == true { NSCursor.setHiddenUntilMouseMoves(true) }
         }
-        controlsVisible = false
-        // The pointer goes with the controls, back at its next move.
-        if isPointerOverPlayer?() == true { NSCursor.setHiddenUntilMouseMoves(true) }
     }
 }
 
@@ -187,9 +208,12 @@ final class MacVLCHostView: NSView, NSWindowDelegate {
     let videoView: MacVLCVideoView
     private weak var chrome: MacVLCChrome?
     private var fullScreenWindow: NSWindow?
-    /// A full screen asked before the view was in a window, or while the
-    /// native player's full screen is still on its way out.
+    /// A full screen asked before it could go: the view not in a window
+    /// yet, the native player's full screen still on its way out, or VLC's
+    /// video not known yet (`MacVLCVideoMobility`).
     private var pendingFullScreen = false
+    /// The pending full screen is the user's (a refusal beeps).
+    private var pendingIsUsers = false
 
     @MainActor
     init(videoView: MacVLCVideoView, overlay: AnyView, chrome: MacVLCChrome) {
@@ -218,6 +242,7 @@ final class MacVLCHostView: NSView, NSWindowDelegate {
         chrome.toggleFullScreenAction = { [weak self] in self?.toggleFullScreen() }
         chrome.tearDownAction = { [weak self] in self?.leaveFullScreenNow() }
         chrome.isPointerOverPlayer = { [weak self] in self?.isPointerOverContainer ?? false }
+        chrome.videoMobilityChanged = { [weak self] in self?.enterPendingFullScreen(attempts: 20) }
     }
 
     private var isPointerOverContainer: Bool {
@@ -233,17 +258,50 @@ final class MacVLCHostView: NSView, NSWindowDelegate {
         super.viewDidMoveToWindow()
         guard window != nil, let chrome, chrome.startsInFullScreen else { return }
         chrome.startsInFullScreen = false
-        pendingFullScreen = true
-        // The native player's full-screen window leaves first (two Spaces
-        // transitions at once would fight); at most 2 s.
-        enterFullScreenWhenClear(attempts: 20)
+        requestFullScreen(byUser: false)
     }
 
-    private func enterFullScreenWhenClear(attempts: Int) {
-        guard pendingFullScreen, window != nil else { return }
+    func toggleFullScreen() {
+        if let fullScreenWindow {
+            // VLC's OpenGL output must not change window (see `enterFullScreen`).
+            guard !MacVLCOutput.isOpenGL(in: videoView) else {
+                refuseFullScreen(byUser: true)
+                return
+            }
+            fullScreenWindow.toggleFullScreen(nil)
+        } else if pendingFullScreen {
+            // A second press while it waits: never mind.
+            pendingFullScreen = false
+        } else {
+            requestFullScreen(byUser: true)
+        }
+    }
+
+    private func requestFullScreen(byUser: Bool) {
+        pendingFullScreen = true
+        pendingIsUsers = byUser
+        enterPendingFullScreen(attempts: 20)
+    }
+
+    /// The pending full screen, once nothing stands in its way.
+    private func enterPendingFullScreen(attempts: Int) {
+        guard pendingFullScreen, window != nil, let chrome else { return }
+        switch chrome.videoMobility {
+        case .pending:
+            // VLC's video not known yet: `videoMobilityChanged` comes back.
+            return
+        case .fixed:
+            pendingFullScreen = false
+            refuseFullScreen(byUser: pendingIsUsers)
+            return
+        case .movable:
+            break
+        }
+        // The native player's full-screen window leaves first (two Spaces
+        // transitions at once would fight); at most 2 s.
         if attempts > 0, MacVLCFullScreen.nativeFullScreenWindow() != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                self?.enterFullScreenWhenClear(attempts: attempts - 1)
+                self?.enterPendingFullScreen(attempts: attempts - 1)
             }
             return
         }
@@ -251,23 +309,20 @@ final class MacVLCHostView: NSView, NSWindowDelegate {
         enterFullScreen()
     }
 
-    func toggleFullScreen() {
-        if let fullScreenWindow {
-            fullScreenWindow.toggleFullScreen(nil)
-        } else {
-            enterFullScreen()
-        }
+    private func refuseFullScreen(byUser: Bool) {
+        print("[MacVLC] full screen unavailable: VLC draws with its OpenGL output (360° video)")
+        if byUser { NSSound.beep() }
     }
 
     /// The container into a window of its own, which goes full screen from
     /// where the picture is in the sheet.
     private func enterFullScreen() {
         guard fullScreenWindow == nil, let sheetWindow = window else { return }
-        // VLC's OpenGL output (360° video only) must never leave its window
-        // while it draws: it aborts the app (see `MacVLCController.library`).
+        // VLC's OpenGL output (360° video only) must never change window:
+        // it aborts the app (see `MacVLCController.library`). Checked here
+        // again: the mobility is a refresh old.
         guard !MacVLCOutput.isOpenGL(in: videoView) else {
-            print("[MacVLC] full screen unavailable: VLC draws with its OpenGL output")
-            NSSound.beep()
+            refuseFullScreen(byUser: pendingIsUsers)
             return
         }
         let frame = sheetWindow.convertToScreen(convert(bounds, to: nil))

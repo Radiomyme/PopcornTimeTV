@@ -41,11 +41,11 @@ final class MacVLCPlaybackRulesTests: CheckedTestCase {
 
     // MARK: - Decode guard
 
-    func testHardwareByDefaultAndAStartThatShowsPicturesIsForgotten() {
+    func testHardwareByDefaultAndAFlatStartIsForgotten() {
         let guardian = MacVLCDecodeGuard(defaults: freshDefaults())
         check(guardian.decoding(forStartOf: "Film.mkv") == .hardware, "a file: VideoToolbox")
         guardian.startSucceeded()
-        check(guardian.decoding(forStartOf: "Film.mkv") == .hardware, "pictures shown: VideoToolbox again")
+        check(guardian.decoding(forStartOf: "Film.mkv") == .hardware, "a flat video: VideoToolbox again")
         guardian.startEnded()
         check(guardian.softwareFiles.isEmpty, "nothing remembered")
     }
@@ -67,9 +67,30 @@ final class MacVLCPlaybackRulesTests: CheckedTestCase {
         let defaults = freshDefaults()
         let guardian = MacVLCDecodeGuard(defaults: defaults)
         _ = guardian.decoding(forStartOf: "Slow.mkv")
-        guardian.startEnded() // closed while it loaded
+        guardian.startEnded() // closed while it loaded, or the app quit (Cmd-Q)
         check(MacVLCDecodeGuard(defaults: defaults).decoding(forStartOf: "Slow.mkv") == .hardware,
               "closed before its first picture: VideoToolbox next time")
+    }
+
+    func testTheVideoDecidesWhenItIsKnown() {
+        check(MacVLCDecodeGuard.verdict(isRectangular: nil, hasNoVideo: false) == .undecided, "no video track yet: undecided")
+        check(MacVLCDecodeGuard.verdict(isRectangular: true, hasNoVideo: false) == .flat, "a flat picture")
+        check(MacVLCDecodeGuard.verdict(isRectangular: false, hasNoVideo: false) == .projected, "a 360° picture")
+        check(MacVLCDecodeGuard.verdict(isRectangular: nil, hasNoVideo: true) == .flat, "no video at all: nothing for OpenGL")
+    }
+
+    func testAFlatFileSentToSoftwareByAnotherCrashGoesBack() {
+        let defaults = freshDefaults()
+        let guardian = MacVLCDecodeGuard(defaults: defaults)
+        _ = guardian.decoding(forStartOf: "Film.mkv")
+        // The app dies before VLC knew the video (a torrent waiting for data).
+        let next = MacVLCDecodeGuard(defaults: defaults)
+        check(next.decoding(forStartOf: "Film.mkv") == .software, "the guess: software once")
+        next.forgetSoftware("Film.mkv") // VLC then reported a flat picture
+        next.startEnded()
+        check(next.decoding(forStartOf: "Film.mkv") == .hardware, "flat: VideoToolbox again")
+        next.forgetSoftware("Unknown.mkv")
+        check(next.softwareFiles.isEmpty, "forgetting a file never listed changes nothing")
     }
 
     func testA360VideoIsRememberedAndTheListIsBounded() {
@@ -100,15 +121,27 @@ final class MacVLCPlaybackRulesTests: CheckedTestCase {
 
     func testControlsHideThreeSecondsAfterTheLastMoveOnlyWhilePlaying() {
         var idle = MacVLCControlsIdle(now: 100)
-        check(!idle.shouldHide(now: 102.9, isPlaying: true, isPointerOnControls: false, isInteracting: false), "2.9 s: still up")
-        check(idle.shouldHide(now: 103, isPlaying: true, isPointerOnControls: false, isInteracting: false), "3 s: they go")
-        check(!idle.shouldHide(now: 200, isPlaying: false, isPointerOnControls: false, isInteracting: false), "paused: never")
-        check(!idle.shouldHide(now: 200, isPlaying: true, isPointerOnControls: true, isInteracting: false), "pointer on them: never")
-        check(!idle.shouldHide(now: 200, isPlaying: true, isPointerOnControls: false, isInteracting: true), "dragging: never")
+        func next(_ now: TimeInterval, playing: Bool = true, onControls: Bool = false, interacting: Bool = false)
+            -> MacVLCControlsIdle.Next {
+            idle.next(now: now, isPlaying: playing, isPointerOnControls: onControls, isInteracting: interacting)
+        }
+        check(next(102) == .wait(1), "2 s: still up, a look again in 1 s", "\(next(102))")
+        check(next(103) == .hide, "3 s: they go")
+        check(next(200, playing: false) == .stay, "paused: never, and no timer")
+        check(next(200, onControls: true) == .stay, "pointer on them: never, and no polling")
+        check(next(200, interacting: true) == .stay, "dragging or resuming: never, and no polling")
         idle.noteActivity(now: 102)
-        check(!idle.shouldHide(now: 104, isPlaying: true, isPointerOnControls: false, isInteracting: false), "a move restarts the wait")
-        check(idle.remaining(now: 104) == 1, "1 s left", "\(idle.remaining(now: 104))")
+        check(next(104) == .wait(1), "a move restarts the wait", "\(next(104))")
         check(idle.remaining(now: 110) == 0, "none left")
+    }
+
+    // MARK: - Full screen
+
+    func testThePictureMovesToFullScreenOnlyOnceItIsKnownFlat() {
+        check(MacVLCVideoMobility.of(hasOpenGLOutput: false, verdict: .undecided) == .pending, "unknown video: the full screen waits")
+        check(MacVLCVideoMobility.of(hasOpenGLOutput: false, verdict: .flat) == .movable, "a flat picture: it goes")
+        check(MacVLCVideoMobility.of(hasOpenGLOutput: false, verdict: .projected) == .fixed, "360°: OpenGL, it stays")
+        check(MacVLCVideoMobility.of(hasOpenGLOutput: true, verdict: .flat) == .fixed, "OpenGL drawing: it stays, whatever was said")
     }
 
     // MARK: - Now Playing
