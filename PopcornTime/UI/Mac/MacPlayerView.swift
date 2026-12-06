@@ -62,7 +62,7 @@ struct MacPlayerView: View {
                                      current = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
                                                                   sources: active.knownSources, startFraction: fraction)
                                  },
-                                 escapeIsTaken: upNext.card != nil || upNext.choosing != nil,
+                                 upNext: upNext,
                                  onStarted: { controller in
                                      upNext.begin(active, controller: controller, host: upNextHost())
                                  })
@@ -70,20 +70,8 @@ struct MacPlayerView: View {
                     .id(active.id)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            // Above AVKit's floating controls, clear of them.
-            if let card = upNext.card, upNext.choosing == nil, upNext.fallback == nil, choosing == nil {
-                UpNextCardView(card: card,
-                               playNow: { upNext.session?.accept() },
-                               cancel: { upNext.session?.cancel() },
-                               chooseVersion: { upNext.session?.chooseVersion() })
-                    .padding(.trailing, 24)
-                    .padding(.bottom, 96)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .overlay { upNextChooser }
-        .animation(.easeInOut(duration: 0.25), value: upNext.card?.kind)
+        // (The next episode's card and « Choose Version » are the
+        // session's: `MacPlayerChrome`, in the sheet or over a full-screen video.)
         // The sheet closes: nothing starts.
         .onDisappear { upNext.playerClosed() }
         #if DEBUG
@@ -109,9 +97,15 @@ struct MacPlayerView: View {
                 choosing = nil
                 let next = MacUpNext.playback(of: plan.episode, torrent: torrent, sources: plan.sources,
                                               subtitles: plan.subtitles)
-                controller.stopForNextEpisode {
-                    unanswered = []
-                    current = next
+                // A series watched in AVKit's full screen: its view leaves it
+                // the way its button does (not torn down inside it), and the
+                // next episode's view goes back to it once it is shown.
+                upNext.reentersFullScreen = controller.isVideoFullScreen
+                controller.leaveVideoFullScreen {
+                    controller.stopForNextEpisode {
+                        unanswered = []
+                        current = next
+                    }
                 }
                 return true
             },
@@ -123,31 +117,16 @@ struct MacPlayerView: View {
                         current = next
                     }
                 }
-                if let controller = upNext.controller { controller.stopForNextEpisode(then: lookUp) } else { lookUp() }
+                if let controller = upNext.controller {
+                    controller.leaveVideoFullScreen { controller.stopForNextEpisode(then: lookUp) }
+                } else {
+                    lookUp()
+                }
             },
             chooseVersion: { plan in upNext.choosing = plan },
-            closePlayer: { dismiss() })
-    }
-
-    /// « Choose Version »: the next episode's releases over the video, which
-    /// plays on behind.
-    @ViewBuilder private var upNextChooser: some View {
-        if let plan = upNext.choosing {
-            ZStack {
-                Color.black.opacity(0.55)
-                MacQualityPickerSheet(title: MacUpNext.title(of: plan.episode), torrents: MacUpNext.chooserList(plan)) { torrent in
-                    upNext.choosing = nil
-                    if let torrent {
-                        upNext.session?.chose(torrent)
-                    } else {
-                        upNext.session?.choiceCancelled()
-                    }
-                }
-                .frame(width: 560, height: 480)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .environment(\.colorScheme, .dark)
-            }
-        }
+            closePlayer: {
+                if let controller = upNext.controller { controller.leaveVideoFullScreen { dismiss() } } else { dismiss() }
+            })
     }
 
     /// Today's flow for the next episode, the player stopped: its sources
@@ -239,6 +218,9 @@ final class MacUpNext: ObservableObject {
     private(set) var session: UpNextSession?
     /// The stream playing now (the sheet's current `MacPlayerSession`).
     private(set) weak var controller: MacPlayerController?
+    /// The episode that ended played in AVKit's full screen: the next one's
+    /// view enters it too, once (`MacVideoFullScreen.entersWhenShown`).
+    var reentersFullScreen = false
     private var cardSubscription: AnyCancellable?
 
     /// A stream of the sheet started: an episode gets its session (nil — the
@@ -398,9 +380,9 @@ private struct MacPlayerSession: View {
     let onChooseAnotherSource: (Torrent) -> Void
     /// Plays a lighter release from a position (0…1) instead of this stream.
     let onSwitch: (Torrent, Float) -> Void
-    /// The next episode's card (or its chooser) is up: Escape is its
-    /// « Cancel », not the player's close.
-    var escapeIsTaken = false
+    /// The sheet's episode chaining: the next episode's card and its
+    /// « Choose Version » list, drawn with the player's other buttons.
+    @ObservedObject var upNext: MacUpNext
     /// The stream started (episode chaining: `MacUpNext.begin`).
     var onStarted: (MacPlayerController) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
@@ -428,9 +410,17 @@ private struct MacPlayerSession: View {
                 // Subtitles and the waiting card are drawn in the video's
                 // own layer: they follow the video into AVKit's full screen
                 // (a SwiftUI overlay here stays in the sheet, behind it).
+                // The buttons follow it there in a panel of their own
+                // (`MacVideoChromePanel`).
                 MacAVPlayerRepresentable(player: player, onPictureInPictureChanged: { active in
                     controller.pictureInPictureChanged(active)
-                }, overlay: AnyView(MacPlayerVideoOverlay(controller: controller)))
+                }, overlay: AnyView(MacPlayerVideoOverlay(controller: controller)),
+                   fullScreenChrome: { [controller, upNext] pointer in
+                       AnyView(MacPlayerChrome(controller: controller, upNext: upNext, pointer: pointer,
+                                               close: { controller.leaveVideoFullScreen { dismiss() } }))
+                   },
+                   onVideoFullScreenChanged: { [controller] elsewhere in controller.videoFullScreenChanged(elsewhere) },
+                   fullScreen: controller.videoFullScreen)
                     // Never laid out at zero size (sheet appearing, VLC swap):
                     // AVKit's content view would get width / height == 0
                     // constraints it can't satisfy.
@@ -440,61 +430,29 @@ private struct MacPlayerSession: View {
                 loadingView
             }
 
-            if controller.showStats && controller.vlcURL == nil {
-                Text(controller.statsText)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .padding(8)
-                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                    .padding(16)
+            // The player's buttons, in the sheet — unless the video is in
+            // AVKit's full screen, where its panel draws them (never both).
+            if !controller.isVideoFullScreen {
+                MacPlayerChrome(controller: controller, upNext: upNext, close: closePlayer)
             }
-
-            // The download can't keep up with this release: a lighter one
-            // at the same position, or carry on (native and VLC alike).
-            if let monitor = controller.deficitMonitor {
-                BandwidthDeficitBanner(monitor: monitor)
-            }
-
-            // Subtitle menu (direct path) + close; Escape closes too.
-            HStack(spacing: 10) {
-                Spacer()
-                if controller.vlcURL == nil, let cues = controller.cueController {
-                    SubtitleMenuButton(controller: cues)
-                }
-                Button {
-                    dismiss()
-                } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
-                    .buttonStyle(.plain)
-                    // Escape closes the next episode's card first, then the player.
-                    .keyboardShortcut(escapeIsTaken ? nil : KeyboardShortcut(.escape, modifiers: []))
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .trailing)
 
             // Hidden toggle bound to "n" — same shortcut as iOS/tvOS.
             Button("") { controller.showStats.toggle() }
                 .keyboardShortcut("n", modifiers: [])
                 .opacity(0)
         }
-        // « Skip Intro / Recap / Credits » (the file's chapters), native and
-        // VLC alike: above AVKit's floating controls, where the « next
-        // episode » card comes (never at the same time).
-        .overlay(alignment: .bottomTrailing) {
-            if let watch = controller.skipWatch {
-                SkipMarkerButton(watch: watch)
-                    .padding(.trailing, 24)
-                    .padding(.bottom, 96)
-            }
-        }
-        // Bounded storage: a rewind stopped at the earliest point still on disk.
-        .boundedStorageToast(controller.boundedToast)
         .background(Color.black)
         .onAppear {
             // The decoded posters and backdrops are not needed while a film
             // plays: their memory goes (the disk cache keeps them).
             ArtworkPipeline.shared.purgeMemory()
             controller.onSwitch = onSwitch
-            controller.start(playback)
+            // A series watched in full screen: this episode's video goes back to it.
+            if upNext.reentersFullScreen {
+                upNext.reentersFullScreen = false
+                controller.videoFullScreen.entersWhenShown = true
+            }
+            controller.start(playback, sheet: ObjectIdentifier(upNext))
             onStarted(controller)
         }
         .onDisappear {
@@ -503,6 +461,11 @@ private struct MacPlayerSession: View {
         }
         .onChange(of: controlActiveState, initial: true) { _, state in
             MacPlaybackCommandCenter.shared.setKeyboard(state == .key, session: controller)
+        }
+        // Another window started a stream (one at a time): this one was
+        // saved and stopped — its sheet goes.
+        .onChange(of: controller.closedByAnotherStream) { _, closed in
+            if closed { closePlayer() }
         }
         #if DEBUG
         .onChange(of: controller.deficitOfferID) { _, id in
@@ -517,11 +480,35 @@ private struct MacPlayerSession: View {
         #endif
     }
 
-    /// Until the stream is ready: what the torrent is doing (from the first
-    /// second: looking for peers, getting the torrent's details, buffering),
-    /// and when the source does not answer, another source or more time.
+    /// The close button, Escape, another window's stream: a video in AVKit's
+    /// full screen leaves it first (the way its own button does), then the
+    /// sheet closes.
+    private func closePlayer() {
+        controller.leaveVideoFullScreen { dismiss() }
+    }
+
+    /// Until the stream is ready: the title over its dimmed backdrop, as on
+    /// the Apple TV, and what the torrent is doing (from the first second:
+    /// looking for peers, getting the torrent's details, buffering), and
+    /// when the source does not answer, another source or more time.
     private var loadingView: some View {
-        VStack(spacing: 14) {
+        let names = MacNowPlaying.names(of: playback.media, fallback: playback.title)
+        let backdrops = MacNowPlaying.backdropURLs(of: playback.media)
+        return VStack(spacing: 14) {
+            // An episode: its show, then « S1 · E3 — Title »; a movie: its title.
+            VStack(spacing: 4) {
+                Text(verbatim: names.artist ?? names.title)
+                    .font(.title2.weight(.semibold))
+                if names.artist != nil {
+                    Text(verbatim: names.title)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 640)
+            .padding(.bottom, 6)
             if let question = controller.resumeQuestion {
                 resumeQuestionView(question)
             } else if controller.loadingPhase.isBuffering {
@@ -578,7 +565,22 @@ private struct MacPlayerSession: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
+        .background {
+            // The title's backdrop, blurred and dimmed under the text (the
+            // artwork pipeline: its disk store, its fallbacks).
+            ZStack {
+                Color.black
+                GlassRemoteImage(url: backdrops.first, alternates: Array(backdrops.dropFirst()), maxPixelSize: 960) {
+                    Color.clear
+                }
+                .blur(radius: 24, opaque: true)
+                .opacity(0.45)
+                LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 
     /// A saved position on an MKV still downloading (`MacResumeQuestion`):
@@ -603,6 +605,162 @@ private struct MacPlayerSession: View {
             }
             .padding(.top, 6)
         }
+    }
+}
+
+/// What the player shows over the video that the user reads or clicks: the
+/// stats, the lighter-version offer, the subtitle menu and the close
+/// button, « Skip Intro / Recap / Credits », the next episode's card and
+/// its « Choose Version » list, and bounded storage's message — native and
+/// VLC alike. In the sheet; or, while the native video is in AVKit's full
+/// screen, in the panel laid over it there (`MacVideoChromePanel`, with
+/// `pointer`): the same look, the same buttons, never both at once.
+private struct MacPlayerChrome: View {
+    @ObservedObject var controller: MacPlayerController
+    @ObservedObject var upNext: MacUpNext
+    /// Full screen: the pointer's activity, which shows and hides the top
+    /// buttons as AVKit's own controls; nil in the sheet (always shown).
+    var pointer: MacPointerActivity? = nil
+    let close: () -> Void
+
+    private var isFullScreen: Bool { pointer != nil }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if controller.showStats && controller.vlcURL == nil {
+                Text(controller.statsText)
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(8)
+                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(16)
+                    .allowsHitTesting(false)
+            }
+
+            // The download can't keep up with this release: a lighter one
+            // at the same position, or carry on (native and VLC alike).
+            if let monitor = controller.deficitMonitor {
+                BandwidthDeficitBanner(monitor: monitor)
+            }
+
+            if let pointer {
+                MacPointerFollowing(pointer: pointer) { topButtons }
+            } else {
+                topButtons
+            }
+        }
+        // « Skip Intro / Recap / Credits » (the file's chapters), native and
+        // VLC alike, and the next episode's card: above AVKit's floating
+        // controls, clear of them (never both at once).
+        .overlay(alignment: .bottomTrailing) {
+            ZStack(alignment: .bottomTrailing) {
+                if let watch = controller.skipWatch {
+                    SkipMarkerButton(watch: watch)
+                }
+                if let card = upNext.card, upNext.choosing == nil {
+                    UpNextCardView(card: card,
+                                   playNow: { upNext.session?.accept() },
+                                   cancel: { upNext.session?.cancel() },
+                                   chooseVersion: { upNext.session?.chooseVersion() })
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .padding(.trailing, 24)
+            .padding(.bottom, 96)
+        }
+        .overlay { upNextChooser }
+        // Bounded storage: a rewind stopped at the earliest point still on disk.
+        .boundedStorageToast(controller.boundedToast)
+        .animation(.easeInOut(duration: 0.25), value: upNext.card?.kind)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Subtitle menu (direct path) + close. In the sheet, Escape closes too
+    /// — the next episode's card first, then the player (full screen:
+    /// Escape is AVKit's, which leaves it).
+    private var topButtons: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            if controller.vlcURL == nil, let cues = controller.cueController {
+                SubtitleMenuButton(controller: cues)
+            }
+            Button(action: close) {
+                Image(systemName: "xmark.circle.fill").font(.title2)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(isFullScreen || upNext.card != nil || upNext.choosing != nil
+                              ? nil : KeyboardShortcut(.escape, modifiers: []))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// « Choose Version »: the next episode's releases over the video, which
+    /// plays on behind.
+    @ViewBuilder private var upNextChooser: some View {
+        if let plan = upNext.choosing {
+            ZStack {
+                Color.black.opacity(0.55)
+                MacQualityPickerSheet(title: MacUpNext.title(of: plan.episode), torrents: MacUpNext.chooserList(plan)) { torrent in
+                    upNext.choosing = nil
+                    if let torrent {
+                        upNext.session?.chose(torrent)
+                    } else {
+                        upNext.session?.choiceCancelled()
+                    }
+                }
+                .frame(width: 560, height: 480)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .environment(\.colorScheme, .dark)
+            }
+        }
+    }
+}
+
+/// Full screen: `content` shows while the pointer moves, and fades out a few
+/// seconds after it stops (`PointerIdleWatch`) — fully clear then, so the
+/// panel lets the clicks through to AVKit there too.
+private struct MacPointerFollowing<Content: View>: View {
+    @ObservedObject var pointer: MacPointerActivity
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .opacity(pointer.isActive ? 1 : 0)
+            .allowsHitTesting(pointer.isActive)
+            .animation(.easeInOut(duration: 0.2), value: pointer.isActive)
+    }
+}
+
+/// Whether the pointer moved lately, over a full-screen video: sampled four
+/// times a second while the panel is up (AVKit's window gets the pointer's
+/// moves, not the panel). Off while the panel is hidden.
+@MainActor
+final class MacPointerActivity: ObservableObject {
+    @Published private(set) var isActive = true
+    private var watch = PointerIdleWatch()
+    private var timer: Timer?
+
+    func start() {
+        guard timer == nil else { return }
+        watch = PointerIdleWatch()
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sample() }
+        }
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        sample()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func sample() {
+        let active = watch.note(NSEvent.mouseLocation, now: ProcessInfo.processInfo.systemUptime)
+        if active != isActive { isActive = active }
     }
 }
 
@@ -861,8 +1019,36 @@ final class MacPlayerController: ObservableObject {
     /// « Keep waiting » was chosen: the usual rules only.
     private var patienceWaived = false
     private var forgotRelease = false
+    /// The sheet this stream plays in (its `MacUpNext`): a stream of the
+    /// same sheet (a lighter release, the next episode) is not « another
+    /// window ».
+    private var sheet: ObjectIdentifier?
+    /// The title as the page named it (Now Playing's fallback).
+    private var playbackTitle = ""
+    /// Another window started a stream: this one was saved and stopped
+    /// (one stream at a time, as on the Apple TV); its sheet closes.
+    @Published private(set) var closedByAnotherStream = false
+    /// The native video is in AVKit's full screen (its own window): the
+    /// sheet's buttons are drawn over it there (`MacVideoChromePanel`).
+    @Published private(set) var isVideoFullScreen = false
+    /// AVKit's full screen of the native player's view: left before the
+    /// sheet closes or the next episode starts, entered again for it.
+    let videoFullScreen = MacVideoFullScreen()
 
-    func start(_ playback: MacPendingPlayback) {
+    /// - Parameter sheet: the sheet that plays it (`MacPlayerView`'s
+    ///   `MacUpNext`): one stream at a time — another window's goes first.
+    func start(_ playback: MacPendingPlayback, sheet: ObjectIdentifier? = nil) {
+        self.sheet = sheet
+        // One stream at a time on the Mac, as on the Apple TV and the iPhone
+        // (`PTTorrentStreamer.startNew`): a player still streaming in
+        // another window saves its position and closes. Two streams split
+        // the bandwidth and the disk, and the playback helpers (Skip Intro,
+        // the next episode, the checkpoint, Now Playing) follow one player.
+        // A stream of this sheet that is ending (a lighter release, the
+        // next episode) is left to the sheet.
+        for other in Self.liveControllers.allObjects where other !== self && !other.stopped && other.sheet != sheet {
+            other.closeForAnotherStream()
+        }
         #if DEBUG
         // BoundedStorageDebugHooks' scripted seeks and pauses.
         debugObservers = [
@@ -908,8 +1094,15 @@ final class MacPlayerController: ObservableObject {
             purgeOrphanTorrentDownloads()
         }
         Self.liveControllers.add(self)
+        // From the first second of loading until the player closes: no App
+        // Nap (a stream buffering behind another app's window), no idle
+        // sleep while it loads or plays; the Mac's sleep and the app's quit
+        // save the position and stop the stream (`MacPlaybackLifecycle`).
+        MacPlaybackLifecycle.shared.join(self, willSleep: { [weak self] in self?.systemWillSleep() },
+                                         willTerminate: { [weak self] in self?.appWillTerminate() })
 
         media = playback.media
+        playbackTitle = playback.title
         // « Vos langues »: the title's type decides its languages (read by startRemux).
         if let media { PlaybackLanguagePreferences.beginTitle(media) }
         resumePoint = MacPlaybackProgress.resumePoint(for: playback.media)
@@ -1058,12 +1251,19 @@ final class MacPlayerController: ObservableObject {
         }, selectFileToStream: streamer.measuringSelection(PTTorrentStreamer.fileSelection(for: magnet, media: playback.media,
                                                                                       torrent: playback.torrent, log: "[Player]")))
 
-        statsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+        // In the common modes: the tick (the stall rules, the remux's
+        // positions, the checkpoint, the next episode's countdown) goes on
+        // while a menu is open or the window is resized. A little tolerance
+        // lets macOS group its wake-ups with others.
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.refreshStats()
                 self?.refreshResumingText()
             }
         }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        statsTimer = timer
     }
 
     // MARK: - Loading
@@ -1354,6 +1554,10 @@ final class MacPlayerController: ObservableObject {
                       toleranceAfter: .zero, completionHandler: nil)
         }
         let player = AVPlayer(playerItem: item)
+        // macOS: NO by default, and AVPlayerView takes no assertion of its
+        // own — the display would dim and sleep in the middle of a film.
+        // While the video plays only: paused, the display may sleep.
+        player.preventsDisplaySleepDuringVideoPlayback = true
         player.appliesMediaSelectionCriteriaAutomatically = true
         PlaybackLanguagePreferences.applyPreferredMediaSelection(to: item)
         installFailureObserver(on: item)
@@ -1369,6 +1573,7 @@ final class MacPlayerController: ObservableObject {
         self.player = player
         observePlayer(player)
         registerPlaybackCommands()
+        beginNowPlaying()
         if startFraction > 0 {
             seekToStartFraction(item: item, player: player)
         } else {
@@ -1798,6 +2003,7 @@ final class MacPlayerController: ObservableObject {
                 self.reportPlaybackPositions()
                 self.noteHeldSeek(isJump: true)
                 self.scheduleBoundedRewindCheck()
+                self.publishNowPlaying()
             }
         })
         // Episode chaining: the file's end (the after-play card when its
@@ -1865,12 +2071,23 @@ final class MacPlayerController: ObservableObject {
     /// A rate change of the player: the user's play / pause intent
     /// (`PlaybackIntentWatch`). Only on a healthy item (`isItemHealthy`); the
     /// user's play / pause on a dead item while a recovery waits reaches the
-    /// intent through the recovery (`onUserPlaybackChanged`). (No
-    /// checkpoint: the Mac saves the progress when the player closes.)
+    /// intent through the recovery (`onUserPlaybackChanged`). The user's
+    /// pause saves the position (once per pause, as on the Apple TV): a quit,
+    /// a crash or a restart while it is paused keeps it.
     private func playerRateDidChange(reason: AVPlayer.RateDidChangeReason?) {
         guard let player = player else { return }
-        _ = playIntent.noteRateChange(rate: player.rate, reason: reason, isHealthy: isItemHealthy, canCheckpoint: false)
+        // Not before playback is where it starts (a start seek, a native
+        // resume): the position read then is not the one to keep.
+        let canCheckpoint = player.currentItem?.status == .readyToPlay && !awaitingStartSeek && startSeekTarget == nil
+            && !isResumingNatively
+        if playIntent.noteRateChange(rate: player.rate, reason: reason, isHealthy: isItemHealthy,
+                                     canCheckpoint: canCheckpoint) {
+            saveProgressIfNeeded(status: .paused)
+        }
+        // The user's pause lets the Mac sleep again; playing, it stays awake.
+        MacPlaybackLifecycle.shared.setKeepsSystemAwake(playIntent.wantsPlayback, for: self)
         publishCommandState()
+        publishNowPlaying()
     }
 
     /// The 1 Hz tick (after the played position is sampled) and every time
@@ -2125,7 +2342,9 @@ final class MacPlayerController: ObservableObject {
         // The user's play / pause on the dead item during the wait: the play
         // intent follows (`playerRateDidChange` ignores a recovering player).
         recovery.onUserPlaybackChanged = { [weak self] playing in
-            self?.playIntent.noteUserPlayback(playing: playing)
+            guard let self else { return }
+            self.playIntent.noteUserPlayback(playing: playing)
+            MacPlaybackLifecycle.shared.setKeepsSystemAwake(playing, for: self)
         }
         // Remux: a waiting recovery stops as soon as the remux halts…
         recovery.abandonReason = { [weak self] in
@@ -2229,6 +2448,15 @@ final class MacPlayerController: ObservableObject {
         // VLC plays from here on (its controller takes the Playback menu):
         // nothing left to ask or to seek.
         MacPlaybackCommandCenter.shared.unregister(self)
+        MacNowPlaying.shared.end(self)
+        // Nor to tick: VLC has its own clock, and it owns the 30 s
+        // checkpoint from now on (this tick took it before, with nothing to
+        // save); no stats either (they rebuilt the sheet every second).
+        statsTimer?.invalidate()
+        statsTimer = nil
+        loggedAtmosVerdict = true
+        // VLC says whether it keeps the Mac awake (playing) from now on.
+        MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
         resumeQuestion = nil
         pendingResume = nil
         pendingPlaylistURL = nil
@@ -2333,10 +2561,12 @@ final class MacPlayerController: ObservableObject {
         }
         noteHighWater()
         tickUpNext()
-        if MacPlaybackProgress.isCheckpointDue(), player?.timeControlStatus == .playing { saveProgressIfNeeded(status: .watching) }
+        // Playing first: a paused player never takes the shared 30 s clock.
+        if player?.timeControlStatus == .playing, MacPlaybackProgress.isCheckpointDue() { saveProgressIfNeeded(status: .watching) }
         reportPlaybackPositions()
         checkResumingText()
         publishCommandState()
+        publishNowPlaying()
         checkStuckPlayback()
         checkDirectStall()
         checkBoundedReverseScan()
@@ -2643,7 +2873,87 @@ final class MacPlayerController: ObservableObject {
               let fraction = knownPlaybackFraction(), fraction > 0 else { return }
         noteHighWater()
         MacPlaybackProgress.save(fraction, for: media, resumePoint: resumePoint, highWater: highWater,
-                                 status: status, profileID: profileID)
+                                 duration: knownDuration(), status: status, profileID: profileID)
+    }
+
+    /// The file's length (s): the ready item's, the last one seen, else
+    /// (remux) the MKV header's; nil while unknown.
+    private func knownDuration() -> Double? {
+        var duration = player?.currentItem?.duration.seconds ?? .nan
+        if !duration.isFinite || duration <= 0 { duration = lastKnownDuration ?? .nan }
+        if !duration.isFinite || duration <= 0, !isDirectPlayback, let length = remux?.session?.totalDurationSeconds,
+           length > 0 {
+            duration = length
+        }
+        return duration.isFinite && duration > 0 ? duration : nil
+    }
+
+    // MARK: - Now Playing, the Mac's sleep and quit, other windows
+
+    /// Now Playing (Control Center, the media keys, AirPods): this title,
+    /// and the remote commands to this player (`MacNowPlaying`; AVKit's own
+    /// is off — it would name the item after its URL).
+    private func beginNowPlaying() {
+        guard let media else { return }
+        MacNowPlaying.shared.begin(self, media: media, fallbackTitle: playbackTitle, commands: MacNowPlaying.Commands(
+            play: { [weak self] in self?.player?.play() },
+            pause: { [weak self] in self?.player?.pause() },
+            togglePlay: { [weak self] in self?.commandTogglePlay() },
+            skip: { [weak self] seconds in self?.commandSkip(by: seconds) },
+            seek: { [weak self] seconds in self?.commandSeek(to: seconds) }))
+        publishNowPlaying()
+    }
+
+    /// Where the player is, how fast, the length: written when it left the
+    /// system's own count (a seek, a pause, a stall, the length known).
+    private func publishNowPlaying() {
+        guard let player, vlcURL == nil, !stopped else { return }
+        let waiting = player.timeControlStatus != .playing
+        let time = starvation.isRecovering ? (starvation.resumeTime ?? player.currentTime().seconds) : player.currentTime().seconds
+        MacNowPlaying.shared.update(self, elapsed: time, rate: waiting ? 0 : player.rate, duration: knownDuration())
+    }
+
+    /// The Mac goes to sleep: the film pauses (the user's pause: it waits
+    /// for Play on wake) and its position is saved.
+    private func systemWillSleep() {
+        guard !stopped, vlcURL == nil else { return }
+        if let player, player.rate != 0 { player.pause() }
+        saveProgressIfNeeded(status: .paused)
+    }
+
+    /// The app quits: the position saved, the stream stopped and its data
+    /// deleted (the remux's copy too) — the folder the quit waits for.
+    private func appWillTerminate() -> String? {
+        guard !stopped else { return nil }
+        let folder = streamer.savePath
+        stop(deletingData: true)
+        return folder
+    }
+
+    /// Another window starts a stream: this one is saved and stopped, its
+    /// data deleted, its next-episode countdown ended — its sheet then
+    /// closes (`closedByAnotherStream`).
+    private func closeForAnotherStream() {
+        guard !stopped else { return }
+        print("[Player] another window starts a stream: this one is saved and closed (one stream at a time)")
+        upNext?.playerClosed()
+        stop(deletingData: true)
+        closedByAnotherStream = true
+    }
+
+    /// `then` once the native video is out of AVKit's full screen (at once
+    /// when it is not in it): the sheet closes, or the next episode starts,
+    /// through AVKit's own way out rather than tearing its view down inside it.
+    func leaveVideoFullScreen(then done: @escaping () -> Void) {
+        videoFullScreen.exit(then: done)
+    }
+
+    /// `MacAVPlayerRepresentable`: the video went into AVKit's full screen
+    /// (its own window) or came back to the sheet.
+    func videoFullScreenChanged(_ elsewhere: Bool) {
+        guard elsewhere != isVideoFullScreen else { return }
+        isVideoFullScreen = elsewhere
+        print("[Player] video " + (elsewhere ? "in AVKit's full screen: the buttons in its panel" : "back in the sheet"))
     }
 
     /// `MacAVPlayerRepresentable`: Picture in Picture started / ended.
@@ -2682,15 +2992,25 @@ final class MacPlayerController: ObservableObject {
     }
 
     /// ±10 s: a seek like the player view's own — its time jump goes
-    /// through the same checks (the remux's positions, bounded storage).
+    /// through the same checks (the remux's positions, bounded storage) —
+    /// and as fast: to a keyframe within a second of the target
+    /// (`PlayerSkip.toleranceSeconds`), not decoded from the keyframe before
+    /// it on a 4K remux. Repeated presses add up (`currentTime()` reads the
+    /// pending target).
     private func commandSkip(by seconds: Double) {
-        guard let player = player, vlcURL == nil, let item = player.currentItem, item.status == .readyToPlay else { return }
-        let now = player.currentTime().seconds
-        guard now.isFinite else { return }
-        var target = max(0, now + seconds)
-        let duration = item.duration.seconds
-        if duration.isFinite, duration > 0 { target = min(target, max(0, duration - 1)) }
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        guard let player = player, vlcURL == nil, let item = player.currentItem, item.status == .readyToPlay,
+              let target = PlayerSkip.target(from: player.currentTime().seconds, by: seconds,
+                                             duration: item.duration.seconds) else { return }
+        let tolerance = CMTime(seconds: PlayerSkip.toleranceSeconds, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
+    }
+
+    /// Now Playing's position bar (Control Center): a seek there, exact, as
+    /// a drag on the player's own timeline.
+    private func commandSeek(to seconds: Double) {
+        guard let player = player, vlcURL == nil, let item = player.currentItem, item.status == .readyToPlay,
+              seconds.isFinite else { return }
+        player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func loadCommandTracks(of item: AVPlayerItem) {
@@ -2914,6 +3234,9 @@ final class MacPlayerController: ObservableObject {
         print("[Bounded] native playback unavailable (\(reason)) and its data is deleted — stopped")
         boundedPlaybackEnded = true
         MacPlaybackCommandCenter.shared.unregister(self)
+        MacNowPlaying.shared.end(self)
+        // Nothing plays: the Mac may sleep while the message waits.
+        MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
         noteHighWater()
         starvation.cancel()
         failureObserver?.invalidate()
@@ -3027,6 +3350,8 @@ final class MacPlayerController: ObservableObject {
         #endif
         saveProgressIfNeeded()
         stopped = true
+        MacPlaybackLifecycle.shared.leave(self)
+        MacNowPlaying.shared.end(self)
         skipWatch?.stop()
         hashLookup?.stop()
         hashLookup = nil
@@ -3120,7 +3445,10 @@ struct MacPlayerVideoOverlay: View {
     }
 }
 
-/// AVKit's native macOS player view (controls, PiP, fullscreen).
+/// AVKit's native macOS player view (controls, PiP, full screen), in a
+/// container of its own: AVKit's full screen takes the video — its content
+/// overlay with it — to a window of its own, and the container, which stays
+/// where SwiftUI put it, says which window is the sheet.
 struct MacAVPlayerRepresentable: NSViewRepresentable {
     let player: AVPlayer
     /// Picture in Picture started (true) / ended (false).
@@ -3128,6 +3456,13 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
     /// Drawn over the video, under AVKit's controls (`contentOverlayView`):
     /// it goes with the video into full screen. Never takes a click.
     var overlay: AnyView? = nil
+    /// The buttons over the video while it is in AVKit's full screen
+    /// (`MacVideoChromePanel`), given the pointer's activity; nil: none.
+    var fullScreenChrome: ((MacPointerActivity) -> AnyView)? = nil
+    /// The video went into AVKit's full screen (true) or came back to the sheet.
+    var onVideoFullScreenChanged: ((Bool) -> Void)? = nil
+    /// AVKit's full screen of this view (the player's: leave it, enter it again).
+    var fullScreen: MacVideoFullScreen? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -3137,14 +3472,30 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
     /// (its width / height == 0 constraints conflicted with its own).
     static let initialSize = CGSize(width: 1024, height: 576)
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView(frame: NSRect(origin: .zero, size: Self.initialSize))
+    func makeNSView(context: Context) -> ContainerView {
+        let container = ContainerView(frame: NSRect(origin: .zero, size: Self.initialSize))
+        let view = AVPlayerView(frame: container.bounds)
+        view.autoresizingMask = [.width, .height]
         view.player = player
         view.controlsStyle = .floating
         view.showsFullScreenToggleButton = true
         view.allowsPictureInPicturePlayback = true
-        context.coordinator.onChange = onPictureInPictureChanged
-        view.pictureInPictureDelegate = context.coordinator
+        // Now Playing is the player's own (`MacNowPlaying`: the title, the
+        // episode, the poster): AVKit's would name the item after its URL
+        // and overwrite it.
+        view.updatesNowPlayingInfoCenter = false
+        // No Live Text / Visual Look Up pass over each paused frame of a
+        // film (its CPU and Neural Engine work, its button over the picture).
+        view.allowsVideoFrameAnalysis = false
+        container.addSubview(view)
+        let coordinator = context.coordinator
+        coordinator.container = container
+        coordinator.onChange = onPictureInPictureChanged
+        coordinator.onVideoFullScreenChanged = onVideoFullScreenChanged
+        coordinator.fullScreen = fullScreen
+        fullScreen?.playerView = view
+        view.pictureInPictureDelegate = coordinator
+        view.delegate = coordinator
         if let overlay, let content = view.contentOverlayView {
             let host = PassThroughHostingView(rootView: overlay)
             // Its size is the video's, never the other way round.
@@ -3153,36 +3504,161 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
             host.appearance = NSAppearance(named: .darkAqua)
             host.frame = content.bounds
             host.autoresizingMask = [.width, .height]
+            // Where the video is: its window changes when it goes into
+            // AVKit's full screen and back (`videoWindowChanged`).
+            host.postsFrameChangedNotifications = true
+            host.onWindowChange = { [weak coordinator] in coordinator?.videoWindowChanged() }
             content.addSubview(host)
-            context.coordinator.overlayHost = host
+            coordinator.overlayHost = host
         }
+        if let fullScreenChrome {
+            coordinator.chromePanel = MacVideoChromePanel(rootView: fullScreenChrome)
+        }
+        container.onWindowChange = { [weak coordinator] in coordinator?.videoWindowChanged() }
         #if DEBUG
         MacDebugHooks.playerView = view
         #endif
-        return view
+        return container
     }
 
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        view.player = player
-        context.coordinator.onChange = onPictureInPictureChanged
-        if let overlay { context.coordinator.overlayHost?.rootView = overlay }
+    func updateNSView(_ container: ContainerView, context: Context) {
+        let coordinator = context.coordinator
+        if let view = container.playerView, view.player !== player { view.player = player }
+        coordinator.onChange = onPictureInPictureChanged
+        coordinator.onVideoFullScreenChanged = onVideoFullScreenChanged
+        if let overlay { coordinator.overlayHost?.rootView = overlay }
     }
 
-    /// A hosting view that lets every click through to AVKit's controls.
+    static func dismantleNSView(_ container: ContainerView, coordinator: Coordinator) {
+        coordinator.tearDown()
+    }
+
+    /// The player view's own container (SwiftUI's view): its window is the
+    /// sheet's, wherever AVKit takes the video.
+    final class ContainerView: NSView {
+        var onWindowChange: (() -> Void)?
+
+        /// The AVPlayerView, while it is here (AVKit may hold it elsewhere
+        /// during full screen).
+        var playerView: AVPlayerView? { subviews.lazy.compactMap { $0 as? AVPlayerView }.first }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?()
+        }
+    }
+
+    /// A hosting view that lets every click through to AVKit's controls,
+    /// and says when the video takes it to another window.
     final class PassThroughHostingView: NSHostingView<AnyView> {
+        var onWindowChange: (() -> Void)?
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?()
+        }
     }
 
     /// A proposal without a size (sheet appearing, view swap) gets the
     /// sheet's minimum, never zero.
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: AVPlayerView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ContainerView, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions(by: Self.initialSize)
     }
 
-    /// Reports the view's Picture in Picture state.
-    final class Coordinator: NSObject, AVPlayerViewPictureInPictureDelegate {
+    /// Reports the view's Picture in Picture state, follows the video into
+    /// AVKit's full screen and back, and lays the buttons' panel over it there.
+    final class Coordinator: NSObject, AVPlayerViewPictureInPictureDelegate, AVPlayerViewDelegate {
         var onChange: ((Bool) -> Void)?
+        var onVideoFullScreenChanged: ((Bool) -> Void)?
         var overlayHost: PassThroughHostingView?
+        var chromePanel: MacVideoChromePanel?
+        var fullScreen: MacVideoFullScreen?
+        weak var container: ContainerView?
+        /// AVKit is animating into or out of full screen: the panel waits.
+        private var isTransitioning = false
+        private var transitionTimeout: DispatchWorkItem?
+        /// What `onVideoFullScreenChanged` was last told.
+        private var reportedElsewhere = false
+
+        /// The video's window (the overlay's) against the sheet's (the
+        /// container's): another one is AVKit's full screen — the buttons'
+        /// panel goes over it there, once its animation is over; back in
+        /// the sheet, the panel goes and the sheet draws them again.
+        @MainActor
+        func videoWindowChanged() {
+            let video = overlayHost?.window
+            let home = container?.window
+            let elsewhere = video != nil && home != nil && video !== home
+            if elsewhere != reportedElsewhere {
+                reportedElsewhere = elsewhere
+                // Not from inside an AppKit or SwiftUI layout pass.
+                DispatchQueue.main.async { [weak self] in self?.onVideoFullScreenChanged?(elsewhere) }
+            }
+            if elsewhere, !isTransitioning, let host = overlayHost {
+                chromePanel?.attach(over: host)
+            } else {
+                chromePanel?.detach()
+            }
+            if video != nil, video === home { fullScreen?.viewIsShown() }
+        }
+
+        @MainActor
+        func tearDown() {
+            transitionTimeout?.cancel()
+            chromePanel?.close()
+            chromePanel = nil
+            if reportedElsewhere {
+                reportedElsewhere = false
+                let report = onVideoFullScreenChanged
+                DispatchQueue.main.async { report?(false) }
+            }
+        }
+
+        /// AVKit animates: no panel until it is over (at most 3 s, should a
+        /// « did » never come).
+        @MainActor
+        private func beginTransition() {
+            isTransitioning = true
+            chromePanel?.detach()
+            transitionTimeout?.cancel()
+            let timeout = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.endTransition() }
+            }
+            transitionTimeout = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+        }
+
+        @MainActor
+        private func endTransition() {
+            transitionTimeout?.cancel()
+            transitionTimeout = nil
+            isTransitioning = false
+            videoWindowChanged()
+        }
+
+        func playerViewWillEnterFullScreen(_ playerView: AVPlayerView) {
+            MainActor.assumeIsolated {
+                fullScreen?.noteWillEnter()
+                beginTransition()
+            }
+        }
+
+        func playerViewDidEnterFullScreen(_ playerView: AVPlayerView) {
+            MainActor.assumeIsolated { endTransition() }
+        }
+
+        func playerViewWillExitFullScreen(_ playerView: AVPlayerView) {
+            MainActor.assumeIsolated { beginTransition() }
+        }
+
+        func playerViewDidExitFullScreen(_ playerView: AVPlayerView) {
+            MainActor.assumeIsolated {
+                endTransition()
+                fullScreen?.noteDidExit()
+            }
+        }
 
         func playerViewWillStartPicture(inPicture playerView: AVPlayerView) {
             onChange?(true)
@@ -3195,5 +3671,195 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
         func playerViewDidStopPicture(inPicture playerView: AVPlayerView) {
             onChange?(false)
         }
+    }
+}
+
+/// AVKit's full screen of the native player's view, from outside AVKit's
+/// own button: left before the sheet closes or the next episode starts —
+/// AVKit's own way out, rather than its view torn down inside it — and
+/// entered again for the next episode of a series watched in full screen.
+/// AVPlayerView answers `enterFullScreen:` / `exitFullScreen:` (its
+/// button's actions; checked before each use). Its delegate tells the state.
+@MainActor
+final class MacVideoFullScreen {
+    weak var playerView: AVPlayerView?
+    /// From AVKit's « will enter » to its « did exit ».
+    private(set) var isActive = false
+    /// Enter once the view is shown in the sheet (the next episode).
+    var entersWhenShown = false
+    private var exitWaiters: [() -> Void] = []
+
+    private static let enterAction = NSSelectorFromString("enterFullScreen:")
+    private static let exitAction = NSSelectorFromString("exitFullScreen:")
+    /// The longest a close waits for AVKit's way out.
+    static let exitWait: TimeInterval = 2
+
+    /// `done` once out of full screen — at once when not in it.
+    func exit(then done: @escaping () -> Void) {
+        guard isActive, let view = playerView, view.responds(to: Self.exitAction) else { return done() }
+        exitWaiters.append(done)
+        guard exitWaiters.count == 1 else { return }
+        print("[Player] leaving AVKit's full screen first")
+        view.perform(Self.exitAction, with: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.exitWait) { [weak self] in
+            MainActor.assumeIsolated { self?.finishExit() }
+        }
+    }
+
+    /// Into AVKit's full screen, as its button does.
+    @discardableResult
+    func enter() -> Bool {
+        guard !isActive, let view = playerView, view.window != nil, view.responds(to: Self.enterAction) else { return false }
+        view.perform(Self.enterAction, with: nil)
+        return true
+    }
+
+    /// The Playback menu's « Enter / Exit Full Screen ».
+    func toggle() {
+        if isActive { exit(then: {}) } else { enter() }
+    }
+
+    /// The view is in the sheet's window: a pending entry goes (after the
+    /// sheet's own layout).
+    func viewIsShown() {
+        guard entersWhenShown else { return }
+        entersWhenShown = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            MainActor.assumeIsolated {
+                if self?.enter() == true { print("[Player] the next episode goes back to AVKit's full screen") }
+            }
+        }
+    }
+
+    func noteWillEnter() {
+        isActive = true
+    }
+
+    func noteDidExit() {
+        isActive = false
+        finishExit()
+    }
+
+    private func finishExit() {
+        let waiters = exitWaiters
+        exitWaiters = []
+        waiters.forEach { $0() }
+    }
+}
+
+/// The player's buttons over a video in AVKit's full screen.
+///
+/// AVKit's full screen moves the video — and its content overlay — into a
+/// window of its own, in a space of its own: the sheet, where SwiftUI draws
+/// the buttons, stays behind. They can't go in the content overlay: AppKit
+/// hit-tests a window's views from the front-most down, and AVKit's
+/// controls view lies above the overlay over the whole video — it answers
+/// every click (to show its controls, to toggle full screen on a double
+/// click) before the overlay is asked. So the buttons go in this panel: a
+/// borderless, transparent child window of the window that shows the
+/// video, laid exactly over it. A child window follows its parent into its
+/// space and stays ordered above it. The window server gives a window that
+/// is not opaque only the clicks on what it drew (its clear pixels are
+/// transparent to the mouse — `ignoresMouseEvents` is never set, which
+/// would end that): elsewhere the clicks, and the pointer's moves that
+/// show AVKit's controls, reach AVKit below. The panel never becomes key
+/// (the keyboard stays AVKit's: Space, the arrows, Escape) and its buttons
+/// take the first click. It goes during AVKit's animations and when the
+/// video comes back to the sheet, which then draws the buttons itself.
+@MainActor
+final class MacVideoChromePanel {
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+
+    private final class HostingView: NSHostingView<AnyView> {
+        /// A click on a button acts at once (the panel is never key).
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    /// The pointer's activity: the close button and the subtitle menu
+    /// follow it (`MacPlayerChrome`).
+    let pointer = MacPointerActivity()
+    private let panel: Panel
+    private weak var anchor: NSView?
+    private weak var parentWindow: NSWindow?
+    private var observers: [NSObjectProtocol] = []
+
+    init(rootView: (MacPointerActivity) -> AnyView) {
+        panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
+                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.isExcludedFromWindowsMenu = true
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
+        let host = HostingView(rootView: rootView(pointer))
+        // The panel's size is the video's, never the content's.
+        host.sizingOptions = []
+        host.appearance = NSAppearance(named: .darkAqua)
+        panel.contentView = host
+    }
+
+    /// Over `anchor` (the video's area), a child of its window.
+    func attach(over anchor: NSView) {
+        guard let window = anchor.window else { return detach() }
+        if parentWindow !== window || self.anchor !== anchor || panel.parent == nil {
+            detach()
+            self.anchor = anchor
+            parentWindow = window
+            observe(window: window, anchor: anchor)
+            panel.level = window.level
+            reposition()
+            window.addChildWindow(panel, ordered: .above)
+            pointer.start()
+        } else {
+            reposition()
+        }
+    }
+
+    /// Off the screen (the video is back in the sheet, or AVKit animates).
+    func detach() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
+        pointer.stop()
+        if let parentWindow { parentWindow.removeChildWindow(panel) }
+        panel.orderOut(nil)
+        parentWindow = nil
+        anchor = nil
+    }
+
+    /// The player is gone: the panel and its view with it.
+    func close() {
+        detach()
+        panel.contentView = nil
+        panel.close()
+    }
+
+    private func reposition() {
+        guard let anchor, let window = anchor.window else { return }
+        let frame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        guard frame.width > 1, frame.height > 1, frame != panel.frame else { return }
+        panel.setFrame(frame, display: true)
+    }
+
+    private func observe(window: NSWindow, anchor: NSView) {
+        let center = NotificationCenter.default
+        let moves: [(Notification.Name, AnyObject)] = [
+            (NSWindow.didResizeNotification, window), (NSWindow.didMoveNotification, window),
+            (NSWindow.didChangeScreenNotification, window), (NSWindow.didEndLiveResizeNotification, window),
+            (NSWindow.didChangeBackingPropertiesNotification, window), (NSView.frameDidChangeNotification, anchor),
+        ]
+        for (name, object) in moves {
+            observers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reposition() }
+            })
+        }
+        observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.detach() }
+        })
     }
 }

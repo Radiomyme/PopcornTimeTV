@@ -228,6 +228,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         MacWindowNet.openMainWindow(reason: "reopen")
         return false
     }
+
+    /// ⌘Q, a logout or a restart during playback: the players save their
+    /// position and stop their stream (SwiftUI's `onDisappear` does not run
+    /// when the app quits), and the app waits a moment for its files to go.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MacPlaybackLifecycle.shared.applicationShouldTerminate(sender)
+    }
 }
 
 /// The app's main windows (those the main scene's content is drawn in:
