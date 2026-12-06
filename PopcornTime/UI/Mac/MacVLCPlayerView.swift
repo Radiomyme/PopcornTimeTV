@@ -8,8 +8,11 @@ import PopcornTorrent
 
 /// VLC fallback for payloads the remux/AVPlayer path can't handle (DTS audio,
 /// exotic containers…). Same VLCKit the iOS/tvOS apps bundle — the macOS
-/// slice ships in the same xcframework. The transport bar offers the file's
-/// audio tracks and its text tracks plus OpenSubtitles subtitles; the
+/// slice ships in the same xcframework. Played like the native player: full
+/// screen (button, F, double click; Escape leaves it), controls that hide
+/// while the film plays, the system's Now Playing and media keys
+/// (`MacVLCPlayerChrome.swift`). The controls offer the file's audio tracks
+/// and its text tracks plus OpenSubtitles subtitles, with their delays; the
 /// preferred languages (Settings → Langues) are selected automatically.
 struct MacVLCPlayerView: View {
     let url: URL
@@ -35,12 +38,14 @@ struct MacVLCPlayerView: View {
     /// Episode chaining: the episode's session (nil: a movie, or none) —
     /// VLC's position every refresh and the file's end.
     let upNext: UpNextSession?
+    /// The sheet's stats switch (« n »), the native player's too.
+    let showsStats: Binding<Bool>
     @StateObject private var controller = MacVLCController()
 
     init(url: URL, subtitles: [Subtitle] = [], media: Media? = nil, startPosition: Float = 0,
          resumePoint: Float? = nil, nativeHighWater: Float = 0, boundedStorage: BoundedStorageSession? = nil,
          streamer: PTTorrentStreamer? = nil, deficitMonitor: BandwidthDeficitMonitor? = nil,
-         upNext: UpNextSession? = nil) {
+         upNext: UpNextSession? = nil, showsStats: Binding<Bool> = .constant(false)) {
         self.upNext = upNext
         self.streamer = streamer
         self.deficitMonitor = deficitMonitor
@@ -53,57 +58,15 @@ struct MacVLCPlayerView: View {
         self.resumePoint = resumePoint
         self.nativeHighWater = nativeHighWater
         self.boundedStorage = boundedStorage
+        self.showsStats = showsStats
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            MacVLCVideoRepresentable(controller: controller)
-                .background(Color.black)
-
-            // A resume on its way: the picture dimmed, a spinner and
-            // « Resuming at … » until playback runs there; the offer 30 s in.
-            if let resume = controller.resume {
-                MacVLCResumeOverlay(state: resume,
-                                    keepWaiting: { controller.keepWaitingForResume() },
-                                    fromStart: { controller.restartFromBeginning() })
-            }
-
-            // Minimal transport bar.
-            HStack(spacing: 14) {
-                Button {
-                    controller.togglePlay()
-                } label: {
-                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title3)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.space, modifiers: [])
-
-                Text(controller.timeLabel)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-
-                Slider(value: Binding(get: { controller.position },
-                                      set: { controller.scrub(to: $0) }),
-                       onEditingChanged: { controller.setScrubbing($0) })
-
-                Text(controller.remainingLabel)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-
-                if controller.audioTracks.count > 1 {
-                    audioMenu
-                }
-                subtitleMenu
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .padding(16)
-        }
-        // Bounded storage: a rewind stopped at the earliest point still on disk.
-        .boundedStorageToast(controller.boundedToast)
-        .animation(.easeInOut(duration: 0.25), value: controller.resume == nil)
+        // The picture and its controls live in AppKit (`MacVLCPlayerHost`):
+        // they go into full screen together.
+        MacVLCPlayerHost(controller: controller,
+                         overlay: MacVLCOverlay(controller: controller, chrome: controller.chrome, clock: controller.clock,
+                                                deficitMonitor: deficitMonitor, upNext: upNext))
         .onAppear {
             controller.onFirstPlaying = { [streamer] in streamer?.noteStartFirstFrame(detail: "VLC") }
             // The demuxer a start at a position gets — this one, and 0:00
@@ -119,13 +82,170 @@ struct MacVLCPlayerView: View {
                 // nothing was released (the head is still there to read).
                 boundedStorage?.isBounded != true || streamer?.lowestAvailableOffset == 0
             }
+            controller.chrome.showsStats = showsStats.wrappedValue
+            controller.chrome.toggleStatsAction = { [showsStats] in showsStats.wrappedValue.toggle() }
             controller.play(url, subtitles: subtitles, media: media, startPosition: startPosition,
                             resumePoint: resumePoint, nativeHighWater: nativeHighWater,
                             extraOptions: options(startPosition))
             controller.attachBoundedStorage(boundedStorage)
             controller.attachDeficitMonitor(deficitMonitor)
         }
-        .onDisappear { controller.stop() }
+        .onChange(of: showsStats.wrappedValue) { _, shown in
+            controller.chrome.showsStats = shown
+            controller.refreshStats()
+        }
+        .onDisappear {
+            controller.chrome.tearDown()
+            controller.stop()
+        }
+    }
+}
+
+/// Over the picture: the resume state, the stats, the controls — and, in
+/// full screen, what the sheet shows around the player (its own overlays stay
+/// behind the full-screen window).
+private struct MacVLCOverlay: View {
+    @ObservedObject var controller: MacVLCController
+    @ObservedObject var chrome: MacVLCChrome
+    let clock: MacVLCClock
+    let deficitMonitor: BandwidthDeficitMonitor?
+    let upNext: UpNextSession?
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            // The picture: a double click toggles full screen, a click
+            // brings the controls back.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { chrome.toggleFullScreen() }
+                .onTapGesture { chrome.noteActivity() }
+
+            // A resume on its way: the picture dimmed, a spinner and
+            // « Resuming at … » until playback runs there; the offer 30 s in.
+            if let resume = controller.resume {
+                MacVLCResumeOverlay(state: resume,
+                                    keepWaiting: { controller.keepWaitingForResume() },
+                                    fromStart: { controller.restartFromBeginning() })
+            }
+
+            if chrome.showsStats {
+                MacVLCStatsView(clock: clock)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+            }
+
+            if chrome.isFullScreen {
+                MacVLCFullScreenExtras(chrome: chrome, deficitMonitor: deficitMonitor, upNext: upNext)
+            }
+
+            if chrome.controlsVisible {
+                MacVLCTransportBar(controller: controller, chrome: chrome, clock: clock)
+                    .transition(.opacity)
+            }
+
+            shortcuts
+        }
+        .onContinuousHover { phase in
+            if case .active = phase { chrome.noteActivity() }
+        }
+        // Bounded storage: a rewind stopped at the earliest point still on disk.
+        .boundedStorageToast(controller.boundedToast)
+        .animation(.easeInOut(duration: 0.25), value: controller.resume == nil)
+        .animation(.easeInOut(duration: 0.3), value: chrome.controlsVisible)
+    }
+
+    /// F toggles full screen; in full screen, Escape leaves it and N shows
+    /// the stats (in the sheet, Escape closes the player and its own N
+    /// switch is the sheet's).
+    private var shortcuts: some View {
+        ZStack {
+            Button("") { chrome.toggleFullScreen() }
+                .keyboardShortcut("f", modifiers: [])
+            if chrome.isFullScreen {
+                if let upNext {
+                    MacVLCCardAwareEscapeKey(chrome: chrome, session: upNext)
+                } else {
+                    MacVLCEscapeKey(chrome: chrome)
+                }
+                Button("") { chrome.toggleStats() }
+                    .keyboardShortcut("n", modifiers: [])
+            }
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Escape leaves full screen — unless the next episode's card is up: it is
+/// the card's « Cancel » then, as in the sheet.
+private struct MacVLCEscapeKey: View {
+    let chrome: MacVLCChrome
+    var isCardUp = false
+
+    var body: some View {
+        Button("") { chrome.toggleFullScreen() }
+            .keyboardShortcut(isCardUp ? nil : KeyboardShortcut(.escape, modifiers: []))
+    }
+}
+
+/// `MacVLCEscapeKey` for an episode: follows its card.
+private struct MacVLCCardAwareEscapeKey: View {
+    let chrome: MacVLCChrome
+    @ObservedObject var session: UpNextSession
+
+    var body: some View {
+        MacVLCEscapeKey(chrome: chrome, isCardUp: session.card != nil)
+    }
+}
+
+/// Play/Pause, the timeline, the audio and subtitle menus and full screen.
+private struct MacVLCTransportBar: View {
+    @ObservedObject var controller: MacVLCController
+    @ObservedObject var chrome: MacVLCChrome
+    let clock: MacVLCClock
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button {
+                controller.togglePlay()
+            } label: {
+                Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.title3)
+                    .frame(width: 22)
+                    .accessibilityLabel(controller.isPlaying ? Text("Pause") : Text("Play"))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.space, modifiers: [])
+
+            MacVLCTimeline(controller: controller, clock: clock)
+
+            audioMenu
+            subtitleMenu
+
+            Button {
+                chrome.toggleFullScreen()
+            } label: {
+                Image(systemName: chrome.isFullScreen ? "arrow.down.right.and.arrow.up.left"
+                                                      : "arrow.up.left.and.arrow.down.right")
+                    .font(.title3)
+                    .accessibilityLabel(fullScreenTitle)
+            }
+            .buttonStyle(.plain)
+            .help(fullScreenTitle)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .environment(\.colorScheme, .dark)
+        .padding(16)
+        .onHover { chrome.setPointerOnControls($0) }
+        .onDisappear { chrome.setPointerOnControls(false) }
+    }
+
+    private var fullScreenTitle: Text {
+        chrome.isFullScreen ? Text("Exit Full Screen") : Text("Enter Full Screen")
     }
 
     private var subtitleMenu: some View {
@@ -148,6 +268,16 @@ struct MacVLCPlayerView: View {
             } else if controller.isSearchingSubtitles {
                 Text("Searching for subtitles…")
             }
+            if controller.subtitleSelection != .off || controller.subtitleDelay != 0 {
+                // As the other players' subtitle menus (`SubtitleMenuText`).
+                Section(SubtitleMenuText.delay) {
+                    Button(SubtitleMenuText.earlier) { controller.stepSubtitleDelay(by: -MacVLCDelay.subtitleStep) }
+                    Button(SubtitleMenuText.later) { controller.stepSubtitleDelay(by: MacVLCDelay.subtitleStep) }
+                    if controller.subtitleDelay != 0 {
+                        Button(SubtitleMenuText.reset(controller.subtitleDelay)) { controller.resetSubtitleDelay() }
+                    }
+                }
+            }
         } label: {
             Image(systemName: controller.subtitleSelection == .off ? "captions.bubble" : "captions.bubble.fill")
                 .font(.title3)
@@ -162,11 +292,26 @@ struct MacVLCPlayerView: View {
 
     private var audioMenu: some View {
         Menu {
-            ForEach(controller.audioTracks) { track in
-                Toggle(track.name, isOn: Binding(
-                    get: { controller.selectedAudioTrackId == track.id },
-                    set: { isOn in if isOn { controller.selectAudioTrack(id: track.id) } }
-                ))
+            if controller.audioTracks.count > 1 {
+                Section("Audio") {
+                    ForEach(controller.audioTracks) { track in
+                        Toggle(track.name, isOn: Binding(
+                            get: { controller.selectedAudioTrackId == track.id },
+                            set: { isOn in if isOn { controller.selectAudioTrack(id: track.id) } }
+                        ))
+                    }
+                }
+            }
+            Section("Audio Delay") {
+                Button(String(format: "Sound Earlier (%@)".localized, SubtitleMenuFormatting.offsetLabel(-MacVLCDelay.audioStep))) {
+                    controller.stepAudioDelay(by: -MacVLCDelay.audioStep)
+                }
+                Button(String(format: "Sound Later (%@)".localized, SubtitleMenuFormatting.offsetLabel(MacVLCDelay.audioStep))) {
+                    controller.stepAudioDelay(by: MacVLCDelay.audioStep)
+                }
+                if controller.audioDelay != 0 {
+                    Button(SubtitleMenuText.reset(controller.audioDelay)) { controller.resetAudioDelay() }
+                }
             }
         } label: {
             Image(systemName: "speaker.wave.2")
@@ -186,6 +331,89 @@ struct MacVLCPlayerView: View {
             get: { controller.subtitleSelection == choice },
             set: { isOn in if isOn { controller.selectSubtitle(choice) } }
         )
+    }
+}
+
+/// The time, the slider and the time left: the only views a refresh of the
+/// clock redraws.
+private struct MacVLCTimeline: View {
+    let controller: MacVLCController
+    @ObservedObject var clock: MacVLCClock
+
+    var body: some View {
+        Text(clock.timeLabel)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+
+        Slider(value: Binding(get: { clock.position },
+                              set: { controller.scrub(to: $0) }),
+               onEditingChanged: { controller.setScrubbing($0) })
+
+        Text(clock.remainingLabel)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+}
+
+/// The stats (« n »), as the native player's.
+private struct MacVLCStatsView: View {
+    @ObservedObject var clock: MacVLCClock
+
+    var body: some View {
+        Text(clock.statsText.isEmpty ? "…" : clock.statsText)
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white)
+            .padding(8)
+            .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+            .padding(16)
+    }
+}
+
+/// In full screen: the next episode's card, « Skip Intro » and the
+/// download's offer, which the sheet shows around the windowed player.
+private struct MacVLCFullScreenExtras: View {
+    let chrome: MacVLCChrome
+    let deficitMonitor: BandwidthDeficitMonitor?
+    let upNext: UpNextSession?
+
+    var body: some View {
+        ZStack {
+            if let deficitMonitor {
+                BandwidthDeficitBanner(monitor: deficitMonitor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            VStack(alignment: .trailing, spacing: 12) {
+                if let upNext {
+                    MacVLCUpNextCard(session: upNext, chrome: chrome)
+                }
+                if let watch = SkipMarkerWatch.current {
+                    SkipMarkerButton(watch: watch)
+                }
+            }
+            .padding(.trailing, 24)
+            .padding(.bottom, 96)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        }
+    }
+}
+
+/// The next episode's card, as the sheet's (`MacPlayerSheet`).
+private struct MacVLCUpNextCard: View {
+    @ObservedObject var session: UpNextSession
+    let chrome: MacVLCChrome
+
+    var body: some View {
+        if let card = session.card {
+            UpNextCardView(card: card,
+                           playNow: { session.accept() },
+                           cancel: { session.cancel() },
+                           // The chooser opens in the sheet: out of full screen first.
+                           chooseVersion: {
+                               chrome.toggleFullScreen()
+                               session.chooseVersion()
+                           })
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
     }
 }
 
@@ -251,10 +479,16 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         case external(String)   // OpenSubtitles link
     }
 
-    @Published var isPlaying = false
-    @Published var position: Double = 0
-    @Published var timeLabel = "--:--"
-    @Published var remainingLabel = "--:--"
+    /// Published only when it changes: the clock (`clock`) carries what
+    /// moves at every refresh, so a tick never redraws the whole player.
+    @Published private(set) var isPlaying = false
+    /// The slider, the time labels and the stats.
+    let clock = MacVLCClock()
+    /// The controls, full screen and the stats switch.
+    let chrome = MacVLCChrome()
+    /// Subtitle and audio delays (seconds; VLC's own sign: positive = later).
+    @Published private(set) var subtitleDelay: Double = 0
+    @Published private(set) var audioDelay: Double = 0
     @Published private(set) var audioTracks: [TrackItem] = []
     @Published private(set) var selectedAudioTrackId: String?
     @Published private(set) var embeddedSubtitleTracks: [TrackItem] = []
@@ -280,7 +514,10 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     /// A resume on its way (nil: none, or it arrived): from `play()` until
     /// VLC's clock runs at the start position (`resumeWait`).
-    @Published private(set) var resume: ResumeState?
+    @Published private(set) var resume: ResumeState? {
+        // The controls stay up while it is.
+        didSet { chrome.setInteracting(resume != nil || isScrubbing) }
+    }
     private var resumeWait: VLCResumeWait?
     /// The media options of a start at a position (the view's:
     /// `BoundedStorageUX.vlcMediaOptions`), for « Start from the beginning ».
@@ -317,13 +554,27 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }()
     let player = VLCMediaPlayer(library: MacVLCController.library)
     private var timer: Timer?
+    /// Hardware decoding, unless this file needs software (`MacVLCDecodeGuard`).
+    private let decodeGuard = MacVLCDecodeGuard()
+    private var decoding: MacVLCDecodeGuard.Decoding = .hardware
+    /// The played file's name (the decode guard's key).
+    private var fileName = ""
+    /// This start's decoding was confirmed (pictures shown) or ruled out.
+    private var didSettleDecoding = false
+    /// The delays were applied to this input (VLC's are the input's).
+    private var didApplyDelays = false
+    /// The system's Now Playing and media keys, from `play()` to `stop()`.
+    private var nowPlaying: MacVLCNowPlaying?
+    private let displaySleep = MacVLCDisplaySleep()
+    /// Refreshes, counted: the stats every other one (1 s).
+    private var refreshCount = 0
     /// Episode chaining (`MacVLCPlayerView.upNext`); nil for a movie.
     weak var upNext: UpNextSession?
     /// The input's end was told to `upNext` (once).
     private var toldUpNextTheEnd = false
     /// `stop()` ran (a pending start then does nothing).
     private var isStopped = false
-    /// The video view VLC draws into (`MacVLCVideoRepresentable`); nil
+    /// The video view VLC draws into (`MacVLCPlayerHost`); nil
     /// until SwiftUI made it.
     private weak var videoView: MacVLCVideoView?
     /// `play()` waits for the video view to be in a window (`startWhenDrawn`).
@@ -381,26 +632,26 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func play(_ url: URL, subtitles: [Subtitle] = [], media: Media? = nil, startPosition: Float = 0,
               resumePoint: Float? = nil, nativeHighWater: Float = 0, extraOptions: [String] = []) {
         let vlcMedia = VLCMedia(url: url)
+        // VideoToolbox, as on the Apple TV — software only for a file whose
+        // start the app did not survive, or a 360° one (`MacVLCDecodeGuard`).
+        fileName = url.lastPathComponent
+        decoding = decodeGuard.decoding(forStartOf: fileName)
+        didSettleDecoding = false
+        if decoding == .software { print("[MacVLC] '\(fileName)': software decoding (VLC's OpenGL output, see MacVLCDecodeGuard)") }
         // A stream, full and bounded storage alike: the Matroska demuxer
         // this start needs (`BoundedStorageUX.vlcMediaOptions`).
-        for option in extraOptions { vlcMedia?.addOption(option) }
-        // Force software decoding on the fallback path. VLCKit 4's macOS
-        // OpenGL video output aborts (CreateFilters, vout_helper.c:164) when
-        // the VideoToolbox hardware decoder hands it a 10-bit / HDR pixel
-        // format it can't build filters for. Software decode emits a planar
-        // format the OpenGL output handles, avoiding the crash — acceptable
-        // since this path only runs for the rare files the remuxer can't take.
-        vlcMedia?.addOption(":avcodec-hw=none")
+        addStartOptions(to: vlcMedia, streamOptions: extraOptions)
         player.media = vlcMedia
         didReachPlayingWithTracks = false   // a new input: its tracks aren't known yet
         player.delegate = self
         playheadWatch.noteOwnSeek()   // a start at a position settles like a seek
         startWhenDrawn(vlcMedia)
-        isPlaying = true
+        setPlaying(true)
         self.startPosition = startPosition
         self.url = url
         beginResumeWaitIfNeeded() // a start at a position: its state, from play() on
         self.media = media
+        if let title = media?.title, !title.isEmpty { chrome.title = title }
         // The protected point is the session's — what the title had saved
         // when the player opened (the native player saves nothing when it
         // hands over) —, not `startPosition`.
@@ -420,9 +671,14 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                 }
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        // In the common modes: the time moves on while a menu is open or the
+        // slider is dragged.
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
         }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
         // VLC answers the Playback menu from now on (the native player left
         // it when it handed the stream over).
         MacPlaybackCommandCenter.shared.register(self, handlers: MacPlaybackCommandHandlers(
@@ -431,6 +687,31 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             selectAudioTrack: { [weak self] id in self?.selectAudioTrack(id: id) },
             selectSubtitleTrack: { [weak self] id in self?.selectSubtitle(commandID: id) }))
         publishCommandState()
+        // The system's Now Playing and its keys (Play/Pause, AirPods, the
+        // widget) control VLC from now on.
+        nowPlaying = MacVLCNowPlaying(media: media, commands: MacVLCNowPlaying.Commands(
+            play: { [weak self] in if self?.isPlaying == false { self?.togglePlay() } },
+            pause: { [weak self] in if self?.isPlaying == true { self?.togglePlay() } },
+            togglePlay: { [weak self] in self?.togglePlay() },
+            skip: { [weak self] seconds in self?.skip(by: seconds) },
+            seek: { [weak self] seconds in self?.seek(toSeconds: seconds) }))
+    }
+
+    /// The options of every start: the stream's own (its demuxer), the
+    /// Apple TV's caching, and the decoding (`MacVLCTuning`).
+    private func addStartOptions(to vlcMedia: VLCMedia?, streamOptions: [String]) {
+        for option in streamOptions { vlcMedia?.addOption(option) }
+        let software = decoding == .software
+        vlcMedia?.addOptions(MacVLCTuning.dictionaryOptions(softwareDecoding: software).mapValues { NSNumber(value: $0) })
+        for option in MacVLCTuning.stringOptions(softwareDecoding: software) { vlcMedia?.addOption(option) }
+    }
+
+    /// Play state, published when it changes; the controls, the display's
+    /// sleep and Now Playing follow it.
+    private func setPlaying(_ playing: Bool) {
+        if playing != isPlaying { isPlaying = playing }
+        chrome.setPlaying(playing)
+        displaySleep.set(active: playing && !isStopped)
     }
 
     // MARK: - Playback menu
@@ -438,9 +719,17 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// ±10 s from the menu: a seek like the slider's (limited the same way
     /// in bounded storage). Nothing while VLC does not know its length.
     func skip(by seconds: Double) {
+        chrome.noteActivity()
         guard resumeWait == nil else { return } // nothing to jump from before the resume point plays
         guard let duration = durationSeconds, duration > 0, let now = playheadSeconds else { return }
         seek(to: min(max((now + seconds) / duration, 0), 0.999))
+    }
+
+    /// Now Playing's position bar: a seek like the slider's.
+    private func seek(toSeconds seconds: Double) {
+        chrome.noteActivity()
+        guard resumeWait == nil, let duration = durationSeconds, duration > 0 else { return }
+        seek(to: min(max(seconds / duration, 0), 0.999))
     }
 
     /// The menu's ids for the subtitle choices.
@@ -500,7 +789,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         }
     }
 
-    /// `MacVLCVideoRepresentable`: VLC's drawable, made by SwiftUI.
+    /// `MacVLCPlayerHost`: VLC's drawable, made by SwiftUI.
     func attachVideoView(_ view: MacVLCVideoView) {
         videoView = view
         player.drawable = view
@@ -520,20 +809,26 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if let wait = resumeWait {
             // The resume point, not VLC's clock (0:00 before its seek lands),
             // and the Play/Pause the user asked for at the arrival.
-            position = Double(startPosition)
+            clock.update(position: Double(startPosition))
             if let duration = durationSeconds {
                 let target = Double(startPosition) * duration * 1000
-                timeLabel = VLCTime(number: NSNumber(value: target)).stringValue
-                remainingLabel = VLCTime(number: NSNumber(value: target - duration * 1000)).stringValue
+                clock.update(timeLabel: VLCTime(number: NSNumber(value: target)).stringValue,
+                             remainingLabel: VLCTime(number: NSNumber(value: target - duration * 1000)).stringValue)
             }
-            isPlaying = !wait.pausesAtArrival
+            setPlaying(!wait.pausesAtArrival)
         } else {
-            // Don't fight the user mid-drag; VLC position is 0…1.
-            position = player.position
-            timeLabel = player.time.stringValue
-            remainingLabel = player.remainingTime?.stringValue ?? "--:--"
-            isPlaying = player.isPlaying
+            // Not under the user's drag (VLC follows it, or a bounded-storage
+            // drag waits for its end); VLC's position is 0…1. Each value is
+            // published only when it changed: nothing while paused.
+            clock.update(position: isScrubbing ? nil : player.position,
+                         timeLabel: player.time.stringValue,
+                         remainingLabel: player.remainingTime?.stringValue ?? "--:--")
+            setPlaying(player.isPlaying)
         }
+        refreshCount += 1
+        if chrome.showsStats, refreshCount % 2 == 0 { refreshStats() }
+        updateNowPlaying()
+        settleDecodingIfDue()
         notePlayerPosition()
         // Every 30 s of playback, as the native player does: a crash or a
         // forced quit loses half a minute, not the session.
@@ -546,6 +841,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         tickUpNext()
 
         if isInputReady {
+            applyDelaysIfNeeded()
             applyStartPositionIfNeeded()
             autoSelectAudioIfNeeded()
             autoSelectSubtitleIfNeeded()
@@ -599,7 +895,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let wait = VLCResumeWait(fraction: startPosition, durationSeconds: durationSeconds, now: VLCResumeWait.clock)
         resumeWait = wait
         resume = ResumeState(label: wait.label)
-        position = Double(startPosition)
+        clock.update(position: Double(startPosition))
     }
 
     /// Every refresh while a resume is on its way.
@@ -664,14 +960,15 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         wait.logEnded("answer: start from the beginning — the media is opened again at 0:00,", now: VLCResumeWait.clock)
         resumeWait = nil
         resume = nil
-        for option in mediaOptions?(0) ?? [] { vlcMedia.addOption(option) }
-        vlcMedia.addOption(":avcodec-hw=none") // as `play` (the OpenGL output and 10-bit hardware frames)
+        // As `play`: the demuxer of a start at 0:00, the caching, the decoding.
+        addStartOptions(to: vlcMedia, streamOptions: mediaOptions?(0) ?? [])
         didApplyStartPosition = true // no resume seek for the new input
         watch = VLCSlowResumeRestart.progress(restartingFrom: watch)
         restartAwaitsConfirmation = true
         restartConfirmation = VLCSlowResumeRestart.Confirmation()
-        position = 0
-        isPlaying = true
+        clock.update(position: 0)
+        setPlaying(true)
+        didApplyDelays = false // the new input gets them again
 
         // The new input: its tracks are not known yet. The OpenSubtitles
         // file the user picked is attached again once it plays; an
@@ -712,16 +1009,21 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func togglePlay() {
         // A resume on its way: VLC is not paused while it gets there (the
         // press is kept for the arrival, `VLCResumeWait.pausesAtArrival`).
+        chrome.noteActivity()
         if var wait = resumeWait {
-            isPlaying = !wait.togglePauseAtArrival()
+            setPlaying(!wait.togglePauseAtArrival())
             resumeWait = wait
             publishResumeState(wait, offer: resume?.isOfferShown == true)
             publishCommandState()
+            updateNowPlaying()
             return
         }
-        if player.isPlaying { player.pause() } else { player.play() }
-        isPlaying = player.isPlaying
+        // What the user sees, not VLC's state of the moment (`isPlaying` is
+        // true during `.opening` too): the button and the media key agree.
+        if isPlaying { player.pause() } else { player.play() }
+        setPlaying(!isPlaying)
         publishCommandState()
+        updateNowPlaying()
     }
 
     /// The user drags the slider (`setScrubbing`).
@@ -745,13 +1047,14 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             seek(to: newPosition)
             return
         }
-        position = newPosition
+        clock.update(position: newPosition)
         pendingScrub = newPosition
     }
 
     /// The slider's drag starts (true) or ends (false).
     func setScrubbing(_ editing: Bool) {
         isScrubbing = editing
+        chrome.setInteracting(editing || resume != nil)
         guard !editing, let pending = pendingScrub else { return }
         seek(to: pending)
     }
@@ -778,7 +1081,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             let limited = limitedSeekSeconds(position * duration)
             if limited != position * duration {
                 position = min(1, max(0, limited / duration))
-                self.position = position
+                clock.update(position: position)
             }
         }
         playheadWatch.noteOwnSeek()
@@ -915,6 +1218,11 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         media = nil
         isStopped = true
         MacPlaybackCommandCenter.shared.unregister(self)
+        nowPlaying?.deactivate()
+        nowPlaying = nil
+        displaySleep.set(active: false)
+        // Closed normally: whatever this start did, the app survived it.
+        decodeGuard.startEnded()
         deficitMonitor?.detach(self)
         deficitMonitor = nil
         timer?.invalidate()
@@ -989,9 +1297,113 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             return
         }
         if playing { player.play() } else { player.pause() }
-        isPlaying = player.isPlaying
+        setPlaying(playing)
     }
     #endif
+
+    // MARK: - Delays
+
+    /// « Show Earlier / Later » of the subtitle menu (all of VLC's subtitles).
+    func stepSubtitleDelay(by seconds: Double) {
+        subtitleDelay = MacVLCDelay.stepped(subtitleDelay, by: seconds)
+        player.currentVideoSubTitleDelay = MacVLCDelay.microseconds(subtitleDelay)
+    }
+
+    func resetSubtitleDelay() {
+        subtitleDelay = 0
+        player.currentVideoSubTitleDelay = 0
+    }
+
+    /// « Sound Earlier / Later » of the audio menu.
+    func stepAudioDelay(by seconds: Double) {
+        audioDelay = MacVLCDelay.stepped(audioDelay, by: seconds)
+        player.currentAudioPlaybackDelay = MacVLCDelay.microseconds(audioDelay)
+    }
+
+    func resetAudioDelay() {
+        audioDelay = 0
+        player.currentAudioPlaybackDelay = 0
+    }
+
+    /// VLC's delays belong to its input: set again on a new one (« Start
+    /// from the beginning »), once it runs.
+    private func applyDelaysIfNeeded() {
+        guard !didApplyDelays else { return }
+        didApplyDelays = true
+        guard subtitleDelay != 0 || audioDelay != 0 else { return }
+        player.currentVideoSubTitleDelay = MacVLCDelay.microseconds(subtitleDelay)
+        player.currentAudioPlaybackDelay = MacVLCDelay.microseconds(audioDelay)
+    }
+
+    // MARK: - Decoding, Now Playing, stats
+
+    /// Hardware decoding showed pictures: the guard lets the file go. A 360°
+    /// video (VLC's OpenGL output) is decoded in software from its next
+    /// start on (`MacVLCDecodeGuard`).
+    private func settleDecodingIfDue() {
+        guard !didSettleDecoding, decoding == .hardware, !isStopped else { return }
+        let video = player.videoTracks.first(where: { $0.isSelected }) ?? player.videoTracks.first
+        if let projection = video?.video?.projection, projection != .rectangular {
+            didSettleDecoding = true
+            decodeGuard.rememberSoftware(fileName)
+            print("[MacVLC] '\(fileName)': a 360° video — software decoding from its next start")
+            return
+        }
+        let shown = player.media?.statistics.displayedPictures ?? 0
+        guard shown > 0 || player.hasVideoOut else { return }
+        didSettleDecoding = true
+        decodeGuard.startSucceeded()
+    }
+
+    /// Now Playing follows what the controls show.
+    private func updateNowPlaying() {
+        guard let nowPlaying else { return }
+        let waiting = resumeWait != nil
+        let elapsed = waiting ? durationSeconds.map { Double(startPosition) * $0 } : playheadSeconds
+        let moving = isPlaying && !waiting && player.state == .playing
+        nowPlaying.update(duration: durationSeconds, elapsed: elapsed, isPlaying: isPlaying,
+                          rate: moving ? Double(player.rate) : 0)
+    }
+
+    /// The stats (« n »), as the Apple TV's VLC player shows them.
+    func refreshStats() {
+        guard chrome.showsStats else { return }
+        var lines: [String] = []
+        let videoTrack = player.videoTracks.first(where: { $0.isSelected }) ?? player.videoTracks.first
+        if let track = videoTrack, let video = track.video {
+            let fps = video.frameRateDenominator > 0
+                ? Double(video.frameRate) / Double(video.frameRateDenominator) : Double(video.frameRate)
+            lines.append(String(format: "Video    %@  %u×%u  %.3f fps", Self.fourCC(track.codec), video.width, video.height, fps))
+        }
+        lines.append("Decoding " + (decoding == .software ? "software" : "VideoToolbox when the codec allows"))
+        if let drawable = videoView {
+            lines.append("Output   " + MacVLCOutput.name(in: drawable))
+        }
+        let audioTrack = player.audioTracks.first(where: { $0.isSelected }) ?? player.audioTracks.first
+        if let track = audioTrack, let audio = track.audio {
+            lines.append(String(format: "Audio    %@  %u ch  %u Hz", Self.fourCC(track.codec), audio.channelsNumber, audio.rate))
+            lines.append("Track    \(track.trackName)")
+        }
+        lines.append("Subs     " + (player.textTracks.first(where: { $0.isSelected })?.trackName ?? "none"))
+        if subtitleDelay != 0 || audioDelay != 0 {
+            lines.append("Delays   subtitles \(SubtitleMenuFormatting.offsetLabel(subtitleDelay))"
+                         + " · audio \(SubtitleMenuFormatting.offsetLabel(audioDelay))")
+        }
+        if let stats = player.media?.statistics {
+            // input_bitrate is in bytes/ms — ×8000 gives bit/s, then to Mb/s.
+            lines.append(String(format: "Input    %.1f Mb/s  ·  demux %.1f Mb/s",
+                                Double(stats.inputBitrate) * 8000 / 1_000_000, Double(stats.demuxBitrate) * 8000 / 1_000_000))
+            lines.append("Frames   \(stats.displayedPictures) shown · \(stats.latePictures) late · \(stats.lostPictures) lost")
+        }
+        clock.setStats(lines.joined(separator: "\n"))
+    }
+
+    /// libvlc packs fourccs low-byte-first (VLC_FOURCC('h','e','v','c')).
+    private static func fourCC(_ code: UInt32) -> String {
+        let bytes = [code & 0xff, (code >> 8) & 0xff, (code >> 16) & 0xff, (code >> 24) & 0xff].map { UInt8($0) }
+        let printable = bytes.map { (32...126).contains($0) ? Character(UnicodeScalar($0)) : "?" }
+        return String(printable).trimmingCharacters(in: .whitespaces)
+    }
 
     // MARK: - Tracks
 
@@ -1264,28 +1676,5 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         playheadWatch.noteOwnSeek()
         player.position = Double(startPosition)
         resumeWait?.seekIssued(now: VLCResumeWait.clock)
-    }
-}
-
-struct MacVLCVideoRepresentable: NSViewRepresentable {
-    let controller: MacVLCController
-
-    func makeNSView(context: Context) -> MacVLCVideoView {
-        let view = MacVLCVideoView()
-        controller.attachVideoView(view)
-        return view
-    }
-
-    func updateNSView(_ view: MacVLCVideoView, context: Context) {}
-}
-
-/// VLC's drawable: says when SwiftUI has put it in a window
-/// (`MacVLCController.startWhenDrawn`).
-final class MacVLCVideoView: VLCVideoView {
-    var onWindow: (() -> Void)?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { onWindow?() }
     }
 }

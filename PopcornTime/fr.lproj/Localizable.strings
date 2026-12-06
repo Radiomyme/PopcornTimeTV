@@ -456,6 +456,12 @@
 "Show Later (%@)" = "Afficher plus tard (%@)";
 "Reset (%@)" = "Réinitialiser (%@)";
 
+/* The Mac VLC player: its full-screen button, and the audio delay of its audio menu — the sound one step earlier or later (%@ = the step, "−0.1 s"; "Reset (%@)" goes back to none). */
+"Enter Full Screen" = "Plein écran";
+"Exit Full Screen" = "Quitter le plein écran";
+"Sound Earlier (%@)" = "Son plus tôt (%@)";
+"Sound Later (%@)" = "Son plus tard (%@)";
+
 /* Apple TV: the next episode proposed near the end of an episode — its two buttons and the countdown (%d = seconds left). */
 "UpNext.PlayNow" = "Lire maintenant";
 "UpNext.BackToVideo" = "Revenir à la vidéo";

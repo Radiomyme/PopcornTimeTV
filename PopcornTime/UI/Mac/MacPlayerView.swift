@@ -422,7 +422,8 @@ private struct MacPlayerSession: View {
                                  boundedStorage: BoundedStorageSession.session(for: controller.streamer),
                                  streamer: controller.streamer,
                                  deficitMonitor: controller.deficitMonitor,
-                                 upNext: controller.upNext)
+                                 upNext: controller.upNext,
+                                 showsStats: $controller.showStats)
                     .ignoresSafeArea()
             } else if let player = controller.player {
                 // Subtitles and the waiting card are drawn in the video's
@@ -2226,6 +2227,8 @@ final class MacPlayerController: ObservableObject {
             vlcStartPosition = ResumePolicy.handOffFraction(reached: fraction)
         }
         print("[Player] native playback unavailable (\(reason)) — handing over to VLC at \(Int(vlcStartPosition * 100)) %")
+        // In AVKit's full screen: VLC comes up in full screen (read before the player view goes).
+        MacVLCFullScreen.noteHandOff()
         // VLC plays from here on (its controller takes the Playback menu):
         // nothing left to ask or to seek.
         MacPlaybackCommandCenter.shared.unregister(self)
