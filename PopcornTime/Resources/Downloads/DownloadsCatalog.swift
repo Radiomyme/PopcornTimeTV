@@ -1,7 +1,8 @@
-// DownloadsCatalog.swift — what the Apple TV's Downloads page says about each
-// download: its title, one status line, the order of the rows and the
-// folders of the download directory nothing owns. Pure values and functions
-// (no PopcornTorrent, no UIKit): the macOS unit tests check them.
+// DownloadsCatalog.swift — what the Downloads pages (Apple TV, iPhone / iPad,
+// Mac) say about each download: its title, one status line, the order of the
+// rows, what a Download button does, and the folders of the download
+// directory nothing owns. Pure values and functions (no PopcornTorrent, no
+// UIKit): the macOS unit tests check them.
 
 import Foundation
 import PopcornKit
@@ -56,6 +57,29 @@ struct DownloadsEntry: Identifiable, Equatable {
 struct DownloadsText {
     var locale: Locale = .current
     var localize: (String) -> String = { Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
+    /// The device's own wording of a few texts (`deviceString`): « .Mac »,
+    /// « .iOS »; nil for the Apple TV's (the plain keys).
+    var deviceSuffix: String? = DownloadsText.platformSuffix
+
+    static var platformSuffix: String? {
+        #if os(macOS)
+        return ".Mac"
+        #elseif os(iOS)
+        return ".iOS"
+        #else
+        return nil
+        #endif
+    }
+
+    /// `key` in this device's words (`key` + `deviceSuffix`) when
+    /// Localizable.strings has them, else the Apple TV's: « 21 GB free on
+    /// this Mac », not « on this Apple TV ».
+    func deviceString(_ key: String) -> String {
+        guard let suffix = deviceSuffix else { return localize(key) }
+        let specific = key + suffix
+        let value = localize(specific)
+        return value == specific ? localize(key) : value
+    }
 
     // MARK: Row
 
@@ -179,6 +203,27 @@ struct DownloadsText {
         return formatter.string(fromByteCount: count)
     }
 
+    /// An action's name in a menu or on a button.
+    func title(of action: DownloadsAction) -> String {
+        switch action {
+        case .play: return localize("Play")
+        case .pause: return localize("Pause")
+        case .resume: return localize("Resume")
+        case .retry: return localize("Try Again")
+        case .delete: return localize("Delete")
+        case .showDownloads: return localize("Downloads.Action.Show")
+        }
+    }
+
+    /// What Delete does, under its question: the space a finished download
+    /// frees on this device, or that a running one stops.
+    func deleteMessage(of entry: DownloadsEntry) -> String {
+        if entry.phase == .finished, let size = entry.totalBytes, size > 0 {
+            return String(format: deviceString("Downloads.Delete.Finished"), bytes(size))
+        }
+        return localize("Downloads.Delete.Active")
+    }
+
     // MARK: Page
 
     /// Beside the storage capsule: « Downloads take 3.4 GB · 21 GB free »,
@@ -186,7 +231,7 @@ struct DownloadsText {
     /// (never « 0 MB »).
     func storageCaption(used: Int64, free: Int64?) -> String {
         if used < 1_000_000, let free {
-            return String(format: localize("Downloads.Storage.Free"), bytes(free))
+            return String(format: deviceString("Downloads.Storage.Free"), bytes(free))
         }
         return storage(used: used, free: free)
     }
@@ -202,7 +247,7 @@ struct DownloadsText {
     /// (« This download needs 18.4 GB; 6.2 GB is free on this Apple TV. »).
     func spaceWarning(needed: Int64?, free: Int64?) -> String? {
         guard let needed, let free, needed > 0, !DownloadsCatalog.fits(needed: needed, free: free) else { return nil }
-        return String(format: localize("Downloads.NoSpace.Message"), bytes(needed), bytes(free))
+        return String(format: deviceString("Downloads.NoSpace.Message"), bytes(needed), bytes(free))
     }
 
     /// Why a download stopped, short, in the UI's language (the engine's
@@ -260,7 +305,53 @@ enum DownloadsFailure: Equatable {
     }
 }
 
+/// What can be done with a download: a row's menu, a title page's Download
+/// control (`DownloadsCatalog.actions`).
+enum DownloadsAction: String {
+    case play, pause, resume, retry, delete, showDownloads
+}
+
 enum DownloadsCatalog {
+
+    // MARK: Badge, Download buttons
+
+    /// Downloads downloading, waiting or paused: a Downloads tab's badge
+    /// (a failed one waits for the user, it is not counted).
+    static func activeCount(_ entries: [DownloadsEntry]) -> Int {
+        entries.filter { entry in
+            guard entry.isActive else { return false }
+            if case .failed = entry.phase { return false }
+            return true
+        }.count
+    }
+
+    /// Whether the downloads need the computer awake: one downloads or looks
+    /// for its sources (paused, failed and finished ones write nothing).
+    static func keepsAwake(_ entries: [DownloadsEntry]) -> Bool {
+        entries.contains { $0.phase == .downloading || $0.phase == .waiting }
+    }
+
+    /// What can be done with a download, in menu order (Delete last).
+    static func actions(for entry: DownloadsEntry) -> [DownloadsAction] {
+        switch entry.phase {
+        case .finished: return [.play, .delete]
+        case .downloading: return [.pause, .delete]
+        // Still looking for its sources: nothing to pause yet.
+        case .waiting: return [.delete]
+        case .paused: return [.resume, .delete]
+        case .failed: return [.retry, .delete]
+        }
+    }
+
+    // MARK: Folder
+
+    /// The Mac's downloads folder: the app's own in Application Support
+    /// (« <support>/<bundle id>/Downloads »), never the user's Documents,
+    /// which PopcornTorrent would pick for an app that is not sandboxed.
+    static func appOwnedDownloadDirectory(applicationSupport: String, bundleID: String?) -> String {
+        let owner = bundleID.flatMap { $0.isEmpty ? nil : $0 } ?? "PopcornTime"
+        return ((applicationSupport as NSString).appendingPathComponent(owner) as NSString).appendingPathComponent("Downloads")
+    }
 
     // MARK: Kids profiles
 

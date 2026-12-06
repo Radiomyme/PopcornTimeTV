@@ -1,11 +1,12 @@
-// DownloadsStore.swift — the Apple TV's offline downloads, between
-// PopcornTorrent's download manager and the Downloads page: the rows it
-// shows, and what the manager leaves to the app.
+// DownloadsStore.swift — the offline downloads of the three apps, between
+// PopcornTorrent's download manager and the Downloads pages (Apple TV,
+// iPhone / iPad, Mac): the rows they show, and what the manager leaves to
+// the app.
 //
 // The manager (PopcornTorrent, frozen) drops a failed download from both of
 // its lists, saves a download's progress only when its file is chosen and
-// when it finishes, and resumes nothing after a relaunch on tvOS (its
-// foreground observer is iOS-only). So, app-side:
+// when it finishes, and resumes nothing after a relaunch on tvOS and macOS
+// (its foreground observer is iOS-only). So, app-side:
 // - a failed download stays listed, with the engine's reason, until it is
 //   tried again or deleted (its files with it);
 // - the progress is saved every 5 % or 30 s and when the app leaves the
@@ -15,9 +16,25 @@
 // - at launch, folders of the download directory that no download owns (a
 //   download stopped while its magnet resolved, a crash before its first
 //   save) are deleted.
+// Per platform:
+// - Mac: the manager's folder would be ~/Documents/Downloads (the user's own
+//   Documents: the app is not sandboxed). `DownloadsLocation` moves it into
+//   the app's Application Support folder before the manager first loads;
+//   nothing here touches the manager when that failed (`isAvailable`).
+//   While a download runs the app holds an activity (no App Nap, no idle
+//   sleep): downloads go on with the window closed or hidden.
+// - iPhone / iPad: the manager pauses every download when the app goes to
+//   the background and resumes them all when it comes back (iOS suspends
+//   the app: libtorrent cannot run then). The ones the user had paused are
+//   paused again (`foregroundReturned`).
 
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import Combine
+import ObjectiveC
 import MediaPlayer.MPMediaItem
 import PopcornKit
 import PopcornTorrent
@@ -35,7 +52,19 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     @Published private(set) var freeBytes: Int64?
 
     /// Downloads downloading, waiting or paused (the tab's badge).
-    var activeCount: Int { entries.filter { $0.isActive && !isFailed($0) }.count }
+    var activeCount: Int { DownloadsCatalog.activeCount(entries) }
+
+    /// Whether this app has offline downloads: always on the Apple TV and
+    /// the iPhone / iPad; on the Mac once their folder is the app's own
+    /// (`DownloadsLocation`). False: no Download button, no Downloads page,
+    /// and the manager is never asked (it would create its folder).
+    static var isAvailable: Bool {
+        #if os(macOS)
+        return DownloadsLocation.isInstalled
+        #else
+        return true
+        #endif
+    }
 
     private var manager: PTTorrentDownloadManager { PTTorrentDownloadManager.shared() }
 
@@ -49,6 +78,10 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     private var lastMeasure = Date.distantPast
     private var started = false
     private let saveQueue = DispatchQueue(label: "DownloadsStore.save", qos: .utility)
+    #if os(macOS)
+    /// Held while a download runs or looks for its sources (`updateActivity`).
+    private var activity: NSObjectProtocol?
+    #endif
 
     private static let userPausedKey = "downloadsUserPaused"
     /// The file size, kept in the download's plist (`mediaMetadata`): a
@@ -61,19 +94,37 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
 
     // MARK: - Launch
 
-    /// At launch (`AppDelegate`): listens to the manager, cleans the
-    /// download directory, resumes what was running.
+    /// At launch (the app delegate, the Mac's and the iPhone's launch):
+    /// listens to the manager, cleans the download directory, resumes what
+    /// was running.
     func start() {
-        guard !started else { return }
+        guard !started, Self.isAvailable else { return }
         started = true
+        DownloadsLocation.excludeFromBackup()
         manager.add(self)
         removeOrphanFolders()
         resumeInterruptedDownloads()
         let center = NotificationCenter.default
-        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
-                     UIApplication.willTerminateNotification] {
+        #if os(macOS)
+        // A Mac app is not suspended: saved when it goes behind another, is
+        // hidden, and when it quits.
+        let saves: [Notification.Name] = [NSApplication.didResignActiveNotification, NSApplication.didHideNotification,
+                                          NSApplication.willTerminateNotification]
+        #else
+        let saves: [Notification.Name] = [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                                          UIApplication.willTerminateNotification]
+        #endif
+        for name in saves {
             center.addObserver(self, selector: #selector(saveAll), name: name, object: nil)
         }
+        #if os(iOS)
+        center.addObserver(self, selector: #selector(foregroundReturned), name: UIApplication.willEnterForegroundNotification, object: nil)
+        #endif
+        #if os(macOS)
+        // What the downloads in progress still have to write is not free
+        // for a stream's bounded storage (`pendingDownloadBytes`).
+        BoundedStorageSession.countsOfflineDownloads = true
+        #endif
         refreshNow()
         measureStorage()
     }
@@ -93,6 +144,22 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         }
     }
 
+    #if os(iOS)
+    /// Back from the background: the manager resumed every download, the
+    /// ones the user paused included (after its own observer, one turn later).
+    @objc private func foregroundReturned() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let userPaused = self.userPaused
+            for download in self.manager.activeDownloads where download.downloadStatus == .downloading {
+                guard let id = Self.mediaID(of: download), userPaused.contains(id) else { continue }
+                download.pause()
+            }
+            self.refreshNow()
+        }
+    }
+    #endif
+
     // MARK: - Rows
 
     private func scheduleRefresh() {
@@ -108,6 +175,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     }
 
     func refreshNow() {
+        guard started else { return }
         var seen = Set<String>()
         var rows: [DownloadsEntry] = []
         for download in manager.activeDownloads + manager.completedDownloads {
@@ -122,6 +190,9 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             rows.append(entry)
         }
         if rows != entries { entries = rows }
+        #if os(macOS)
+        updateActivity()
+        #endif
         if Date().timeIntervalSince(lastMeasure) > 10 { measureStorage() }
     }
 
@@ -132,8 +203,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         let kind: DownloadsEntry.Kind
         var titleID: String? = id
         var artwork = metadata[MPMediaItemPropertyArtwork] as? String
-        if let type = metadata[MPMediaItemPropertyMediaType] as? NSNumber,
-           MPMediaType(rawValue: type.uintValue) == .episode {
+        if let type = metadata[MPMediaItemPropertyMediaType] as? NSNumber, type.uintValue == Self.episodeMediaType {
             let show = metadata[MPMediaItemPropertyShow] as? [String: Any]
             kind = .episode(show: show?[MPMediaItemPropertyTitle] as? String ?? "",
                             season: metadata[MPMediaItemPropertySeason] as? Int ?? 0,
@@ -188,21 +258,97 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         return live > 0 ? live : nil
     }
 
+    /// PopcornKit's media type of an episode (`Episode.mediaItemDictionary`):
+    /// the tvOS app's own `MPMediaType`, which the Mac and the iPhone have not.
+    static let episodeMediaType: UInt = 1 << 14
+
     static func mediaID(of download: PTTorrentDownload) -> String? {
         download.mediaMetadata[MPMediaItemPropertyPersistentID] as? String
     }
 
-    private func isFailed(_ entry: DownloadsEntry) -> Bool {
-        if case .failed = entry.phase { return true }
-        return false
-    }
-
     /// The download of a row: listed by the manager, or failed.
     func download(_ id: String) -> PTTorrentDownload? {
-        (manager.activeDownloads + manager.completedDownloads).first { Self.mediaID(of: $0) == id } ?? failed[id]?.download
+        guard started else { return nil }
+        return (manager.activeDownloads + manager.completedDownloads).first { Self.mediaID(of: $0) == id } ?? failed[id]?.download
+    }
+
+    /// The finished download of a movie or an episode: what plays instead of
+    /// a stream (its file, no torrent), as `Media.completedDownload` on tvOS.
+    /// Nil when its file is gone (deleted in the Finder): the title streams.
+    func finishedDownload(of id: String) -> PTTorrentDownload? {
+        guard started, let download = manager.completedDownloads.first(where: {
+            Self.mediaID(of: $0) == id && $0.downloadStatus == .finished
+        }), let folder = download.savePath, let name = download.fileName,
+              FileManager.default.fileExists(atPath: (folder as NSString).appendingPathComponent(name)) else { return nil }
+        return download
+    }
+
+    /// The row of `id`, as last refreshed.
+    func entry(_ id: String) -> DownloadsEntry? {
+        entries.first { $0.id == id }
+    }
+
+    /// The state a title page's Download control shows for `id`; nil where
+    /// the app has no downloads.
+    func controlState(of id: String) -> GlassDownloadState? {
+        guard Self.isAvailable else { return nil }
+        guard let entry = entry(id) else { return .idle }
+        switch entry.phase {
+        case .waiting: return .pending
+        case .downloading: return .downloading(progress: entry.progress)
+        case .paused: return .paused(progress: entry.progress)
+        case .finished: return .downloaded
+        // The control offers the download again (`start` tries it again).
+        case .failed: return .idle
+        }
+    }
+
+    /// The movie or the episode a download was made of (its plist): what the
+    /// players are given for a download played from its file.
+    func media(of id: String) -> Media? {
+        guard let metadata = download(id)?.mediaMetadata else { return nil }
+        return Movie(metadata) ?? Episode(metadata)
+    }
+
+    /// The downloaded file (finished or not), for the Mac's « Show in Finder ».
+    func fileURL(of id: String) -> URL? {
+        guard let download = download(id), let folder = download.savePath ?? failed[id]?.folder else { return nil }
+        guard let name = download.fileName, !name.isEmpty else { return URL(fileURLWithPath: folder, isDirectory: true) }
+        return URL(fileURLWithPath: folder).appendingPathComponent(name)
     }
 
     // MARK: - Actions
+
+    /// What `start` did.
+    enum StartResult: Equatable {
+        case started
+        /// The release does not fit: the sentence to show (`spaceWarning`).
+        case noSpace(String)
+        /// Already listed (running, paused or downloaded): nothing started.
+        case alreadyListed
+        case unavailable
+    }
+
+    /// A new download of `media` (a movie or an episode) from `torrent`, its
+    /// file chosen as a stream's (`PTTorrentStreamer.fileSelection`). A
+    /// failed download of the same title is tried again instead.
+    @discardableResult
+    func start(_ media: Media, torrent: Torrent) -> StartResult {
+        guard started else { return .unavailable }
+        if failed[media.id] != nil {
+            retry(media.id)
+            return .started
+        }
+        guard download(media.id) == nil else { return .alreadyListed }
+        // Too big for the space left: said now, not as a failure later.
+        if let warning = spaceWarning(for: torrent) { return .noSpace(warning) }
+        markUserPaused(media.id, false)
+        manager.startDownloading(fromFileOrMagnetLink: torrent.url, mediaMetadata: media.mediaItemDictionary,
+                                 selectFileTDownload: PTTorrentStreamer.fileSelection(for: torrent.url, media: media, torrent: torrent))
+        print("[Downloads] started \(media.id) (\(torrent.quality ?? "?"))")
+        refreshNow()
+        return .started
+    }
 
     func pause(_ id: String) {
         markUserPaused(id, true)
@@ -233,6 +379,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         for entry in entries where entry.phase == .paused { resume(entry.id) }
     }
 
+    #if os(tvOS)
     /// Plays a finished download from its file (no torrent).
     func play(_ id: String) {
         guard let download = download(id), download.downloadStatus == .finished else { return }
@@ -240,6 +387,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         guard let media: Media = Movie(metadata) ?? Episode(metadata) else { return }
         AppDelegate.shared.play(media, torrent: Torrent())
     }
+    #endif
 
     /// Stops the download if it runs and deletes its files; `completion`
     /// once the folder is gone (or after a few seconds).
@@ -308,6 +456,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     /// the bytes on disk of each download's folder (allocated, not the
     /// files' nominal size: a download in progress takes what it has).
     func measureStorage() {
+        guard started else { return }
         lastMeasure = Date()
         guard let directory = PTTorrentDownload.downloadDirectory() else { return }
         let folders = Set((manager.activeDownloads + manager.completedDownloads).compactMap(\.savePath)
@@ -320,7 +469,9 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         let simulated: Int64? = nil
         #endif
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let used = simulated ?? folders.reduce(Int64(0)) { $0 + FileManager.default.allocatedSize(atPath: $1) }
+            let used = simulated ?? folders.reduce(Int64(0)) {
+                $0 + TorrentCachePurge.allocatedSize(of: URL(fileURLWithPath: $1, isDirectory: true))
+            }
             let free = Self.freeSpace(at: directory)
             DispatchQueue.main.async {
                 if self?.usedBytes != used { self?.usedBytes = used }
@@ -330,8 +481,16 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     }
 
     static func freeSpace(at path: String) -> Int64? {
-        // tvOS has no « important usage » capacity: the volume's free space.
         let url = URL(fileURLWithPath: path)
+        #if !os(tvOS)
+        // What the system can make room for (purgeable files included), as
+        // the Finder and Settings › Storage count it.
+        if let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let capacity = values.volumeAvailableCapacityForImportantUsage, capacity > 0 {
+            return capacity
+        }
+        #endif
+        // tvOS has no « important usage » capacity: the volume's free space.
         if let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
            let capacity = values.volumeAvailableCapacity, capacity > 0 {
             return Int64(capacity)
@@ -342,7 +501,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
 
     /// Before a new download: nil when `torrent` fits, else why it cannot.
     func spaceWarning(for torrent: Torrent) -> String? {
-        guard let directory = PTTorrentDownload.downloadDirectory() else { return nil }
+        guard Self.isAvailable, let directory = PTTorrentDownload.downloadDirectory() else { return nil }
         return DownloadsText().spaceWarning(needed: torrent.streamedFileBytes ?? torrent.sizeInBytes,
                                             free: Self.freeSpace(at: directory))
     }
@@ -378,6 +537,26 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             save(download)
         }
     }
+
+    // MARK: - Keeping the Mac awake
+
+    #if os(macOS)
+    /// An activity while a download runs or looks for its sources: App Nap
+    /// would slow the torrent's timers down to a crawl with the window
+    /// hidden, and idle sleep would stop it. The display may sleep.
+    private func updateActivity() {
+        let needed = DownloadsCatalog.keepsAwake(entries)
+        if needed, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
+                                                             reason: "Offline downloads in progress")
+            print("[Downloads] activity held: a download runs")
+        } else if !needed, let held = activity {
+            ProcessInfo.processInfo.endActivity(held)
+            activity = nil
+            print("[Downloads] activity released")
+        }
+    }
+    #endif
 
     // MARK: - User-paused downloads
 
@@ -423,7 +602,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             }
             for name in DownloadsCatalog.orphans(folders, owned: owned, now: Date()) {
                 let path = (directory as NSString).appendingPathComponent(name)
-                let size = fm.allocatedSize(atPath: path)
+                let size = TorrentCachePurge.allocatedSize(of: URL(fileURLWithPath: path, isDirectory: true))
                 try? fm.removeItem(atPath: path)
                 print("[Downloads] removed an orphan folder (\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)))")
             }
@@ -478,11 +657,25 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             let text = DownloadsText()
             self.failed[id] = (download, text.failureReason(failure), download.savePath)
             self.refreshNow()
-            let alert = UIAlertController(title: "Download Failed".localized, message: text.failureSentence(failure) + ".",
-                                          preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "OK".localized, style: .default, handler: nil))
-            alert.show(animated: true)
+            Self.tell(title: "Download Failed".localized, message: text.failureSentence(failure) + ".")
         }
+    }
+
+    /// An alert wherever the user is, as on the Apple TV. The Mac: over the
+    /// window in front; none open, the row says it.
+    private static func tell(title: String, message: String) {
+        #if os(macOS)
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK".localized)
+        alert.beginSheetModal(for: window)
+        #else
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK".localized, style: .default, handler: nil))
+        alert.show(animated: true)
+        #endif
     }
 
     /// The failure in the app's terms, as streaming reads it (`StreamFailure`).
@@ -505,6 +698,96 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
 
     private func onMain(_ work: @escaping () -> Void) {
         if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+    }
+}
+
+// MARK: - Playing a download
+
+extension PTTorrentStreamer {
+    /// `startStreaming`, or — a finished offline download — its file at once
+    /// (`PTTorrentDownload.play`: no torrent, no web server; the file's URL
+    /// as both URLs). The players' start paths stay the same for both.
+    func startStreamingOrPlayingDownload(fromMultiTorrentFileOrMagnetLink link: String,
+                                         progress: @escaping PTTorrentStreamerProgress,
+                                         readyToPlay: @escaping PTTorrentStreamerReadyToPlay,
+                                         failure: @escaping PTTorrentStreamerFailure,
+                                         selectFileToStream: @escaping PTTorrentStreamerSelection) {
+        if let download = self as? PTTorrentDownload, download.downloadStatus == .finished {
+            download.play { videoFileURL, videoFilePath in readyToPlay(videoFileURL, videoFilePath) }
+            return
+        }
+        startStreaming(fromMultiTorrentFileOrMagnetLink: link, progress: progress, readyToPlay: readyToPlay,
+                       failure: failure, selectFileToStream: selectFileToStream)
+    }
+}
+
+// MARK: - Where the downloads are
+
+/// The folder of the offline downloads: PopcornTorrent's own
+/// (`PTTorrentDownload.downloadDirectory`) — Caches/Downloads on the Apple
+/// TV, Documents/Downloads in the iPhone's container — except on the Mac,
+/// where that is the user's ~/Documents/Downloads. There it is the app's
+/// own folder in Application Support, set before the manager first loads.
+enum DownloadsLocation {
+    #if os(macOS)
+    /// The downloads' folder is the app's own: downloads can be offered.
+    private(set) static var isInstalled = false
+
+    /// ~/Library/Application Support/<bundle id>/Downloads, created.
+    static let macDirectory: String? = {
+        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let path = DownloadsCatalog.appOwnedDownloadDirectory(applicationSupport: support.path,
+                                                              bundleID: Bundle.main.bundleIdentifier)
+        do {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        } catch {
+            print("[Downloads] cannot create the downloads folder: \(error.localizedDescription)")
+            return nil
+        }
+        return path
+    }()
+
+    /// At launch, before anything asks the download manager: its class
+    /// method answers the app's folder. PopcornTorrent offers no setting for
+    /// it (`downloadDirectoryOverride` is per stream, and the manager starts
+    /// its downloads itself), so the method's implementation is replaced —
+    /// only PTTorrentDownload's own (streams keep their temporary folder),
+    /// and only when the class defines it.
+    static func install() {
+        guard !isInstalled, let directory = macDirectory else { return }
+        let selector = NSSelectorFromString("downloadDirectory")
+        guard let metaclass = object_getClass(PTTorrentDownload.self),
+              Self.defines(selector, in: metaclass),
+              let method = class_getClassMethod(PTTorrentDownload.self, selector) else {
+            print("[Downloads] PopcornTorrent changed: no download folder of the app's own, no downloads")
+            return
+        }
+        let answer: @convention(block) (AnyObject) -> NSString? = { _ in directory as NSString }
+        method_setImplementation(method, imp_implementationWithBlock(answer))
+        isInstalled = PTTorrentDownload.downloadDirectory() == directory
+            && PTTorrentStreamer.downloadDirectory() != directory
+        print("[Downloads] folder: " + (isInstalled ? "the app's own (Application Support)" : "unchanged — no downloads"))
+    }
+
+    /// Whether `selector` is implemented by `metaclass` itself (not inherited).
+    private static func defines(_ selector: Selector, in metaclass: AnyClass) -> Bool {
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(metaclass, &count) else { return false }
+        defer { free(methods) }
+        return (0..<Int(count)).contains { method_getName(methods[$0]) == selector }
+    }
+    #endif
+
+    /// Films are large and can be downloaded again: kept out of iCloud and
+    /// Time Machine backups (the Apple TV backs nothing up).
+    static func excludeFromBackup() {
+        #if !os(tvOS)
+        guard DownloadsStore.isAvailable, let path = PTTorrentDownload.downloadDirectory() else { return }
+        var url = URL(fileURLWithPath: path, isDirectory: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        #endif
     }
 }
 
@@ -576,7 +859,7 @@ enum DownloadsDebug {
 
     /// Writes the fixtures (AppDelegate, before anything uses the manager).
     static func prepareAtLaunch() {
-        guard isActive, let directory = PTTorrentDownload.downloadDirectory() else { return }
+        guard isActive, DownloadsStore.isAvailable, let directory = PTTorrentDownload.downloadDirectory() else { return }
         let fm = FileManager.default
         for name in (try? fm.contentsOfDirectory(atPath: directory)) ?? [] where name.hasPrefix("Fixture ") {
             try? fm.removeItem(atPath: (directory as NSString).appendingPathComponent(name))
@@ -605,7 +888,7 @@ enum DownloadsDebug {
                 ]
                 metadata = [
                     MPMediaItemPropertyTitle: fixture.title,
-                    MPMediaItemPropertyMediaType: NSNumber(value: MPMediaType.episode.rawValue),
+                    MPMediaItemPropertyMediaType: NSNumber(value: DownloadsStore.episodeMediaType),
                     MPMediaItemPropertyPersistentID: fixture.id,
                     MPMediaItemPropertyArtwork: backdrop(show.id),
                     MPMediaItemPropertyBackgroundArtwork: backdrop(show.id),

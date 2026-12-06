@@ -1105,3 +1105,16 @@
 "Player.SkipRecap" = "تخطي الملخص";
 "Player.SkipCredits" = "تخطي شارة النهاية";
 "Player.SkipPreview" = "تخطي المقتطف";
+
+/* Downloads on the Mac and the iPhone / iPad: the release sheet's hint, the Mac's row menu, and each device's own wording of the Apple TV's texts (DownloadsText.deviceString). */
+"Downloads.Choose.Hint" = "الملفات الأكبر أوضح صورةً وتشغل مساحة أكبر.";
+"Downloads.Action.Finder" = "إظهار في Finder";
+"Downloads.Action.Page" = "الانتقال إلى الصفحة";
+"Downloads.Footer.Mac" = "تبقى التنزيلات على Mac هذا حتى تحذفها. تستمر والنافذة مغلقة، وتُستأنف عند فتح التطبيق مرة أخرى.";
+"Downloads.Footer.iOS" = "تبقى التنزيلات على هذا الجهاز حتى تحذفها. تتوقف مؤقتًا عند مغادرة التطبيق وتُستأنف عند عودتك.";
+"Downloads.Storage.Free.Mac" = "%@ متاحة على Mac هذا";
+"Downloads.Storage.Free.iOS" = "%@ متاحة على هذا الجهاز";
+"Downloads.NoSpace.Message.Mac" = "يحتاج هذا التنزيل إلى %1$@، والمتاح على Mac هذا %2$@. احذف تنزيلًا أو أفرغ بعض المساحة، ثم حاول مجددًا.";
+"Downloads.NoSpace.Message.iOS" = "يحتاج هذا التنزيل إلى %1$@، والمتاح على هذا الجهاز %2$@. احذف تنزيلًا أو أفرغ بعض المساحة، ثم حاول مجددًا.";
+"Downloads.Delete.Finished.Mac" = "يحرّر %@ على Mac هذا.";
+"Downloads.Delete.Finished.iOS" = "يحرّر %@ على هذا الجهاز.";

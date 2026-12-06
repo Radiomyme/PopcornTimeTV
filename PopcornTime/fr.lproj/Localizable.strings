@@ -804,3 +804,16 @@
 "Player.SkipRecap" = "Passer le récap";
 "Player.SkipCredits" = "Passer le générique";
 "Player.SkipPreview" = "Passer l’aperçu";
+
+/* Downloads on the Mac and the iPhone / iPad: the release sheet's hint, the Mac's row menu, and each device's own wording of the Apple TV's texts (DownloadsText.deviceString). */
+"Downloads.Choose.Hint" = "Plus le fichier est lourd, plus l’image est belle et plus il prend de place.";
+"Downloads.Action.Finder" = "Afficher dans le Finder";
+"Downloads.Action.Page" = "Aller à la page";
+"Downloads.Footer.Mac" = "Les téléchargements restent sur ce Mac jusqu’à ce que vous les supprimiez. Ils continuent fenêtre fermée et reprennent à la prochaine ouverture de l’app.";
+"Downloads.Footer.iOS" = "Les téléchargements restent sur cet appareil jusqu’à ce que vous les supprimiez. Ils se mettent en pause quand vous quittez l’app et reprennent à votre retour.";
+"Downloads.Storage.Free.Mac" = "%@ libres sur ce Mac";
+"Downloads.Storage.Free.iOS" = "%@ libres sur cet appareil";
+"Downloads.NoSpace.Message.Mac" = "Ce téléchargement demande %1$@ et il reste %2$@ sur ce Mac. Supprimez un téléchargement ou libérez de l’espace, puis réessayez.";
+"Downloads.NoSpace.Message.iOS" = "Ce téléchargement demande %1$@ et il reste %2$@ sur cet appareil. Supprimez un téléchargement ou libérez de l’espace, puis réessayez.";
+"Downloads.Delete.Finished.Mac" = "Libère %@ sur ce Mac.";
+"Downloads.Delete.Finished.iOS" = "Libère %@ sur cet appareil.";

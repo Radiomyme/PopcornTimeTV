@@ -790,13 +790,13 @@ final class BoundedStorageSession {
     /// it refused bounded streams with -5 for space it would never take
     /// (verify-storage F5); when it moves again the next tick counts it, and
     /// the budget and PopcornTorrent's free space follow. Main queue (the
-    /// download manager's list). macOS: 0, the Mac app has no offline
-    /// downloads, and asking the manager creates ~/Documents/Downloads
-    /// (verify-regressions 1).
+    /// download manager's list). macOS: 0 until the downloads' folder is the
+    /// app's own (`countsOfflineDownloads`): asking the manager before
+    /// creates ~/Documents/Downloads (verify-regressions 1).
     static func pendingDownloadBytes() -> Int64 {
         #if os(macOS)
-        return 0
-        #else
+        guard countsOfflineDownloads else { return 0 }
+        #endif
         let now = uptime
         var pending: Int64 = 0
         var seen: [ObjectIdentifier: TimeInterval] = [:]
@@ -813,8 +813,11 @@ final class BoundedStorageSession {
         }
         downloadLastMoving = seen
         return pending
-        #endif
     }
+
+    /// The Mac: the offline downloads' folder is the app's own and the
+    /// download manager may be asked (`DownloadsStore.start`).
+    static var countsOfflineDownloads = false
 
     /// `pendingDownloadBytes`: when each download in progress last had a
     /// peer or a speed (uptime). Main queue.
@@ -841,7 +844,10 @@ extension PTTorrentStreamer {
     /// `totalProgress` is the share downloaded once); full mode,
     /// `totalProgress` reaching 1, exactly as before.
     var isWholeFileOnDisk: Bool {
-        storageMode == .bounded ? isFileComplete : StarvationPolicy.isComplete(progress: torrentStatus.totalProgress)
+        // A finished offline download: its file, whole (its torrent status
+        // is reset to 0 once a player has closed it).
+        if let download = self as? PTTorrentDownload, download.downloadStatus == .finished { return true }
+        return storageMode == .bounded ? isFileComplete : StarvationPolicy.isComplete(progress: torrentStatus.totalProgress)
     }
 }
 
