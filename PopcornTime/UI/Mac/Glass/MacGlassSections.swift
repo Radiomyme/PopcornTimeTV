@@ -8,6 +8,34 @@ import PopcornKit
 
 // MARK: - Episodes
 
+/// The panel under the shelf, the only reader of the hovered episode: the
+/// pointer crossing the stills redraws the panel, not the whole section.
+private struct MacGlassEpisodePanelHost: View {
+    let episodes: [GlassEpisode]
+    let entryEpisodeID: String?
+    @Binding var highlightedEpisodeID: String?
+    let onExpand: (GlassExpandedText) -> Void
+
+    var body: some View {
+        if let episode = panelEpisode {
+            MacGlassEpisodePanel(episode: episode) {
+                onExpand(GlassExpandedText(title: episode.title,
+                                           subtitle: MacGlassEpisodePanel.subtitle(of: episode),
+                                           body: episode.summary))
+            }
+            .padding(.horizontal, MacGlassMetrics.sideInset)
+            .padding(.top, 2)
+        }
+    }
+
+    /// The hovered episode, else the up-next one, else the season's first.
+    private var panelEpisode: GlassEpisode? {
+        if let id = highlightedEpisodeID, let hit = episodes.first(where: { $0.id == id }) { return hit }
+        if let id = entryEpisodeID, let hit = episodes.first(where: { $0.id == id }) { return hit }
+        return episodes.first
+    }
+}
+
 struct MacGlassEpisodesSection: View {
     let model: GlassDetailModel
     let actions: GlassDetailActions
@@ -35,24 +63,12 @@ struct MacGlassEpisodesSection: View {
                     tile(episode)
                 }
             }
-            if let episode = panelEpisode(in: episodes) {
-                MacGlassEpisodePanel(episode: episode) {
-                    onExpand(GlassExpandedText(title: episode.title,
-                                               subtitle: MacGlassEpisodePanel.subtitle(of: episode),
-                                               body: episode.summary))
-                }
-                .padding(.horizontal, MacGlassMetrics.sideInset)
-                .padding(.top, 2)
-            }
+            MacGlassEpisodePanelHost(episodes: episodes,
+                                     entryEpisodeID: model.entryEpisodeID,
+                                     highlightedEpisodeID: $highlightedEpisodeID,
+                                     onExpand: onExpand)
         }
         .padding(.top, MacGlassMetrics.sectionSpacing)
-    }
-
-    /// The hovered episode, else the up-next one, else the season's first.
-    private func panelEpisode(in episodes: [GlassEpisode]) -> GlassEpisode? {
-        if let id = highlightedEpisodeID, let hit = episodes.first(where: { $0.id == id }) { return hit }
-        if let id = model.entryEpisodeID, let hit = episodes.first(where: { $0.id == id }) { return hit }
-        return episodes.first
     }
 
     // MARK: Seasons

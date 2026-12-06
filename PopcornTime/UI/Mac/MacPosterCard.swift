@@ -154,19 +154,42 @@ struct MacPosterCard: View {
 struct MacPosterLink<Item: MacCatalogItem>: View {
     let item: Item
     let size: CGSize
+    /// Changed by a grid shown again (`MacCatalogGridView`): the card is
+    /// made again, with the facts the Home recorded meanwhile.
+    var revision = 0
     @EnvironmentObject private var library: MacLibraryState
 
     var body: some View {
-        let inWatchlist = library.isInWatchlist(item)
-        let watched = library.isWatched(item)
         #if DEBUG
         // `-PTDebugTour lift:<n>`: this poster drawn as under the pointer.
         let forced = library.debugLiftedID == item.id
         #else
         let forced = false
         #endif
+        // The card is made here, at each library change as before (it reads
+        // the Home's facts, which nothing observes); the poster below is
+        // drawn again only if its card or its marks changed.
+        MacPosterLinkBody(item: item, card: MacGridCard.item(item), size: size, inWatchlist: library.isInWatchlist(item),
+                          watched: library.isWatched(item), forced: forced, library: library)
+    }
+}
+
+/// The poster of `MacPosterLink`, given its card and marks: it does not
+/// follow the library itself, so it is not drawn again when another
+/// title's marks change.
+private struct MacPosterLinkBody<Item: MacCatalogItem>: View {
+    let item: Item
+    let card: HomeItem
+    let size: CGSize
+    let inWatchlist: Bool
+    let watched: Bool
+    let forced: Bool
+    /// For the context menu's actions only.
+    let library: MacLibraryState
+
+    var body: some View {
         NavigationLink(value: item) {
-            MacPosterCard(item: MacGridCard.item(item), size: size, isWatched: watched, isInWatchlist: inWatchlist)
+            MacPosterCard(item: card, size: size, isWatched: watched, isInWatchlist: inWatchlist)
         }
         .buttonStyle(HomeCardButtonStyle(isHoverForced: forced) { inside in
             // The page of the poster the pointer rests on is asked ahead
@@ -226,7 +249,9 @@ struct MacPosterSection<Item: MacCatalogItem>: View {
                 }
             }
             .padding(.horizontal, grid.sideInset)
-            .environment(\.homeHiddenBadges, HomeListBadges.hidden(items: items.prefix(40).map { MacGridCard.sourceItem($0) }))
+            // No badge hidden in a grid without a shelf: set so no ancestor's
+            // set is inherited, without building cards for it.
+            .environment(\.homeHiddenBadges, [])
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .macGridWidth($width)
@@ -287,11 +312,15 @@ struct MacPageTitle: View {
     }
 }
 
-/// The page draws its own title (`MacPageTitle`): none in the bar.
+/// The page draws its own title (`MacPageTitle`): none in the bar. A page
+/// kept alive while hidden (`isShown` false) leaves the bar to the page
+/// on screen.
 struct MacNoBarTitle: ViewModifier {
+    var isShown = true
+
     func body(content: Content) -> some View {
         if #available(macOS 15.0, *) {
-            content.toolbar(removing: .title)
+            content.toolbar(removing: isShown ? .title : nil)
         } else {
             content
         }

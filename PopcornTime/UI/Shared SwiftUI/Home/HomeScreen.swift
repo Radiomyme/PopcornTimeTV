@@ -69,6 +69,14 @@ struct HomeScreen: View {
     @Environment(\.displayScale) private var displayScale
     /// The artwork of the shelf below the last one drawn, fetched ahead.
     @State private var prefetcher = ArtworkPrefetcher()
+    /// What `pageHarmony()` and `shownShelves` last worked out. Not observed:
+    /// written while the page is drawn.
+    @State private var harmonyMemo = HarmonyMemo()
+
+    private final class HarmonyMemo {
+        var page: (shelves: [HomeShelf], hero: [HomeItem], library: Int, value: HomeHarmony)?
+        var shown: (input: [HomeShelf], value: [HomeShelf])?
+    }
 
     private enum Paint {
         /// Nothing known yet: the disk has not been read.
@@ -118,22 +126,13 @@ struct HomeScreen: View {
                         #endif
                     }
                 }
-                .onChange(of: controls?.shelfRequest) { _, request in
-                    guard let request, state.shelves.contains(where: { $0.id == request.shelf }) else { return }
-                    scroll(reader, to: request.shelf, anchor: UnitPoint(x: 0.5, y: 0.16))
-                }
-                // The keyboard went to another shelf, or back to the
-                // carousel: the page follows it.
-                .onChange(of: controls?.cursorCard) { old, card in
-                    // The keyboard's card: its page is asked ahead, as the
-                    // pointer's is (`DetailStore.prewarm`). Off its card,
-                    // the warm-up goes back to the card under the pointer.
-                    DetailStore.shared.prewarm(controls?.warmCard.flatMap(item(at:)))
-                    guard old?.shelf != card?.shelf else { return }
-                    if let card {
-                        scroll(reader, to: card.shelf, anchor: .center)
-                    } else {
-                        scroll(reader, to: HomeScreen.topID, anchor: .top)
+                // The keyboard's moves, followed by a view of their own:
+                // an arrow key does not draw the whole page again.
+                .background {
+                    if let controls {
+                        HomeScrollFollower(controls: controls, state: state) { id, anchor in
+                            scroll(reader, to: id, anchor: anchor)
+                        }
                     }
                 }
             }
@@ -173,11 +172,6 @@ struct HomeScreen: View {
         .accessibilityIdentifier("Home.Screen")
     }
 
-    /// The card under the keyboard, as the hub has it now.
-    private func item(at card: HomeCursorCard) -> HomeItem? {
-        state.shelves.first { $0.id == card.shelf }?.items.first { $0.id == card.item }
-    }
-
     /// A shelf came on the page: the first cards of the one below it are
     /// fetched at the size they will be drawn (PopcornKit's
     /// `ArtworkPrefetcher`), so they show at once when scrolled to.
@@ -201,7 +195,7 @@ struct HomeScreen: View {
 
     /// The id of the page's first block (the carousel, or the space kept
     /// for the top bar): where the page scrolls back to.
-    private static let topID = "Home.Top"
+    fileprivate static let topID = "Home.Top"
 
     #if DEBUG
     /// The mark at the top of the `initialShelf` row, scrolled to.
@@ -267,7 +261,28 @@ struct HomeScreen: View {
 
     /// The shelves as the page draws them (`HomeHarmony.deduplicated`):
     /// what the keyboard walks.
-    private var shownShelves: [HomeShelf] { HomeHarmony.deduplicated(state.shelves) }
+    private var shownShelves: [HomeShelf] {
+        let shelves = state.shelves
+        if let shown = harmonyMemo.shown, shown.input == shelves { return shown.value }
+        let value = HomeHarmony.deduplicated(shelves)
+        harmonyMemo.shown = (shelves, value)
+        return value
+    }
+
+    /// The page's `HomeHarmony`, worked out again only when the hub's
+    /// shelves or hero changed, or the library did (`libraryVersion`: the
+    /// rest of the app is told the Home's titles again then, as before).
+    /// A key, the pointer or a resize redraw the page without walking
+    /// every title again.
+    private func pageHarmony() -> HomeHarmony {
+        let shelves = state.shelves, hero = state.heroItems
+        if let memo = harmonyMemo.page, memo.library == libraryVersion, memo.shelves == shelves, memo.hero == hero {
+            return memo.value
+        }
+        let value = HomeHarmony(shelves: shelves, hero: hero, deduplicates: true)
+        harmonyMemo.page = (shelves, hero, libraryVersion, value)
+        return value
+    }
 
     private var isEmpty: Bool { state.shelves.isEmpty && state.heroItems.isEmpty }
     /// Something besides the « Services » row, which is made of the
@@ -324,7 +339,7 @@ struct HomeScreen: View {
                 .padding(.top, topInset)
         } else {
             // One rating and one set of badges per title, on every shelf.
-            let harmony = HomeHarmony(shelves: state.shelves, hero: state.heroItems, deduplicates: true)
+            let harmony = pageHarmony()
             LazyVStack(alignment: .leading, spacing: layout.shelfSpacing) {
                 if state.heroItems.isEmpty {
                     // No carousel (hidden, or no title to feature): the
@@ -540,6 +555,46 @@ private struct HomeKeyboard: ViewModifier {
         }
     }
     #endif
+}
+
+/// Follows the keyboard on the page (`HomeControls`): the page scrolls to
+/// the shelf asked for, and to the shelf the cursor goes to (or back up to
+/// the carousel); the keyboard's card is warmed up. An empty view of its
+/// own, so that only it observes the cursor, not the whole page.
+private struct HomeScrollFollower: View {
+    let controls: HomeControls
+    let state: HomeState
+    /// Scrolls the page to a block, by id (`HomeScreen.scroll`).
+    let scroll: (String, UnitPoint) -> Void
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: controls.shelfRequest) { _, request in
+                guard state.shelves.contains(where: { $0.id == request.shelf }) else { return }
+                scroll(request.shelf, UnitPoint(x: 0.5, y: 0.16))
+            }
+            // The keyboard went to another shelf, or back to the
+            // carousel: the page follows it.
+            .onChange(of: controls.cursorCard) { old, card in
+                // The keyboard's card: its page is asked ahead, as the
+                // pointer's is (`DetailStore.prewarm`). Off its card,
+                // the warm-up goes back to the card under the pointer.
+                DetailStore.shared.prewarm(controls.warmCard.flatMap(item(at:)))
+                guard old?.shelf != card?.shelf else { return }
+                if let card {
+                    scroll(card.shelf, .center)
+                } else {
+                    scroll(HomeScreen.topID, .top)
+                }
+            }
+    }
+
+    /// The card under the keyboard, as the hub has it now.
+    private func item(at card: HomeCursorCard) -> HomeItem? {
+        state.shelves.first { $0.id == card.shelf }?.items.first { $0.id == card.item }
+    }
 }
 
 /// Tells when the page has scrolled past the carousel (iOS 18 / macOS 15).

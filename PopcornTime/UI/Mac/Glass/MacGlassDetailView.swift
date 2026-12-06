@@ -40,10 +40,38 @@ final class MacGlassPageState {
     @ObservationIgnored var chooseEpisodeQuality: (_ episodeID: String) -> Void = { _ in }
 }
 
-struct MacGlassDetailView: View {
+/// What the Home says of a title (`HomeTitleFacts`), for the hero: its
+/// rating and, for a show, the new episode it lists. Nothing observes
+/// those facts: they are read again at each pass of the screen and of the
+/// page, and compared, so that a page skipped as unchanged still shows
+/// facts the Home recorded since.
+struct MacGlassHomeFacts: Equatable {
+    var rating: Double?
+    var newEpisode: HomeEpisode?
+
+    @MainActor
+    static func of(_ page: MacGlassPageState, isShow: Bool) -> MacGlassHomeFacts {
+        guard let id = page.imdbId else { return MacGlassHomeFacts() }
+        return MacGlassHomeFacts(rating: HomeTitleFacts.shared.facts(of: id)?.rating,
+                                 newEpisode: isShow ? HomeTitleFacts.shared.newEpisode(ofShow: id) : nil)
+    }
+}
+
+/// Equatable on its two objects and the Home's facts: `actions` (closures,
+/// set once by the controller) cannot be compared, so without it each pass
+/// of the screen's body (a push or pop anywhere in the stack, a navigator
+/// change) would re-run this whole page. What it shows still follows the
+/// model and the page state (observed), its own state and the environment.
+struct MacGlassDetailView: View, Equatable {
     let model: GlassDetailModel
     let actions: GlassDetailActions
     let page: MacGlassPageState
+    /// As read by the screen's pass (`MacGlassHomeFacts`).
+    var homeFacts = MacGlassHomeFacts()
+
+    static func == (lhs: MacGlassDetailView, rhs: MacGlassDetailView) -> Bool {
+        lhs.model === rhs.model && lhs.page === rhs.page && lhs.homeFacts == rhs.homeFacts
+    }
 
     @State private var artwork: GlassArtwork = .loading
     /// A third of the hero has scrolled away (dimmed artwork). Only this
@@ -74,7 +102,9 @@ struct MacGlassDetailView: View {
                                              actions: actions,
                                              page: page,
                                              posterCardURL: artwork.posterCardURL,
+                                             homeFacts: MacGlassHomeFacts.of(page, isShow: model.kind == .show),
                                              onExpandSummary: expandSummary)
+                                .equatable()
                                 .frame(width: geo.size.width, alignment: .bottomLeading)
                                 .frame(minHeight: max(400, geo.size.height - MacGlassMetrics.peek), alignment: .bottomLeading)
                                 .background(alignment: .leading) { heroScrim(width: geo.size.width) }
@@ -304,13 +334,23 @@ private struct MacBackdropExtension: ViewModifier {
 /// First screen: logo or title, metadata, capability chips, summary card and
 /// the action row, bottom-left over the artwork (plus a poster card when the
 /// artwork is only a poster).
-struct MacGlassHeroView: View {
+///
+/// Equatable without its closures (they call into the same model): a scroll
+/// past the hero or a window resize re-runs the page's body, not the hero's.
+struct MacGlassHeroView: View, Equatable {
     let model: GlassDetailModel
     let actions: GlassDetailActions
     let page: MacGlassPageState
     /// The artwork is a poster (or missing): show the crisp poster card.
     let posterCardURL: URL?
+    /// The Home's rating and new episode, read by the page's pass.
+    let homeFacts: MacGlassHomeFacts
     let onExpandSummary: () -> Void
+
+    static func == (lhs: MacGlassHeroView, rhs: MacGlassHeroView) -> Bool {
+        lhs.model === rhs.model && lhs.page === rhs.page && lhs.posterCardURL == rhs.posterCardURL
+            && lhs.homeFacts == rhs.homeFacts
+    }
 
     @State private var logoLoaded = false
     /// Starts true so the card is clickable until measured.
@@ -380,8 +420,7 @@ struct MacGlassHeroView: View {
     /// The episode a show's "NOUVEL ÉPISODE" is about, as the Home lists
     /// it (`HomeTitleFacts`).
     private var newEpisode: HomeEpisode? {
-        guard model.kind == .show, let id = page.imdbId else { return nil }
-        return HomeTitleFacts.shared.newEpisode(ofShow: id)
+        homeFacts.newEpisode
     }
 
     /// "NOUVEL ÉPISODE  S2 · É9 · ven. 13 nov.": the Home's pill, then
@@ -403,7 +442,7 @@ struct MacGlassHeroView: View {
     /// age rating as a French reader knows it ("-12"; nothing for a film
     /// for all) — "★ 7,6 · 2023 · 2 h 5 min · Action, Drame · -12".
     private var metadataLine: some View {
-        let score = page.imdbId.flatMap { HomeTitleFacts.shared.facts(of: $0)?.rating } ?? model.score
+        let score = homeFacts.rating ?? model.score
         var parts = model.metadata
         if let certification = model.certification, let age = MacGlassHeroView.ageRating(certification) { parts.append(age) }
         return HStack(alignment: .center, spacing: 6) {
@@ -521,13 +560,26 @@ struct MacGlassHeroView: View {
     }
 
     /// The text is in English while the app is not.
+    @MainActor
     static func isForeign(_ text: String) -> Bool {
-        let app = Bundle.main.preferredLocalizations.first.map { Locale(identifier: $0).language.languageCode?.identifier ?? $0 } ?? "en"
-        guard app != "en", text.count > 40 else { return false }
+        guard appLanguage != "en", text.count > 40 else { return false }
+        if let known = foreignAnswers[text] { return known }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        return recognizer.dominantLanguage == .english
+        let foreign = recognizer.dominantLanguage == .english
+        // The answer depends on the text alone, and the hero's body runs
+        // many times per page: the recognizer runs once per summary.
+        if foreignAnswers.count >= 200 { foreignAnswers.removeAll() }
+        foreignAnswers[text] = foreign
+        return foreign
     }
+
+    /// The app's language: fixed for the app's run.
+    private static let appLanguage: String = Bundle.main.preferredLocalizations.first
+        .map { Locale(identifier: $0).language.languageCode?.identifier ?? $0 } ?? "en"
+
+    /// `isForeign`'s answers by text.
+    @MainActor private static var foreignAnswers: [String: Bool] = [:]
 
     private var summaryText: some View {
         Text(verbatim: model.summary)

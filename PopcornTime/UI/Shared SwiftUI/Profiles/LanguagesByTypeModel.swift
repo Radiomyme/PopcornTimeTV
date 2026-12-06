@@ -195,6 +195,15 @@ final class LanguagesByTypeModel: ObservableObject {
         return changed.map(LanguagesByTypeModel.title(of:)).joined(separator: ", ")
     }
 
+    /// The same row value for a profile of the app, read straight from its
+    /// choices: a list of rows needs no model (and its option lists) per profile.
+    static func settingsRowValue(forProfile id: String) -> String {
+        let choices = ContentLanguageSettings.choices(forProfile: id)
+        let changed = ContentType.allCases.filter { !choices[$0].isAutomatic }
+        guard !changed.isEmpty else { return languagesLocalized("Languages.Automatic") }
+        return changed.map(LanguagesByTypeModel.title(of:)).joined(separator: ", ")
+    }
+
     private func automaticName(subtitles: Bool) -> String {
         // What Automatic stands for is the active profile's setting or taste.
         isActiveProfile ? PlaybackLanguagePreferences.automaticName(subtitles: subtitles) : languagesLocalized("Languages.Automatic")

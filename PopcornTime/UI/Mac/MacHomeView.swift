@@ -77,18 +77,20 @@ struct MacHomeView: View {
     /// other sections (`MacRootView`): hidden, it shows no toolbar item,
     /// stops its carousel and takes no key.
     let isShown: Bool
-
-    @EnvironmentObject private var navigator: MacNavigator
-    /// Pages pushed over the section's page (`MacRootView`).
-    @Environment(\.macStackDepth) private var depth
+    /// On screen and not covered by a title's page (`MacRootView`: shown,
+    /// and nothing pushed over the section's page).
+    let isFront: Bool
+    /// The window's navigator, held, not observed (`MacRootView` passes
+    /// it): its changes in other sections — a section picked, a page
+    /// pushed or popped — do not draw the hidden Home again. What the
+    /// Home shows of it comes from `isShown`, `isFront` and the hub
+    /// (`navigator.home`, observed by itself).
+    let navigator: MacNavigator
     /// `.inactive` while another window, or another app, is in front.
     @Environment(\.controlActiveState) private var controlActiveState
     /// The page scrolled past its carousel: the window's bar gets its
     /// title and its background back, as over a grid.
     @State private var pastHero = false
-
-    /// On screen and not covered by a title's page.
-    private var isFront: Bool { isShown && depth == 0 }
 
     var body: some View {
         // Read here: a value read only inside the toolbar's closure would
@@ -282,9 +284,25 @@ struct MacShelfGridView: View {
     @EnvironmentObject private var navigator: MacNavigator
     @StateObject private var more = MacShelfMore()
     @State private var width = MacPosterGrid.defaultWidth
+    /// The shelf as last harmonised, and the hub's shelves it came from.
+    /// Not observed: written while the page is drawn.
+    @State private var memo = ShelfMemo()
 
+    private final class ShelfMemo {
+        var source: [HomeShelf]?
+        var shelf: HomeShelf?
+    }
+
+    /// Harmonised again only when the hub's shelves changed: a page loaded
+    /// below, a resize or a push does not walk every Home title again.
     private var shelf: HomeShelf? {
-        HomeHarmony(shelves: navigator.home.shelves, hero: []).shelves.first { $0.id == shelfID }
+        // Read here, in the body: the page still follows the hub's shelves.
+        let shelves = navigator.home.shelves
+        if let source = memo.source, source == shelves { return memo.shelf }
+        let shelf = HomeHarmony(shelves: shelves, hero: []).shelves.first { $0.id == shelfID }
+        memo.source = shelves
+        memo.shelf = shelf
+        return shelf
     }
 
     var body: some View {

@@ -18,6 +18,15 @@ the unit tests and the builds of the three platforms; not yet seen on a real dev
   ▶ lights up, then the picture dives into the ▶ and the app opens through it. About 2.7 s, any
   button skips it; with Reduce Motion, the mascot winking, faded in and out.
 
+**Speed (Mac)**
+- Switching sections is about twice as fast: the Movies and Shows grids stay alive once shown,
+  as the Home does, and the hidden Home is no longer redrawn at each click, push or Back. The
+  Go menu is no longer rebuilt at each change of page, the Settings panes are drawn one at a
+  time, and the work done again at each redraw is kept (the synopsis language check, the Home's
+  shelves, the language list, the HDR line, the episode dates). The Trakt keychain read leaves
+  the main thread. Measured with Instruments on the same tour, before and after: coming back to
+  Movies or Shows went from about 250 ms of main-thread work to about 100 ms.
+
 **Profile PINs (Apple TV, iPhone / iPad, Mac)**
 - After 4 wrong PINs the keypad waits 30 s, then twice as long at each mistake, up to 15 min.
   The mistakes are counted per keypad, and a right PIN only clears its own: opening your own

@@ -27,14 +27,19 @@ struct HomeShelfRow: View {
     /// The keyboard's cursor and the pointer (the Mac); nil on iOS.
     @Environment(\.homeControls) private var controls
     #if os(macOS)
-    /// The pointer is over the shelf: its paging chevrons show.
-    @State private var isHovered = false
+    /// The pointer is over the shelf: its paging chevrons show. An object
+    /// observed by the chevrons alone: the pointer crossing a row does not
+    /// redraw its cards.
+    @State private var hover = HomeShelfHover()
     /// Which way the row can still scroll, told by the scroll view
     /// (macOS 15+; nil: worked out from the cards).
     @State private var ends: HomeShelfEnds?
     #endif
 
     var body: some View {
+        // The keyboard's card on this shelf only: a key that moves it on
+        // another shelf does not redraw this row.
+        let selected = controls?.cursor(in: shelf.id).item
         VStack(alignment: .leading, spacing: layout.headerSpacing) {
             HomeShelfHeader(title: text.title(of: shelf), layout: layout,
                             seeAll: seeAll.map { seeAll in { seeAll(shelf) } })
@@ -48,7 +53,7 @@ struct HomeShelfRow: View {
                         } label: {
                             card(item)
                         }
-                        .buttonStyle(HomeCardButtonStyle(isSelected: controls?.cursorCard == place,
+                        .buttonStyle(HomeCardButtonStyle(isSelected: selected == item.id,
                                                          isHoverForced: controls?.shownAsHovered == "\(shelf.id)/\(item.id)",
                                                          onHover: { inside in
                                                              controls?.pointer(inside, on: place)
@@ -86,7 +91,9 @@ struct HomeShelfRow: View {
             #endif
         }
         #if os(macOS)
-        .onHover { isHovered = $0 }
+        .onHover { inside in
+            if hover.isOn != inside { hover.isOn = inside }
+        }
         #endif
         .onAppear {
             if position == nil { position = memory.positions[shelf.id] }
@@ -94,7 +101,9 @@ struct HomeShelfRow: View {
             reveal(controls?.cursorCard, animated: false)
         }
         .onChange(of: position) { _, new in memory.positions[shelf.id] = new }
-        .onChange(of: controls?.cursorCard) { _, card in reveal(card, animated: true) }
+        .onChange(of: selected) { _, id in
+            reveal(id.map { HomeCursorCard(shelf: shelf.id, item: $0) }, animated: true)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("Home.Section.\(shelf.id)")
     }
@@ -166,10 +175,7 @@ struct HomeShelfRow: View {
         return forward ? leadingIndex + wholeCards < shelf.items.count : leadingIndex > 0
     }
 
-    /// A glass chevron on the row's edge, at mid-height of the artwork,
-    /// while the pointer is over the shelf and the row goes on that way: a
-    /// mouse has no sideways scroll. The same control as the shelves of a
-    /// title's page (`MacGlassShelf`).
+    /// A glass chevron on the row's edge (`HomeShelfChevron`).
     private func chevron(forward: Bool) -> some View {
         let artwork: CGFloat
         switch shelf.style {
@@ -177,12 +183,40 @@ struct HomeShelfRow: View {
         case .ranked: artwork = layout.rankedPosterHeight
         case .posters, .hero: artwork = layout.posterHeight
         }
-        let visible = (isHovered || controls?.shownAsHovered == shelf.id) && canPage(forward: forward)
-        return Button {
+        return HomeShelfChevron(hover: hover, shelfID: shelf.id, forward: forward,
+                                canPage: canPage(forward: forward), artwork: artwork) {
             let target = HomeShelfPaging.page(from: leadingIndex, forward: forward, count: shelf.items.count, whole: wholeCards)
             guard shelf.items.indices.contains(target) else { return }
             withAnimation(.easeInOut(duration: 0.35)) { position = shelf.items[target].id }
-        } label: {
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+/// The pointer is over a shelf (`HomeShelfRow`).
+@Observable
+final class HomeShelfHover {
+    var isOn = false
+}
+
+/// A glass chevron on a row's edge, at mid-height of the artwork, while
+/// the pointer is over the shelf and the row goes on that way: a mouse has
+/// no sideways scroll. The same control as the shelves of a title's page
+/// (`MacGlassShelf`). Its own view: only it follows the pointer.
+private struct HomeShelfChevron: View {
+    let hover: HomeShelfHover
+    let shelfID: String
+    let forward: Bool
+    let canPage: Bool
+    let artwork: CGFloat
+    let action: () -> Void
+
+    @Environment(\.homeControls) private var controls
+
+    var body: some View {
+        let visible = (hover.isOn || controls?.shownAsHovered == shelfID) && canPage
+        Button(action: action) {
             Image(systemName: forward ? "chevron.right" : "chevron.left")
                 .font(.system(size: 15, weight: .bold))
                 .frame(width: 22, height: 22)
@@ -201,10 +235,8 @@ struct HomeShelfRow: View {
         // The row itself scrolls with VoiceOver; the chevrons are a pointer affordance.
         .accessibilityHidden(true)
     }
-    #endif
 }
 
-#if os(macOS)
 /// Which way a shelf can still scroll.
 private struct HomeShelfEnds: Equatable {
     var back = false

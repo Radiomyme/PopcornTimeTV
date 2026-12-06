@@ -535,14 +535,32 @@ enum PlaybackLanguagePreferences {
 
     /// Display name for a picker row (current UI language).
     static func displayName(forCode code: String) -> String {
-        return storedName(forCode: code)
+        return pickerNames().names[code] ?? storedName(forCode: code)
     }
 
     /// Picker codes sorted by their localized display name.
     static var sortedPickerLanguageCodes: [String] {
-        return pickerLanguageCodes.sorted {
-            displayName(forCode: $0).localizedStandardCompare(displayName(forCode: $1)) == .orderedAscending
+        return pickerNames().codes
+    }
+
+    private static let pickerCacheLock = NSLock()
+    nonisolated(unsafe) private static var pickerCache: (locale: String, codes: [String], names: [String: String])?
+
+    /// The picker languages' names and their sorted order, kept per UI
+    /// locale: every Settings render asked ICU for each name hundreds of
+    /// times to sort the same 36 codes. `storedName` still asks ICU, as it
+    /// defines what Settings stores.
+    private static func pickerNames() -> (codes: [String], names: [String: String]) {
+        let locale = Locale.current.identifier
+        pickerCacheLock.lock()
+        defer { pickerCacheLock.unlock() }
+        if let cached = pickerCache, cached.locale == locale { return (cached.codes, cached.names) }
+        let names = Dictionary(pickerLanguageCodes.map { ($0, storedName(forCode: $0)) }, uniquingKeysWith: { first, _ in first })
+        let codes = pickerLanguageCodes.sorted {
+            names[$0, default: $0].localizedStandardCompare(names[$1, default: $1]) == .orderedAscending
         }
+        pickerCache = (locale, codes, names)
+        return (codes, names)
     }
 
     /// What a Settings language row holds. Three states, so the row says

@@ -48,7 +48,7 @@ struct MacRootView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
             NavigationStack(path: $navigator.path) {
-                page(sectionPage, depth: depth)
+                page(sectionPage(depth: depth), depth: depth)
                     .navigationDestination(for: Movie.self) {
                         page(MacGlassDetailScreen(media: $0), depth: depth)
                     }
@@ -68,10 +68,8 @@ struct MacRootView: View {
         }
         .environmentObject(navigator)
         .environmentObject(navigator.library)
-        // The Go menu acts on the window in front (MacCommands): the
-        // focused scene's navigator, else the last window that had the
-        // keyboard.
-        .focusedSceneObject(navigator)
+        // The Go menu acts on the window in front (MacCommands): the last
+        // window that had the keyboard (`MacFrontNavigator`, below).
         .onAppear {
             MacFrontNavigator.shared.windowAppeared(navigator)
             navigator.openSettings = { openSettings() }
@@ -98,7 +96,9 @@ struct MacRootView: View {
                 }
             }
         }
-        .onChange(of: controlActiveState) { _, state in
+        // Initial too: a window that opens already key (a second one) is
+        // the menus' window at once, with no change of state to tell it.
+        .onChange(of: controlActiveState, initial: true) { _, state in
             if state == .key { MacFrontNavigator.shared.windowBecameKey(navigator) }
         }
         // Back on the section's page: Trakt's lists are asked again (the
@@ -226,31 +226,48 @@ struct MacRootView: View {
     }
 
     /// The root of the detail stack: the section's page — over the Home,
-    /// which stays alive once it has been shown. A grid comes back as it
-    /// was because its model outlives it (`MacNavigator`); the Home's page
-    /// state is the views' own (where the page and each shelf are scrolled
-    /// to, the carousel's page, the artwork on screen), so the page itself
-    /// is kept, hidden: not drawn, not clickable, out of the keyboard loop
-    /// and of VoiceOver, its carousel stopped (`MacHomeView.isShown`).
-    private var sectionPage: some View {
+    /// which stays alive once it has been shown. The Home's page state is
+    /// the views' own (where the page and each shelf are scrolled to, the
+    /// carousel's page, the artwork on screen), so the page itself is kept,
+    /// hidden: not drawn, not clickable, out of the keyboard loop and of
+    /// VoiceOver, its carousel stopped (`MacHomeView.isShown`). The Movies
+    /// and Shows grids are kept the same way once shown
+    /// (`MacNavigator.keptGrids`): their models outlive them anyway, and
+    /// coming back to one then redraws none of its posters.
+    ///
+    /// The Home gets plain values and the navigator itself, not the
+    /// navigator as an observed object: hidden under another section, it is
+    /// then not drawn again at each section change, push or pop there.
+    private func sectionPage(depth: Int) -> some View {
         let showsHome = navigator.section == .home
         return ZStack {
             if navigator.keepsHome {
-                MacHomeView(isShown: showsHome)
+                MacHomeView(isShown: showsHome, isFront: showsHome && depth == 0, navigator: navigator)
                     .opacity(showsHome ? 1 : 0)
                     .allowsHitTesting(showsHome)
                     .disabled(!showsHome)
                     .accessibilityHidden(!showsHome)
             }
-            if !showsHome { sectionRoot(navigator.section) }
+            // Movies and Shows: kept alive once shown, as the Home.
+            ForEach([MacSection.movies, .shows], id: \.self) { grid in
+                if navigator.keptGrids.contains(grid) || navigator.section == grid {
+                    let shown = navigator.section == grid
+                    catalogGrid(grid, isShown: shown)
+                        .opacity(shown ? 1 : 0)
+                        .allowsHitTesting(shown)
+                        .disabled(!shown)
+                        .accessibilityHidden(!shown)
+                }
+            }
+            if !showsHome, !navigator.section.isCatalogGrid { sectionRoot(navigator.section) }
         }
         // Black from the window's first frame, under every section: no
         // grey flash before the Home's page (or its placeholders) arrives.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(HomePalette.background.ignoresSafeArea())
-        // The window's title is the section's: the Home sets none of its
-        // own (hidden, it would still be its page's), the other pages set
-        // this same one.
+        // The window's title is the section's: the Home and the grids set
+        // none of their own (hidden, it would still be their page's), the
+        // other pages set this same one.
         .navigationTitle(navigator.section.title)
     }
 
@@ -261,14 +278,23 @@ struct MacRootView: View {
         case .home:
             // Drawn by `sectionPage`, under the others.
             EmptyView()
-        case .movies:
-            MacCatalogGridView(model: navigator.movies, title: section.title, systemImage: "film")
-        case .shows:
-            MacCatalogGridView(model: navigator.shows, title: section.title, systemImage: "tv")
+        case .movies, .shows:
+            // Drawn by `sectionPage`, kept alive (`catalogGrid`).
+            EmptyView()
         case .watchlist:
             MacWatchlistView()
         case .search:
             MacSearchView(model: navigator.search)
+        }
+    }
+
+    /// The Movies or Shows grid.
+    @ViewBuilder
+    private func catalogGrid(_ section: MacSection, isShown: Bool) -> some View {
+        if section == .movies {
+            MacCatalogGridView(model: navigator.movies, title: section.title, systemImage: "film", isShown: isShown)
+        } else {
+            MacCatalogGridView(model: navigator.shows, title: section.title, systemImage: "tv", isShown: isShown)
         }
     }
 

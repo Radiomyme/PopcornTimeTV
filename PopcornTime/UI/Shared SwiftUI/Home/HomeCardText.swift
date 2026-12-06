@@ -197,9 +197,7 @@ struct HomeCardText {
         guard let summary = item.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return nil }
         let app = locale.language.languageCode?.identifier ?? "en"
         guard app != "en" else { return summary }
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(summary)
-        return recognizer.dominantLanguage?.rawValue == app ? summary : nil
+        return HomeSynopsisLanguage.dominant(of: summary) == app ? summary : nil
     }
 
     /// "Episode 2", "Episode #1.2", "": a source's placeholder for an
@@ -236,6 +234,34 @@ struct HomeCardText {
         // The full names here: "DV" is read letter by letter.
         parts += item.badges.map(label(of:))
         return parts.joined(separator: ", ")
+    }
+}
+
+/// The language a synopsis is written in (`NLLanguageRecognizer`),
+/// remembered by text: the hero asks at every redraw of each of its pages,
+/// and the recognizer is costly. A few dozen texts at most (the hero's and
+/// the featured cards'); the whole cache goes when it is full. Behind a
+/// lock: `HomeCardText` is a plain value, used from any thread by the tests.
+enum HomeSynopsisLanguage {
+    private static let limit = 64
+    private static let lock = NSLock()
+    /// The dominant language's code by text; "" when none was found.
+    nonisolated(unsafe) private static var known: [String: String] = [:]
+
+    /// The dominant language's code ("fr", "en"), nil when none is found.
+    static func dominant(of text: String) -> String? {
+        lock.lock()
+        let cached = known[text]
+        lock.unlock()
+        if let cached { return cached.isEmpty ? nil : cached }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        let found = recognizer.dominantLanguage?.rawValue
+        lock.lock()
+        if known.count >= limit { known.removeAll(keepingCapacity: true) }
+        known[text] = found ?? ""
+        lock.unlock()
+        return found
     }
 }
 

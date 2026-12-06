@@ -173,10 +173,14 @@ public struct CatalogPager<Item> {
 
     /// Applies the answer to `request`: the page, or why it failed.
     /// `arrange` reorders the whole list after a page was added (an
-    /// alphabetical sort the source cannot do across pages).
+    /// alphabetical sort the source cannot do across pages). `order` does
+    /// the same for a list kept sorted by it, without sorting the whole list
+    /// again: the page is sorted and merged in, as a stable sort of the list
+    /// and the page would place it (`arrange` is not used then).
     @discardableResult
     public mutating func receive(_ result: Result<[Item], NSError>, for request: Request,
-                                 arrange: (([Item]) -> [Item])? = nil) -> Outcome {
+                                 arrange: (([Item]) -> [Item])? = nil,
+                                 order: ((Item, Item) -> Bool)? = nil) -> Outcome {
         guard request.generation == generation else { return .stale }
         isLoading = false
         isRefreshing = false
@@ -221,8 +225,37 @@ public struct CatalogPager<Item> {
             return .continueWith(Request(page: nextPage, generation: generation, isRefresh: false))
         }
         barrenPages = 0
-        items.append(contentsOf: fresh)
-        if let arrange { items = arrange(items) }
+        if let order {
+            items = Self.merged(items, fresh.sorted(by: order), by: order)
+        } else {
+            items.append(contentsOf: fresh)
+            if let arrange { items = arrange(items) }
+        }
         return .applied
+    }
+
+    /// Two lists sorted by `areInOrder` as one: an element of `sorted`
+    /// stays before an equal one of `page` (a stable merge), each list's
+    /// own order kept.
+    static func merged(_ sorted: [Item], _ page: [Item], by areInOrder: (Item, Item) -> Bool) -> [Item] {
+        guard !sorted.isEmpty else { return page }
+        guard !page.isEmpty else { return sorted }
+        var result: [Item] = []
+        result.reserveCapacity(sorted.count + page.count)
+        var i = sorted.startIndex
+        var j = page.startIndex
+        while i < sorted.endIndex && j < page.endIndex {
+            // The page's element goes first only when strictly before.
+            if areInOrder(page[j], sorted[i]) {
+                result.append(page[j])
+                j += 1
+            } else {
+                result.append(sorted[i])
+                i += 1
+            }
+        }
+        result.append(contentsOf: sorted[i...])
+        result.append(contentsOf: page[j...])
+        return result
     }
 }

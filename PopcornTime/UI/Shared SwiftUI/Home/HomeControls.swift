@@ -86,8 +86,37 @@ final class HomeControls {
     @ObservationIgnored var isPastHero = false
     private var heroInView: Bool { heroShows && !isPastHero }
     @ObservationIgnored private var cursor = HomeCursor()
+    /// `cursorCard` split by shelf (`cursor(in:)`), and its value read
+    /// without being observed (a row asking for its box must not observe
+    /// the whole cursor).
+    @ObservationIgnored private var shelfCursors: [String: HomeShelfCursor] = [:]
+    @ObservationIgnored private var currentCard: HomeCursorCard?
 
     init() {}
+
+    /// The keyboard's card on one shelf, observed by that shelf's row only:
+    /// an arrow key redraws the rows it leaves and enters, not every row.
+    func cursor(in shelf: String) -> HomeShelfCursor {
+        if let box = shelfCursors[shelf] { return box }
+        let box = HomeShelfCursor()
+        if let card = currentCard, card.shelf == shelf { box.item = card.item }
+        shelfCursors[shelf] = box
+        return box
+    }
+
+    /// Every change of `cursorCard` goes through here: the shelves' boxes
+    /// follow it.
+    private func setCursor(_ card: HomeCursorCard?) {
+        guard currentCard != card else { return }
+        if let old = currentCard, old.shelf != card?.shelf, let box = shelfCursors[old.shelf], box.item != nil {
+            box.item = nil
+        }
+        if let card, let box = shelfCursors[card.shelf], box.item != card.item {
+            box.item = card.item
+        }
+        currentCard = card
+        cursorCard = card
+    }
 
     /// The page takes the keyboard.
     func requestKeyboard() {
@@ -117,7 +146,7 @@ final class HomeControls {
                 heroTurn = HeroTurn(count: heroTurn.count &+ 1, forward: forward)
                 return .handled
             case .moved(let card):
-                if cursorCard != card { cursorCard = card }
+                setCursor(card)
                 return .handled
             }
         case .open, .play:
@@ -181,14 +210,14 @@ final class HomeControls {
     /// Puts the keyboard on a card (nil: back on the carousel).
     func moveCursor(to card: HomeCursorCard?) {
         cursor.move(to: card)
-        if cursorCard != card { cursorCard = card }
+        setCursor(card)
     }
 
     /// The shelves changed: the keyboard stays on a card that is still
     /// there (`HomeCursor.reconcile`).
     func shelvesChanged(_ shelves: [HomeShelf]) {
         cursor.reconcile(rows: rows(of: shelves))
-        if cursorCard != cursor.card { cursorCard = cursor.card }
+        setCursor(cursor.card)
         if let pointer = pointerCard, !shelves.contains(where: { $0.id == pointer.shelf && $0.items.contains { $0.id == pointer.item } }) {
             pointerCard = nil
         }
@@ -197,4 +226,12 @@ final class HomeControls {
     private func rows(of shelves: [HomeShelf]) -> [HomeCursor.Row] {
         shelves.map { HomeCursor.Row(id: $0.id, items: $0.items.map(\.id)) }
     }
+}
+
+/// The keyboard's card on one shelf (`HomeControls.cursor(in:)`): its id,
+/// nil while the keyboard is on another shelf or on the carousel.
+@MainActor
+@Observable
+final class HomeShelfCursor {
+    fileprivate(set) var item: String?
 }

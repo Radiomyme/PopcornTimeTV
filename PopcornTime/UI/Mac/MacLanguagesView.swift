@@ -186,7 +186,7 @@ struct MacLanguagesSettingsSection: View {
     }
 
     private func row(_ profile: Profile) -> some View {
-        let value = LanguagesByTypeModel(profileID: profile.id).settingsRowValue
+        let value = LanguagesByTypeModel.settingsRowValue(forProfile: profile.id)
         let isCurrent = profile.id == profiles.activeID
         return LabeledContent {
             HStack(spacing: 10) {

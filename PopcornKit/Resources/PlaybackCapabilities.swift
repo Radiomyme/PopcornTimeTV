@@ -51,8 +51,10 @@ public enum PlaybackCapabilities {
         if modes.contains(.hdr10) { formats.append("HDR10") }
         if modes.contains(.hlg) { formats.append("HLG") }
         #else
-        if supportsDolbyVision { formats.append("Dolby Vision") }
-        if supportsHDR { formats += ["HDR10", "HLG"] }
+        // One display probe, not two: each is an IPC round trip.
+        let hdr = supportsHDR
+        if dolbyVisionSupport(hdrEligible: hdr) { formats.append("Dolby Vision") }
+        if hdr { formats += ["HDR10", "HLG"] }
         #endif
         return formats
     }

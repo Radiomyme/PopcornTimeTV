@@ -18,6 +18,10 @@ enum MacSection: String, CaseIterable, Identifiable {
     /// The section the app opens on: the first one.
     static var launch: MacSection { allCases[0] }
 
+    /// Movies or Shows: a catalogue grid, kept alive once shown
+    /// (`MacNavigator.keptGrids`).
+    var isCatalogGrid: Bool { self == .movies || self == .shows }
+
     var symbol: String {
         switch self {
         case .home: return "house"
@@ -89,6 +93,7 @@ final class MacNavigator: ObservableObject {
             // Another section: its page is the page, nothing pushed over it.
             if !path.isEmpty { path = NavigationPath() }
             if section == .home, !keepsHome { keepsHome = true }
+            if section.isCatalogGrid, !keptGrids.contains(section) { keptGrids.insert(section) }
         }
     }
     /// The detail pages pushed over the section's page.
@@ -109,6 +114,10 @@ final class MacNavigator: ObservableObject {
     /// on its page. False until then: a window opened on another section
     /// does not load the Home behind it.
     @Published private(set) var keepsHome: Bool
+    /// The Movies and Shows grids shown in this window: as the Home, their
+    /// pages then stay alive under the other sections (`MacRootView`), so
+    /// that coming back to one redraws nothing.
+    @Published private(set) var keptGrids: Set<MacSection> = []
 
     let movies: MacMoviesModel
     let shows: MacShowsModel
@@ -338,6 +347,10 @@ final class MacFrontNavigator: ObservableObject {
     static let shared = MacFrontNavigator()
 
     private(set) weak var navigator: MacNavigator?
+    /// The front window has a page pushed over its section's page. The only
+    /// part of its navigator the menus show: they are not rebuilt at every
+    /// section change or push, only when Back's availability flips.
+    @Published private(set) var canGoBack = false
     private let all = NSHashTable<MacNavigator>.weakObjects()
     private var changes: AnyCancellable?
     /// Switch Profile… was chosen with no main window open: the window
@@ -377,6 +390,17 @@ final class MacFrontNavigator: ObservableObject {
     private func setFront(_ navigator: MacNavigator?) {
         objectWillChange.send()
         self.navigator = navigator
-        changes = navigator?.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        setCanGoBack(navigator?.canGoBack ?? false)
+        // Only Back's availability, not every change of the navigator.
+        changes = navigator?.$path
+            .map { !$0.isEmpty }
+            .removeDuplicates()
+            .sink { [weak self] value in
+                MainActor.assumeIsolated { self?.setCanGoBack(value) }
+            }
+    }
+
+    private func setCanGoBack(_ value: Bool) {
+        if canGoBack != value { canGoBack = value }
     }
 }

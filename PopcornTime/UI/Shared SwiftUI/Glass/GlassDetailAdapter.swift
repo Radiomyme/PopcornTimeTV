@@ -237,8 +237,20 @@ enum GlassDetailAdapter {
 
     private static func airDate(_ date: Date) -> String? {
         guard date > Date(timeIntervalSince1970: 0) else { return nil }   // unknown = .distantPast
-        return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
+        return airDateFormatter.string(from: date)
     }
+
+    /// `DateFormatter.localizedString(from:dateStyle:timeStyle:)`'s format,
+    /// made once: that call builds a formatter each time, and a show's
+    /// episodes are mapped again on each update of its page.
+    private static let airDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = .autoupdatingCurrent
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
 
     // MARK: - Downloads
 

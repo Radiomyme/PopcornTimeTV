@@ -13,7 +13,11 @@ import AppKit
 import PopcornKit
 
 struct MacGlassDetailScreen: View {
-    @State private var controller: MacGlassDetailController
+    /// The page's controller, made the first time the body asks for it: the
+    /// stack re-creates this struct for every page on each push or pop, and
+    /// only the first struct's controller is ever kept (`@State`).
+    @State private var box: ControllerBox
+    private var controller: MacGlassDetailController { box.value }
     /// Pages pushed over the grid now (MacRootView's stack).
     @Environment(\.macStackDepth) private var stackDepth
     /// This page's own depth, recorded when it first appears.
@@ -39,12 +43,17 @@ struct MacGlassDetailScreen: View {
     /// A page opened for `request` as it was asked — a link's included
     /// (`MediaPageRequest.fromLink`: its Play never picks a release alone).
     init(media: Media, request: MediaPageRequest) {
-        _controller = State(initialValue: MacGlassDetailController(media: media, season: request.season, episode: request.episode))
+        _box = State(initialValue: ControllerBox {
+            MacGlassDetailController(media: media, season: request.season, episode: request.episode)
+        })
         self.request = request
     }
 
     var body: some View {
-        MacGlassDetailView(model: controller.model, actions: controller.actions, page: controller.page)
+        @Bindable var sheets = controller
+        MacGlassDetailView(model: controller.model, actions: controller.actions, page: controller.page,
+                           homeFacts: MacGlassHomeFacts.of(controller.page, isShow: controller.model.kind == .show))
+            .equatable()
             #if DEBUG
             // `-PTDebugGlassFallback YES`: the macOS 14 / 15 look.
             .environment(\.glassFallback, UserDefaults.standard.bool(forKey: "PTDebugGlassFallback"))
@@ -86,11 +95,11 @@ struct MacGlassDetailScreen: View {
             controller.pageDisappeared()
             navigator.pageDisappeared(controller)
         }
-        .sheet(item: $controller.playback, onDismiss: { controller.playerClosed() }) { item in
+        .sheet(item: $sheets.playback, onDismiss: { controller.playerClosed() }) { item in
             MacPlayerView(playback: item)
                 .frame(minWidth: 1024, minHeight: 576)
         }
-        .sheet(item: $controller.qualityChoices) { sources in
+        .sheet(item: $sheets.qualityChoices) { sources in
             MacQualityPickerSheet(title: sources.sheetTitle, torrents: sources.torrents, remembered: sources.remembered,
                                   hint: sources.hint, subtitle: sources.sheetSubtitle) { torrent in
                 controller.qualityChoices = nil
@@ -106,6 +115,17 @@ struct MacGlassDetailScreen: View {
         } message: {
             Text("Torrents could not be found for the specified media.")
         }
+    }
+}
+
+/// Makes the controller once, when first asked (not observed itself: the
+/// controller is).
+private final class ControllerBox {
+    private let make: () -> MacGlassDetailController
+    private(set) lazy var value = make()
+
+    init(_ make: @escaping () -> MacGlassDetailController) {
+        self.make = make
     }
 }
 

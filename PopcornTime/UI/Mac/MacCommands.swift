@@ -7,14 +7,14 @@ import PopcornKit
 
 /// Go: the sidebar's sections (⌘1, ⌘2…), Search (⌘F: its field gets the
 /// keyboard), Back (⌘[) and Refresh (⌘R) — on the window in front, through
-/// its `MacNavigator`: the focused scene's (`MacRootView` publishes it as
-/// the scene's focused object), else the last window that was in front
-/// (`MacFrontNavigator`).
+/// its `MacNavigator`: the last main window that had the keyboard
+/// (`MacFrontNavigator`, told by `MacRootView`). Observed through
+/// `canGoBack` only, not the whole navigator: the menu bar is not rebuilt
+/// at every section change or push.
 struct MacGoCommands: Commands {
-    @FocusedObject private var focused: MacNavigator?
     @ObservedObject private var front = MacFrontNavigator.shared
 
-    private var navigator: MacNavigator? { focused ?? front.navigator }
+    private var navigator: MacNavigator? { front.navigator }
 
     var body: some Commands {
         CommandMenu("Go") {
@@ -32,10 +32,11 @@ struct MacGoCommands: Commands {
                 Divider()
                 Button("Back") { perform { $0.goBack() } }
                     .keyboardShortcut("[", modifiers: .command)
-                    .disabled(navigator?.canGoBack != true)
+                    .disabled(navigator == nil || !front.canGoBack)
                 Button("Refresh") { perform { $0.refresh() } }
                     .keyboardShortcut("r", modifiers: .command)
-                    .disabled(navigator?.canRefresh != true)
+                    // `canRefresh` is the opposite of `canGoBack`.
+                    .disabled(navigator == nil || front.canGoBack)
             }
             .disabled(navigator == nil)
         }
@@ -61,8 +62,9 @@ struct MacGoCommands: Commands {
 /// question (it is already on screen), nor under a sheet — the player
 /// among them: a switch makes the window again and would close it.
 struct MacProfileCommands: Commands {
-    @FocusedObject private var focused: MacNavigator?
-    @ObservedObject private var front = MacFrontNavigator.shared
+    /// Not observed: only the action reads it, the menu item never changes
+    /// with the window in front.
+    private var front: MacFrontNavigator { .shared }
     @ObservedObject private var question = ProfileLaunchQuestion.shared
 
     var body: some Commands {
@@ -78,7 +80,7 @@ struct MacProfileCommands: Commands {
             NSSound.beep()
             return
         }
-        if let navigator = focused ?? front.navigator {
+        if let navigator = front.navigator {
             navigator.showsProfilePicker = true
         } else {
             front.showProfilePickerInNewWindow()

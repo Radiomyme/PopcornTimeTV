@@ -184,7 +184,7 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
                 if let error { result = .failure(error) } else { result = .success(items ?? []) }
                 // A page of titles already listed adds no poster: nothing
                 // would ever scroll into view to ask for the next one.
-                switch self.pager.receive(result, for: request, arrange: self.arrangement(for: filter)) {
+                switch self.pager.receive(result, for: request, order: self.order(filter)) {
                 case .continueWith(let next):
                     self.run(next)
                 case .applied:
@@ -238,13 +238,25 @@ extension MacCatalogModel where Item == Show, Filter == ShowManager.Filters {
 
 /// The Movies / Shows page: posters by pages on the Home's black and its
 /// grid, the sort and genre menus and Refresh in the toolbar.
+///
+/// Once shown, the page stays alive under the other sections, hidden
+/// (`isShown` false; `MacRootView`), as the Home does: coming back to it
+/// redraws nothing — its posters are still there. Hidden, it has no
+/// toolbar and leaves the bar's title alone; the window's title is set
+/// by `MacRootView` for the section on screen.
 struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
     @ObservedObject var model: MacCatalogModel<Item, Filter>
     let title: Text
     /// Symbol of the "No results" state.
     let systemImage: String
+    /// The section on screen is this page's.
+    var isShown = true
 
     @State private var width = MacPosterGrid.defaultWidth
+    /// Bumped when the page is shown again: its posters' cards are made
+    /// again (`MacPosterLink.revision`), with the facts the Home recorded
+    /// while it was hidden — as when the page was made anew each time.
+    @State private var cardsRevision = 0
 
     var body: some View {
         let pager = model.pager
@@ -269,14 +281,15 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
                     } else {
                         LazyVGrid(columns: grid.columns, alignment: .leading, spacing: MacPosterGrid.rowSpacing) {
                             ForEach(pager.items, id: \.id) { item in
-                                MacPosterLink(item: item, size: grid.cellSize)
+                                MacPosterLink(item: item, size: grid.cellSize, revision: cardsRevision)
                                     .onAppear { model.posterAppeared(item.id, in: list) }
                                     .onDisappear { model.posterDisappeared(item.id, in: list) }
                             }
                         }
                         .scrollTargetLayout()
-                        // 4K on nearly every card tells nothing: not drawn then.
-                        .environment(\.homeHiddenBadges, HomeListBadges.hidden(items: pager.items.prefix(40).map { MacGridCard.sourceItem($0) }))
+                        // No badge hidden in a catalogue grid (no shelf): set so no
+                        // ancestor's set is inherited, without building cards for it.
+                        .environment(\.homeHiddenBadges, [])
                         .padding(.horizontal, grid.sideInset)
                         .padding(.top, 14)
                         .padding(.bottom, 28)
@@ -292,9 +305,9 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .macGridWidth($width)
         .macPageBackground()
-        .navigationTitle(title)
-        .modifier(MacNoBarTitle())
+        .modifier(MacNoBarTitle(isShown: isShown))
         .toolbar {
+            if isShown {
             ToolbarItemGroup {
                 MacToolbarChoice(label: "Filter", current: model.filterTitle(model.filter),
                                  options: model.filters.map { ($0, model.filterTitle($0)) },
@@ -316,8 +329,16 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
                     .help(Text("Refresh"))
                 }
             }
+            }
         }
         .task { model.loadIfNeeded() }
+        // Shown again: what the page did at each appearance when it was made
+        // anew (a list that failed or was never loaded starts over).
+        .onChange(of: isShown) { _, shown in
+            guard shown else { return }
+            cardsRevision &+= 1
+            model.loadIfNeeded()
+        }
     }
 }
 

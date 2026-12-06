@@ -99,12 +99,15 @@ open class TraktManager: NetworkManager {
      - Parameter completion:    The completion handler for the request containing an array of media objects and an optional error.
      */
     open func getWatched<T: Media>(forMediaOfType type: T.Type, completion:@escaping ([T], NSError?) -> Void) {
-        guard var credential = OAuthCredential(identifier: ProfileManager.shared.traktCredentialIdentifier) else { return }
+        // The profile's credential is read from the keychain on the queue
+        // below, not on the caller's (often the main) thread.
+        let identifier = ProfileManager.shared.traktCredentialIdentifier
         // Resolve the history path here (a plain String, Sendable) so the
         // background closure below doesn't capture the non-Sendable `T.Type`
         // metatype value — which trips a Swift 6 concurrency warning.
         let historyPath = type is Movie.Type ? Trakt.movies : Trakt.episodes
         DispatchQueue.global(qos: .userInitiated).async {
+            guard var credential = OAuthCredential(identifier: identifier) else { return }
             if credential.expired {
                 do {
                     credential = try OAuthCredential(Trakt.base + Trakt.auth + Trakt.token, refreshToken: credential.refreshToken!, clientID: Trakt.apiKey, clientSecret: Trakt.apiSecret, useBasicAuthentication: false)
@@ -145,19 +148,25 @@ open class TraktManager: NetworkManager {
      - Parameter completion: The completion handler for the request containing a dictionary of either imdbIds or tvdbIds depending on the type selected as keys and the users corrisponding watched progress as values and an optional error. Eg. ["tt1431045": 0.5] means you have watched half of Deadpool.
      */
     open func getPlaybackProgress<T: Media>(forMediaOfType type: T.Type, completion:@escaping ([T: Float], NSError?) -> Void) {
-        guard var credential = OAuthCredential(identifier: ProfileManager.shared.traktCredentialIdentifier) else { return }
+        // The profile's credential is read from the keychain on the queue
+        // below, not on the caller's (often the main) thread.
+        let identifier = ProfileManager.shared.traktCredentialIdentifier
         // Resolve the path from `type` here (a Sendable String) so the
         // background closure below doesn't capture the non-Sendable T.Type.
-        let mediaType: String
+        // nil for another type: a fatal error once signed in, as before
+        // (signed out, nothing happens).
+        let mediaType: String?
         switch type {
         case is Movie.Type:
             mediaType = Trakt.movies
         case is Episode.Type:
             mediaType = Trakt.episodes
         default:
-            fatalError("Only retrieving progress for movies and episode is supported.")
+            mediaType = nil
         }
         DispatchQueue.global(qos: .userInitiated).async {
+            guard var credential = OAuthCredential(identifier: identifier) else { return }
+            guard let mediaType else { fatalError("Only retrieving progress for movies and episode is supported.") }
             if credential.expired {
                 do {
                     credential = try OAuthCredential(Trakt.base + Trakt.auth + Trakt.token, refreshToken: credential.refreshToken!, clientID: Trakt.apiKey, clientSecret: Trakt.apiSecret, useBasicAuthentication: false)
@@ -367,7 +376,9 @@ open class TraktManager: NetworkManager {
      - Parameter completion: The completion handler for the request containing an array of media that the user has added to their watchlist and an optional error.
      */
     open func getWatchlist<T: Media>(forMediaOfType type: T.Type, completion:@escaping ([T], NSError?) -> Void) {
-        guard var credential = OAuthCredential(identifier: ProfileManager.shared.traktCredentialIdentifier) else { return }
+        // The profile's credential is read from the keychain on the queue
+        // below, not on the caller's (often the main) thread.
+        let identifier = ProfileManager.shared.traktCredentialIdentifier
         // Resolve the path from `type` here (a Sendable String) so the
         // background closure below doesn't capture the non-Sendable T.Type.
         let mediaType: String
@@ -380,6 +391,7 @@ open class TraktManager: NetworkManager {
             mediaType = ""
         }
         DispatchQueue.global(qos: .userInitiated).async {
+            guard var credential = OAuthCredential(identifier: identifier) else { return }
             if credential.expired {
                 do {
                     credential = try OAuthCredential(Trakt.base + Trakt.auth + Trakt.token, refreshToken: credential.refreshToken!, clientID: Trakt.apiKey, clientSecret: Trakt.apiSecret, useBasicAuthentication: false)

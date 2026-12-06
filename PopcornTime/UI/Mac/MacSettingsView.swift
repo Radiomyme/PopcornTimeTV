@@ -2,6 +2,8 @@
 
 import Foundation
 import AppKit
+import AVFoundation
+import Combine
 import SwiftUI
 import PopcornKit
 
@@ -17,51 +19,10 @@ import PopcornKit
 /// Trakt: no sign-in is offered — Trakt refuses the app's key (403), the
 /// browser flow could only end on an error. An account signed in with an
 /// earlier version still shows, so that it can be signed out.
+/// Each pane is its own view: a tab click or a toggle redraws the pane it
+/// concerns, not every pane's rows (the Playback pane asks the display
+/// about HDR and sorts the language lists).
 struct MacSettingsView: View {
-    @AppStorage("autoSelectQuality") private var autoSelectQuality = "Balanced"
-    /// With "autoSelectQuality", the automatic choice (`AutomaticQualityChoice`).
-    @AppStorage(SourcePreferences.priorityKey) private var sourcePriority: String?
-    /// « Maximum Resolution » in lines; 0: no limit.
-    @AppStorage(SourcePreferences.maximumResolutionKey) private var maximumResolution = 0
-    /// « Prefer Your Language » (on by default).
-    @AppStorage(SourcePreferences.languageFirstKey) private var languageFirst = true
-    /// « Dolby Vision 8.1 » (`DolbyVisionPlaybackMode`).
-    @AppStorage(DolbyVisionPlaybackMode.defaultsKey) private var dolbyVisionMode = DolbyVisionPlaybackMode.automatic
-    /// « Automatic Subtitle Sync » (`SubtitleAutoSyncPreference`, on by default).
-    @AppStorage(SubtitleAutoSyncPreference.defaultsKey) private var autoSubtitleSync = true
-    /// « Autoplay next episode » (decision D8: on unless turned off).
-    @AppStorage(UpNextPreferences.autoPlayNextKey) private var autoPlayNext = true
-    /// « Next Episode Card » (seconds before the end; absent = 60).
-    @AppStorage(UpNextPreferences.cardLeadKey) private var storedCardLead = Int(UpNextCountdown.defaultCardLead)
-    /// « Animation d'ouverture » (`LaunchIntroPolicy`, on by default).
-    @AppStorage(LaunchIntroPolicy.enabledKey) private var launchIntro = true
-    // Localized language NAME ("Français"), same convention as tvOS Settings.
-    @AppStorage(PlaybackLanguagePreferences.audioLanguageDefaultsKey)    private var preferredAudioLanguage: String?
-    @AppStorage(PlaybackLanguagePreferences.subtitleLanguageDefaultsKey) private var preferredSubtitleLanguage: String?
-    @State private var isTraktSignedIn = TraktManager.shared.isSignedIn()
-    @Environment(\.openWindow) private var openWindow
-    /// The Home's settings, as their rows sum them up; read again whenever
-    /// one of their lists closes.
-    @State private var homeLanguages: String?
-    @State private var homeHiddenShelves = ""
-    @State private var sendsFollowedShows = Library.shared.isBulkEpisodeLookupEnabled
-    /// The list open in a sheet over the window.
-    @State private var homeList: HomeList?
-
-    /// The stored card time, one of the choices (anything else reads as 60 s).
-    private var upNextCardLead: Binding<Int> {
-        Binding(get: { Int(UpNextCountdown.cardLead(stored: storedCardLead)) },
-                set: { storedCardLead = Int(UpNextCountdown.cardLead(stored: $0)) })
-    }
-
-    /// The two lists behind the Home's rows.
-    private enum HomeList: String, Identifiable {
-        case languages
-        case shelves
-
-        var id: String { rawValue }
-    }
-
     /// The window's panes.
     private enum Pane: Hashable {
         case profiles
@@ -86,29 +47,28 @@ struct MacSettingsView: View {
             }
                 .tabItem { Label(profilesLocalized("Profiles"), systemImage: "person.2") }
                 .tag(Pane.profiles)
-            form { playbackSections }
+            MacPlaybackSettingsPane(isShown: pane == .playback)
                 .tabItem { Label("Playback", systemImage: "play.circle") }
                 .tag(Pane.playback)
-            form { homeSection }
+            // Reads its rows again each time it is shown: a key saved or
+            // removed in the Streaming pane lists the « Services » shelf,
+            // or not, among the Home's.
+            MacHomeSettingsPane(isShown: pane == .home)
                 .tabItem { Label("Home", systemImage: "house") }
                 .tag(Pane.home)
             MacStreamingSettingsPane(store: MacStreamingSettings.store)
                 .tabItem { Label("Settings.Streaming.Tab", systemImage: "play.tv") }
                 .tag(Pane.streaming)
-            form { aboutSections }
+            MacAboutSettingsPane()
                 .tabItem { Label("About", systemImage: "info.circle") }
                 .tag(Pane.about)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .macTraktDidAuthenticate)) { _ in
-            isTraktSignedIn = TraktManager.shared.isSignedIn()
-        }
         .onAppear {
-            reloadHomeSettings()
             #if DEBUG
             // `-PTDebugSettingsPane <profiles|playback|home|streaming|about>`: that
             // pane; `-PTDebugSettingsSheet <languages|shelves>`: the Home's
-            // pane with that list open, `<tmdbkey|services>`: the
-            // Streaming pane with that sheet open.
+            // pane with that list open (`MacHomeSettingsPane`),
+            // `<tmdbkey|services>`: the Streaming pane with that sheet open.
             switch MacDebugHooks.settingsPane {
             case "profiles": pane = .profiles
             case "playback": pane = .playback
@@ -123,37 +83,83 @@ struct MacSettingsView: View {
             if MacDebugHooks.settingsSheet.flatMap(MacStreamingSettingsPane.Sheet.init(rawValue:)) != nil {
                 pane = .streaming
             }
-            if homeList == nil, let list = MacDebugHooks.settingsSheet.flatMap(HomeList.init(rawValue:)) {
-                pane = .home
-                homeList = list
-            }
+            if MacHomeSettingsPane.debugList != nil { pane = .home }
             #endif
         }
-        // A key saved or removed in the Streaming pane lists the
-        // « Services » shelf, or not, among the Home's.
         .onChange(of: pane) { _, pane in
             MacSettingsView.lastPane = pane
-            reloadHomeSettings()
-        }
-        .sheet(item: $homeList, onDismiss: reloadHomeSettings) { list in
-            MacHomeSettingsSheet(title: list == .languages ? "Home.Settings.Languages" : "Home.Settings.Shelves") {
-                switch list {
-                case .languages: HomeLanguagesSettingsView(state: MacHome.state)
-                case .shelves: HomeShelvesSettingsView(state: MacHome.state)
-                }
-            } close: {
-                homeList = nil
-            }
         }
     }
+}
 
-    /// One pane: a grouped form as tall as its rows.
-    private func form<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        Form(content: content)
+/// A section's footer in the panes: small, secondary, leading.
+private func macSettingsFooter(_ key: LocalizedStringKey) -> some View {
+    Text(key)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+}
+
+// MARK: Playback
+
+/// The Playback pane: quality, Dolby Vision, the next episode, the
+/// languages, and the Trakt account signed in with an earlier version.
+private struct MacPlaybackSettingsPane: View {
+    /// The pane is the one on screen. Read by nothing but compared: the pane
+    /// is drawn again each time it is shown, so that what nothing observes
+    /// (« Automatic (Français) », the language learned from what is
+    /// played) is read again then, as when every pane was drawn at each tab
+    /// change.
+    let isShown: Bool
+    @AppStorage("autoSelectQuality") private var autoSelectQuality = "Balanced"
+    /// With "autoSelectQuality", the automatic choice (`AutomaticQualityChoice`).
+    @AppStorage(SourcePreferences.priorityKey) private var sourcePriority: String?
+    /// « Maximum Resolution » in lines; 0: no limit.
+    @AppStorage(SourcePreferences.maximumResolutionKey) private var maximumResolution = 0
+    /// « Prefer Your Language » (on by default).
+    @AppStorage(SourcePreferences.languageFirstKey) private var languageFirst = true
+    /// « Dolby Vision 8.1 » (`DolbyVisionPlaybackMode`).
+    @AppStorage(DolbyVisionPlaybackMode.defaultsKey) private var dolbyVisionMode = DolbyVisionPlaybackMode.automatic
+    /// « Automatic Subtitle Sync » (`SubtitleAutoSyncPreference`, on by default).
+    @AppStorage(SubtitleAutoSyncPreference.defaultsKey) private var autoSubtitleSync = true
+    /// « Autoplay next episode » (decision D8: on unless turned off).
+    @AppStorage(UpNextPreferences.autoPlayNextKey) private var autoPlayNext = true
+    /// « Next Episode Card » (seconds before the end; absent = 60).
+    @AppStorage(UpNextPreferences.cardLeadKey) private var storedCardLead = Int(UpNextCountdown.defaultCardLead)
+    // Localized language NAME ("Français"), same convention as tvOS Settings.
+    @AppStorage(PlaybackLanguagePreferences.audioLanguageDefaultsKey)    private var preferredAudioLanguage: String?
+    @AppStorage(PlaybackLanguagePreferences.subtitleLanguageDefaultsKey) private var preferredSubtitleLanguage: String?
+    @State private var isTraktSignedIn = TraktManager.shared.isSignedIn()
+    /// The Dolby Vision row's « detected » line, read when the pane shows
+    /// and when the display's HDR eligibility changes: each read asks the
+    /// display (milliseconds), too slow for every redraw.
+    @State private var detectedFormatsLine: String?
+
+    /// The stored card time, one of the choices (anything else reads as 60 s).
+    private var upNextCardLead: Binding<Int> {
+        Binding(get: { Int(UpNextCountdown.cardLead(stored: storedCardLead)) },
+                set: { storedCardLead = Int(UpNextCountdown.cardLead(stored: $0)) })
+    }
+
+    private static func readDetectedFormatsLine() -> String {
+        DolbyVisionPlaybackMode.detectedFormatsLine(PlaybackCapabilities.displayHDRFormats)
+    }
+
+    var body: some View {
+        Form { playbackSections }
             .macSettingsPane()
+            .onAppear {
+                detectedFormatsLine = Self.readDetectedFormatsLine()
+                isTraktSignedIn = TraktManager.shared.isSignedIn()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVPlayer.eligibleForHDRPlaybackDidChangeNotification)
+                .receive(on: DispatchQueue.main)) { _ in
+                detectedFormatsLine = Self.readDetectedFormatsLine()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .macTraktDidAuthenticate)) { _ in
+                isTraktSignedIn = TraktManager.shared.isSignedIn()
+            }
     }
-
-    // MARK: Playback
 
     /// « Auto Select Quality »: read from both keys (the two @AppStorage
     /// above make the row follow a change).
@@ -192,7 +198,7 @@ struct MacSettingsView: View {
                 }
             } label: {
                 Text(verbatim: DolbyVisionPlaybackMode.settingTitle)
-                Text(verbatim: DolbyVisionPlaybackMode.detectedFormatsLine(PlaybackCapabilities.displayHDRFormats) + " "
+                Text(verbatim: (detectedFormatsLine ?? Self.readDetectedFormatsLine()) + " "
                      + String(localized: String.LocalizationValue(DolbyVisionPlaybackMode.settingFooterKey)))
             }
             .pickerStyle(.menu)
@@ -212,7 +218,7 @@ struct MacSettingsView: View {
         } header: {
             Text("Playback")
         } footer: {
-            footer("Settings.AutoPlayNext.Footer")
+            macSettingsFooter("Settings.AutoPlayNext.Footer")
         }
 
         Section {
@@ -252,7 +258,44 @@ struct MacSettingsView: View {
         }
     }
 
-    // MARK: About
+    /// « Automatic (French) », "None", then common languages (localized
+    /// names). The selection is the ISO code, the stored value the localized
+    /// name (tvOS convention), so a name saved under another UI language
+    /// still shows up selected. Automatic removes the key: the language the
+    /// profile picks itself; « None » is stored as a choice, which a learnt
+    /// language never takes the place of.
+    private func languagePicker(_ title: LocalizedStringKey, storage: Binding<String?>, subtitles: Bool) -> some View {
+        typealias Setting = PlaybackLanguagePreferences.SettingValue
+        let selection = Binding<String>(
+            get: { Setting(stored: storage.wrappedValue).tag },
+            set: { storage.wrappedValue = Setting(tag: $0).stored }
+        )
+        var codes = PlaybackLanguagePreferences.sortedPickerLanguageCodes
+        if let code = Setting(stored: storage.wrappedValue).code, !codes.contains(code) {
+            codes.insert(code, at: 0)
+        }
+        return Picker(title, selection: selection) {
+            Text(verbatim: PlaybackLanguagePreferences.automaticName(subtitles: subtitles)).tag(PlaybackLanguagePreferences.automaticTag)
+            Text("None").tag("")
+            ForEach(codes, id: \.self) { code in
+                Text(verbatim: PlaybackLanguagePreferences.displayName(forCode: code)).tag(code)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
+// MARK: About
+
+/// The About pane: where the catalogue comes from, the version, What's
+/// New and the source code.
+private struct MacAboutSettingsPane: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Form { aboutSections }
+            .macSettingsPane()
+    }
 
     @ViewBuilder
     private var aboutSections: some View {
@@ -277,8 +320,68 @@ struct MacSettingsView: View {
             }
         }
     }
+}
 
-    // MARK: Home
+// MARK: Home
+
+/// The Home pane, with its two lists in a sheet over the window.
+private struct MacHomeSettingsPane: View {
+    /// The pane is the one shown: its rows are read again each time.
+    let isShown: Bool
+    /// « Animation d'ouverture » (`LaunchIntroPolicy`, on by default).
+    @AppStorage(LaunchIntroPolicy.enabledKey) private var launchIntro = true
+    /// The Home's settings, as their rows sum them up; read again whenever
+    /// the pane shows or one of their lists closes.
+    @State private var homeLanguages: String?
+    @State private var homeHiddenShelves = ""
+    @State private var sendsFollowedShows = Library.shared.isBulkEpisodeLookupEnabled
+    /// The list open in a sheet over the window.
+    @State private var homeList: HomeList?
+
+    /// The two lists behind the Home's rows.
+    enum HomeList: String, Identifiable {
+        case languages
+        case shelves
+
+        var id: String { rawValue }
+    }
+
+    #if DEBUG
+    /// `-PTDebugSettingsSheet <languages|shelves>`: the list to open.
+    static var debugList: HomeList? {
+        MacDebugHooks.settingsSheet.flatMap(HomeList.init(rawValue:))
+    }
+
+    /// The debug list was opened (once a run: closing it must not open it again).
+    @MainActor private static var didOpenDebugList = false
+    #endif
+
+    var body: some View {
+        Form { homeSection }
+            .macSettingsPane()
+            .onAppear {
+                reloadHomeSettings()
+                #if DEBUG
+                if homeList == nil, !Self.didOpenDebugList, let list = Self.debugList {
+                    Self.didOpenDebugList = true
+                    homeList = list
+                }
+                #endif
+            }
+            .onChange(of: isShown) { _, shown in
+                if shown { reloadHomeSettings() }
+            }
+            .sheet(item: $homeList, onDismiss: reloadHomeSettings) { list in
+                MacHomeSettingsSheet(title: list == .languages ? "Home.Settings.Languages" : "Home.Settings.Shelves") {
+                    switch list {
+                    case .languages: HomeLanguagesSettingsView(state: MacHome.state)
+                    case .shelves: HomeShelvesSettingsView(state: MacHome.state)
+                    }
+                } close: {
+                    homeList = nil
+                }
+            }
+    }
 
     /// The Home: which original languages its shelves keep, which shelves
     /// show, and whether the followed shows go to Cinemeta in one request —
@@ -304,7 +407,7 @@ struct MacSettingsView: View {
                 Text("Home.Settings.Languages")
             }
         } footer: {
-            footer("Home.Settings.Languages.Footer")
+            macSettingsFooter("Home.Settings.Languages.Footer")
         }
         Section {
             LabeledContent {
@@ -317,7 +420,7 @@ struct MacSettingsView: View {
                 Text("Home.Settings.HiddenShelves")
             }
         } footer: {
-            footer("Home.Settings.Shelves.Footer")
+            macSettingsFooter("Home.Settings.Shelves.Footer")
         }
         Section {
             Toggle("Home.Settings.BulkLookup", isOn: Binding(get: { sendsFollowedShows }, set: { on in
@@ -326,7 +429,7 @@ struct MacSettingsView: View {
             }))
             .accessibilityIdentifier("Settings.Home.BulkLookup")
         } footer: {
-            footer("Home.Settings.BulkLookup.Footer")
+            macSettingsFooter("Home.Settings.BulkLookup.Footer")
         }
         // The opening titles over the window at launch, which opens on the
         // Home (`LaunchIntroOverlay`).
@@ -341,44 +444,11 @@ struct MacSettingsView: View {
         }
     }
 
-    private func footer(_ key: LocalizedStringKey) -> some View {
-        Text(key)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private func reloadHomeSettings() {
         let model = HomeSettingsModel(settings: HomeSettings())
         homeLanguages = model.languageSummary
         homeHiddenShelves = model.hiddenSummary
         sendsFollowedShows = Library.shared.isBulkEpisodeLookupEnabled
-    }
-
-    /// « Automatic (French) », "None", then common languages (localized
-    /// names). The selection is the ISO code, the stored value the localized
-    /// name (tvOS convention), so a name saved under another UI language
-    /// still shows up selected. Automatic removes the key: the language the
-    /// profile picks itself; « None » is stored as a choice, which a learnt
-    /// language never takes the place of.
-    private func languagePicker(_ title: LocalizedStringKey, storage: Binding<String?>, subtitles: Bool) -> some View {
-        typealias Setting = PlaybackLanguagePreferences.SettingValue
-        let selection = Binding<String>(
-            get: { Setting(stored: storage.wrappedValue).tag },
-            set: { storage.wrappedValue = Setting(tag: $0).stored }
-        )
-        var codes = PlaybackLanguagePreferences.sortedPickerLanguageCodes
-        if let code = Setting(stored: storage.wrappedValue).code, !codes.contains(code) {
-            codes.insert(code, at: 0)
-        }
-        return Picker(title, selection: selection) {
-            Text(verbatim: PlaybackLanguagePreferences.automaticName(subtitles: subtitles)).tag(PlaybackLanguagePreferences.automaticTag)
-            Text("None").tag("")
-            ForEach(codes, id: \.self) { code in
-                Text(verbatim: PlaybackLanguagePreferences.displayName(forCode: code)).tag(code)
-            }
-        }
-        .pickerStyle(.menu)
     }
 }
 
