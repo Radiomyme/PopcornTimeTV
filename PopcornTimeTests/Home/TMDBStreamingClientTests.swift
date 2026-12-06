@@ -379,6 +379,60 @@ final class TMDBStreamingClientTests: CheckedTestCase {
         check(!failing.isOver, "not over")
     }
 
+    /// The Mac grid's « Service » filter: its page n is TMDB's n plus the empty pages gone past;
+    /// three empty pages in a row end the list, as TMDB's own end does; past it, no request; page
+    /// 1 starts the list again; a failure is nil, and an answer of an older list is dropped.
+    func testGridPages() {
+        /// TMDB's pages by number: their titles' numbers, and whether more follow (nil: no answer).
+        var tmdb: [Int: ([Int], Bool)?] = [:]
+        var asked: [Int] = []
+        var held: [(Int, ([HomeItem]?, Bool) -> Void)] = []
+        var holds = false
+        let pages = TMDBStreamingClient.GridPages { page, completion in
+            asked.append(page)
+            if holds { return held.append((page, completion)) }
+            guard let answer = tmdb[page] ?? ([], false) else { return completion(nil, false) }
+            completion(answer.0.map { HomeItem(imdbId: self.imdb($0), kind: .movie, title: "\($0)") }, answer.1)
+        }
+        func load(_ page: Int) -> [String]?? {
+            return wait { done in pages.load(page: page) { items in done(items?.map(\.imdbId)) } }
+        }
+        tmdb = [1: ([1, 2], true), 2: ([], true), 3: ([3], true), 4: ([], true), 5: ([], true), 6: ([], true), 7: ([9], true)]
+        eq(load(1), [imdb(1), imdb(2)], "the first page")
+        eq(load(2), [imdb(3)], "an empty page gone past")
+        eq(asked, [1, 2, 3], "TMDB's 2 then 3")
+        eq(load(3), [], "three empty pages in a row: the end")
+        eq(asked.suffix(3), [4, 5, 6], "after the one skipped before")
+        asked = []
+        eq(load(4), [], "past the end: empty")
+        eq(asked, [], "without a request")
+
+        tmdb = [1: ([1], true), 2: ([2], false)]
+        eq(load(1), [imdb(1)], "page 1 starts over")
+        eq(asked, [1], "from TMDB's first page, nothing skipped")
+        eq(load(2), [imdb(2)], "TMDB's last page")
+        asked = []
+        eq(load(3), [], "TMDB said it was the last: empty")
+        eq(asked, [], "without a request")
+
+        tmdb = [1: ([1], true), 2: nil]
+        _ = load(1)
+        let failed = load(2)
+        check(failed != nil && failed! == nil, "no answer: nil, a failure")
+        tmdb[2] = ([2], true)
+        eq(load(2), [imdb(2)], "the same page asked again")
+
+        // A page still on its way when the list starts over: dropped.
+        holds = true
+        var late: [String]?? = nil
+        pages.load(page: 2) { late = .some($0?.map(\.imdbId)) }
+        holds = false
+        eq(load(1), [imdb(1)], "the new list's first page")
+        held.first?.1([HomeItem(imdbId: imdb(7), kind: .movie, title: "7")], true)
+        homeWait(0.3) { false }
+        check(late == nil, "the old list's page is dropped")
+    }
+
     // MARK: Recorded answers (DEBUG fixture runs)
 
     func testRecordedAnswers() {

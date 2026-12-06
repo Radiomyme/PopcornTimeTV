@@ -265,6 +265,70 @@ public final class TMDBStreamingClient: @unchecked Sendable {
         }
     }
 
+    /// A Movies or Shows grid's pages of one service's catalogue, in an
+    /// order and a genre (the Mac's « Service » filter; the Apple TV's grid
+    /// does the same in `MediaViewController`). The grid's page n is TMDB's
+    /// n plus the empty pages gone past so far: a page can come back empty
+    /// with more after it (none of its titles had an IMDb id, or none is
+    /// rated for a kids profile), and up to `toleratedEmptyPages` in a row
+    /// are skipped. Once TMDB says the list is over, the next pages are
+    /// empty, without a request. Main queue.
+    public final class GridPages: @unchecked Sendable {
+        /// One TMDB page: its cards (nil: a failure) and whether more follow.
+        public typealias Fetch = (_ page: Int, _ completion: @escaping @Sendable ([HomeItem]?, Bool) -> Void) -> Void
+
+        /// Empty pages in a row the grid goes past before it stops.
+        public static let toleratedEmptyPages = 3
+
+        private let fetch: Fetch
+        /// TMDB pages skipped so far.
+        private var shift = 0
+        /// TMDB said there is no page after the last one given.
+        private var isOver = false
+        /// Bumped by each first page (a new list, a refresh): an answer of
+        /// an older one is dropped.
+        private var generation = 0
+
+        public init(fetch: @escaping Fetch) {
+            self.fetch = fetch
+        }
+
+        public convenience init(service: Int, kind: HomeItem.Kind, region: String, sort: StreamingSort, genre: String?,
+                                client: TMDBStreamingClient = .shared) {
+            self.init { page, completion in
+                client.titles(service: service, kind: kind, region: region, page: page, sort: sort, genre: genre, completion: completion)
+            }
+        }
+
+        /// The grid's page `page` (from 1; page 1 starts the list again).
+        /// Calls back on the main queue: the cards, [] past the end, nil on
+        /// a failure (the same page is asked again by a retry).
+        public func load(page: Int, completion: @escaping ([HomeItem]?) -> Void) {
+            if page <= 1 {
+                generation += 1
+                shift = 0
+                isOver = false
+            }
+            guard !isOver else { return DispatchQueue.main.async { completion([]) } }
+            ask(page: page, emptySoFar: 0, generation: generation, completion: completion)
+        }
+
+        private func ask(page: Int, emptySoFar: Int, generation: Int, completion: @escaping ([HomeItem]?) -> Void) {
+            fetch(page + shift) { items, hasMore in
+                DispatchQueue.main.async {
+                    guard generation == self.generation else { return }
+                    guard let items else { return completion(nil) }
+                    if items.isEmpty, hasMore, emptySoFar + 1 < GridPages.toleratedEmptyPages {
+                        self.shift += 1
+                        return self.ask(page: page, emptySoFar: emptySoFar + 1, generation: generation, completion: completion)
+                    }
+                    self.isOver = !hasMore || items.isEmpty
+                    completion(items)
+                }
+            }
+        }
+    }
+
     /// One of each list in turn: a, b, a, b… then the rest of the longer.
     static func alternating<T>(_ lists: [[T]]) -> [T] {
         var result: [T] = []

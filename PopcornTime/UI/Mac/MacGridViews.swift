@@ -9,9 +9,9 @@ import PopcornKit
 typealias MacMoviesModel = MacCatalogModel<Movie, MovieManager.Filters>
 typealias MacShowsModel = MacCatalogModel<Show, ShowManager.Filters>
 
-/// One catalogue grid's state: its filter and genre, its pages
-/// (`CatalogPager`, PopcornKit: stale answers, repeated titles, the end of
-/// the list, refresh) and where it is scrolled. Owned by the window's
+/// One catalogue grid's state: its filter, genre and streaming service, its
+/// pages (`CatalogPager`, PopcornKit: stale answers, repeated titles, the
+/// end of the list, refresh) and where it is scrolled. Owned by the window's
 /// `MacNavigator`, not by the grid view: the section can go and come back
 /// without loading anything again.
 @MainActor
@@ -32,6 +32,11 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     }()
     @Published private(set) var filter: Filter
     @Published private(set) var genre: NetworkManager.Genres = .all
+    /// The streaming service whose catalogue the grid pages through (TMDB,
+    /// in the user's country); nil: the usual catalogue. The Apple TV's
+    /// « Service » filter: Sort and Genre still apply, limited to what the
+    /// service's lists can follow (`offeredFilters`, `offeredGenres`).
+    @Published private(set) var service: StreamingService?
     /// The poster at the top of the grid (`scrollPosition`): where the
     /// grid opens again when its section comes back. Not published:
     /// scrolling must not redraw the grid.
@@ -55,15 +60,35 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     private let load: Loader
     /// The order a filter keeps the whole list in (nil: the source's).
     private let order: (Filter) -> ((Item, Item) -> Bool)?
+    /// How the grid pages through a service's catalogue; nil: no « Service » filter.
+    let streaming: MacCatalogStreaming<Item, Filter>?
+    /// The service's list being shown (a new one for each list).
+    private var servicePages: TMDBStreamingClient.GridPages?
 
     init(filter: Filter, filters: [Filter], filterTitle: @escaping (Filter) -> String, genres: [NetworkManager.Genres],
-         order: @escaping (Filter) -> ((Item, Item) -> Bool)? = { _ in nil }, load: @escaping Loader) {
+         order: @escaping (Filter) -> ((Item, Item) -> Bool)? = { _ in nil },
+         streaming: MacCatalogStreaming<Item, Filter>? = nil, load: @escaping Loader) {
         self.filter = filter
         self.filters = filters
         self.filterTitle = filterTitle
         self.genres = genres
         self.order = order
+        self.streaming = streaming
         self.load = load
+    }
+
+    /// The sorts the Sort menu offers: with a service, only the orders its
+    /// lists follow (Popular, Top Rated, New).
+    var offeredFilters: [Filter] {
+        guard service != nil, let streaming else { return filters }
+        return filters.filter { streaming.sort($0) != nil }
+    }
+
+    /// The genres the Genre menu offers: with a service, those TMDB can
+    /// filter its titles on.
+    var offeredGenres: [NetworkManager.Genres] {
+        guard service != nil, let streaming else { return genres }
+        return genres.filter { TMDBStreamingClient.supportsGenre($0.rawValue, kind: streaming.kind) }
     }
 
     var items: [Item] { pager.items }
@@ -117,9 +142,16 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     /// The current filter and genre from their first page: the list
     /// empties, a page still on its way is dropped when it lands. A genre
     /// is filtered by the source page by page (the Top 100): an empty page
-    /// is then not the end of the list.
+    /// is then not the end of the list. A service's list is TMDB's, its
+    /// genre filtered by TMDB (`TMDBStreamingClient.GridPages`).
     private func startOver() {
-        run(pager.reset(filtered: genre != .all))
+        servicePages = service.flatMap { service in
+            streaming.map { streaming in
+                TMDBStreamingClient.GridPages(service: service.id, kind: streaming.kind, region: HomeSettings().streamingRegion,
+                                              sort: streaming.sort(filter) ?? .popular, genre: genre == .all ? nil : genre.rawValue)
+            }
+        }
+        run(pager.reset(filtered: servicePages == nil && genre != .all))
     }
 
     func setFilter(_ newFilter: Filter) {
@@ -131,10 +163,27 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     }
 
     /// Another list: emptied, back to the top, its first page asked for.
+    /// A sort or genre a service's lists cannot follow (a Home shelf's
+    /// « See All » on Trending) shows the usual catalogue.
     func show(filter newFilter: Filter, genre newGenre: NetworkManager.Genres) {
         guard newFilter != filter || newGenre != genre else { return loadIfNeeded() }
         filter = newFilter
         genre = newGenre
+        if service != nil, !offeredFilters.contains(newFilter) || !offeredGenres.contains(newGenre) { service = nil }
+        backToTop()
+        startOver()
+    }
+
+    /// A service picked in the Service menu (nil: All Services). A sort or
+    /// a genre its lists cannot follow goes back to Popular or All, as on
+    /// the Apple TV.
+    func setService(_ newService: StreamingService?) {
+        guard newService?.id != service?.id else { return loadIfNeeded() }
+        service = newService
+        if newService != nil, let streaming {
+            if streaming.sort(filter) == nil { filter = streaming.fallback }
+            if !offeredGenres.contains(genre) { genre = .all }
+        }
         backToTop()
         startOver()
     }
@@ -167,6 +216,7 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     #endif
 
     private func run(_ request: CatalogPager<Item>.Request) {
+        if let servicePages, let streaming { return runService(request, pages: servicePages, streaming: streaming) }
         let filter = self.filter
         // The first page of a new list: the one saved by an earlier load at
         // once (a launch paints the grid without waiting), then the
@@ -198,6 +248,32 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
         }
     }
 
+    /// A page of the service's list (no saved first page: TMDB's lists are
+    /// not kept on disk).
+    private func runService(_ request: CatalogPager<Item>.Request, pages: TMDBStreamingClient.GridPages,
+                            streaming: MacCatalogStreaming<Item, Filter>) {
+        pages.load(page: request.page) { [weak self] cards in
+            // Main queue.
+            guard let self, pages === self.servicePages else { return }
+            let result: Result<[Item], NSError>
+            if let cards {
+                result = .success(cards.compactMap(streaming.item))
+            } else {
+                let message = TMDBStreamingClient.shared.isKeyRefused ? "Grid.Service.Refused.Mac" : "Grid.Service.Unavailable"
+                result = .failure(NSError(domain: "TMDB", code: -1, userInfo: [NSLocalizedDescriptionKey: message.localized]))
+            }
+            switch self.pager.receive(result, for: request) {
+            case .continueWith(let next):
+                self.run(next)
+            case .applied:
+                if request.isRefresh, case .success(let page) = result, !page.isEmpty { self.backToTop() }
+                self.loadMoreIfLastIsShown()
+            case .stale:
+                break
+            }
+        }
+    }
+
     private func arrangement(for filter: Filter) -> (([Item]) -> [Item])? {
         order(filter).map { areInOrder in { (items: [Item]) in items.sorted(by: areInOrder) } }
     }
@@ -206,7 +282,9 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
 extension MacCatalogModel where Item == Movie, Filter == MovieManager.Filters {
     static func movies(filter: MovieManager.Filters = .trending) -> MacMoviesModel {
         MacMoviesModel(filter: filter, filters: MovieManager.Filters.array, filterTitle: { $0.string },
-                       genres: NetworkManager.Genres.movies) { page, filter, genre, snapshot, completion in
+                       genres: NetworkManager.Genres.movies,
+                       streaming: MacCatalogStreaming(kind: .movie, sort: \.streamingSort, fallback: .popularity,
+                                                      item: \.movie)) { page, filter, genre, snapshot, completion in
             if let snapshot {
                 PopcornKit.loadMovies(page, filterBy: filter, genre: genre, snapshot: snapshot, completion: completion)
             } else {
@@ -224,7 +302,9 @@ extension MacCatalogModel where Item == Show, Filter == ShowManager.Filters {
                           // "A - Z": each page is an unordered batch, the list is kept sorted.
                           guard filter == .name else { return nil }
                           return { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-                      }) { page, filter, genre, snapshot, completion in
+                      },
+                      streaming: MacCatalogStreaming(kind: .show, sort: \.streamingSort, fallback: .popularity,
+                                                     item: \.show)) { page, filter, genre, snapshot, completion in
             if let snapshot {
                 PopcornKit.loadShows(page, filterBy: filter, genre: genre, snapshot: snapshot, completion: completion)
             } else {
@@ -232,6 +312,17 @@ extension MacCatalogModel where Item == Show, Filter == ShowManager.Filters {
             }
         }
     }
+}
+
+/// What a grid needs for its « Service » filter: the kind of its titles on
+/// TMDB, the service order each of its sorts means (nil: one TMDB's lists
+/// cannot follow), the sort a service falls back to, and its titles from
+/// TMDB's cards.
+struct MacCatalogStreaming<Item, Filter> {
+    let kind: HomeItem.Kind
+    let sort: (Filter) -> StreamingSort?
+    let fallback: Filter
+    let item: (HomeItem) -> Item?
 }
 
 // MARK: - Catalogue grid
@@ -258,9 +349,19 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
     /// while it was hidden — as when the page was made anew each time.
     @State private var cardsRevision = 0
 
+    /// The services the Service menu offers (Settings › Streaming: none
+    /// without a TMDB key). Read from the Streaming pane's store, so that a
+    /// key or a service changed there redraws the menu.
+    private var services: [StreamingService] {
+        let store = MacStreamingSettings.store
+        _ = (store.chosenServices, store.keyState)
+        return HomeSettings().streamingShelves
+    }
+
     var body: some View {
         let pager = model.pager
         let grid = MacPosterGrid(width: width)
+        let services = self.services
         // The scroll view the cells below are made for: what they report
         // after another one took its place is not about the new list.
         let list = model.listID
@@ -309,11 +410,20 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
         .toolbar {
             if isShown {
             ToolbarItemGroup {
+                // Only with services to offer (a TMDB key, services chosen).
+                if model.streaming != nil, !services.isEmpty {
+                    MacToolbarChoice(label: "Settings.StreamingServices",
+                                     current: model.service?.name ?? "All".localized,
+                                     options: [(nil, "All".localized)] + services.map { ($0.id, $0.name) },
+                                     selection: model.service?.id) { id in
+                        model.setService(services.first { $0.id == id })
+                    }
+                }
                 MacToolbarChoice(label: "Filter", current: model.filterTitle(model.filter),
-                                 options: model.filters.map { ($0, model.filterTitle($0)) },
+                                 options: model.offeredFilters.map { ($0, model.filterTitle($0)) },
                                  selection: model.filter) { model.setFilter($0) }
                 MacToolbarChoice(label: "Genre", current: model.genre.string,
-                                 options: model.genres.map { ($0, $0.string) },
+                                 options: model.offeredGenres.map { ($0, $0.string) },
                                  selection: model.genre) { model.setGenre($0) }
                 if pager.isRefreshing {
                     // In the button's place while the new first page loads.
@@ -332,6 +442,11 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
             }
         }
         .task { model.loadIfNeeded() }
+        // A service no longer offered (the key removed, the service
+        // unchecked in Settings): the usual catalogue.
+        .onChange(of: services.map(\.id), initial: true) { _, offered in
+            if let service = model.service, !offered.contains(service.id) { model.setService(nil) }
+        }
         // Shown again: what the page did at each appearance when it was made
         // anew (a list that failed or was never loaded starts over).
         .onChange(of: isShown) { _, shown in
