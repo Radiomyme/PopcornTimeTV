@@ -10,6 +10,7 @@
 
 import XCTest
 import Foundation
+import PopcornKit
 
 private struct LCG {
     var s: UInt64
@@ -277,3 +278,34 @@ final class BoundedStorageTests: CheckedTestCase {
         }
     }
 }
+
+final class StreamDiskSpaceTests: CheckedTestCase {
+
+    /// iOS and the Mac count what the system purges on demand, as the remux does.
+    func testTheFreeSpaceCountsPurgeableSpace() {
+        eq(BoundedStorageSession.usableCapacity(important: 80 * GiB, available: 20 * GiB), 80 * GiB,
+           "purgeable space (iCloud files, snapshots) counts")
+        eq(BoundedStorageSession.usableCapacity(important: 0, available: 20 * GiB), 20 * GiB,
+           "a zero for important usage (unknown) falls back to the plain figure")
+        eq(BoundedStorageSession.usableCapacity(important: nil, available: 20 * GiB), 20 * GiB, "tvOS: the plain figure")
+        eq(BoundedStorageSession.usableCapacity(important: 0, available: nil), 0, "a full disk says so")
+        check(BoundedStorageSession.usableCapacity(important: nil, available: nil) == nil, "nothing known")
+    }
+
+    /// A full disk: the release offered instead, as on the Apple TV.
+    func testTheSmallerReleaseIsALowerResolution() {
+        let uhd = Torrent(url: "magnet:?xt=urn:btih:1", quality: "2160p", seeds: 50)
+        let fhdGood = Torrent(url: "magnet:?xt=urn:btih:2", quality: "1080p", seeds: 900)
+        let fhdPoor = Torrent(url: "magnet:?xt=urn:btih:3", quality: "1080p", seeds: 2)
+        let hd = Torrent(url: "magnet:?xt=urn:btih:4", quality: "720p", seeds: 100)
+        let threeD = Torrent(url: "magnet:?xt=urn:btih:5", quality: "3D", seeds: 1000)
+        let otherUHD = Torrent(url: "magnet:?xt=urn:btih:6", quality: "2160p", seeds: 1000)
+        let all = [uhd, fhdGood, fhdPoor, hd, threeD, otherUHD]
+        eq(StreamFailure.smallerRelease(than: uhd, in: all)?.url, fhdGood.url, "the best of the lower resolutions")
+        eq(StreamFailure.smallerRelease(than: fhdPoor, in: all)?.url, hd.url, "never the same resolution")
+        check(StreamFailure.smallerRelease(than: hd, in: all) == nil, "never 3D")
+        check(StreamFailure.smallerRelease(than: Torrent(url: "magnet:?xt=urn:btih:7"), in: all) == nil,
+              "an unknown resolution has nothing below it")
+    }
+}
+

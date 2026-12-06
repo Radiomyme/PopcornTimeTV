@@ -59,8 +59,15 @@ struct MacPlayerView: View {
                                      choosing = alternatives(to: active)
                                  },
                                  onSwitch: { torrent, fraction in
-                                     current = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
-                                                                  sources: active.knownSources, startFraction: fraction)
+                                     let next = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
+                                                                   sources: active.knownSources, startFraction: fraction)
+                                     // The stream playing stops, its data deleted and its
+                                     // space back, before the next one measures the disk.
+                                     if let controller = upNext.controller {
+                                         controller.stopForNextEpisode { current = next }
+                                     } else {
+                                         current = next
+                                     }
                                  },
                                  escapeIsTaken: upNext.card != nil || upNext.choosing != nil,
                                  onStarted: { controller in
@@ -499,7 +506,10 @@ private struct MacPlayerSession: View {
         }
         .onDisappear {
             MacPlaybackCommandCenter.shared.setKeyboard(false, session: controller)
-            controller.stop()
+            // Its data goes, as on the Apple TV: the next stream never reuses
+            // it. (A stream joined to a download is only a guest of its file:
+            // PopcornTorrent never deletes that.)
+            controller.stop(deletingData: true)
         }
         .onChange(of: controlActiveState, initial: true) { _, state in
             MacPlaybackCommandCenter.shared.setKeyboard(state == .key, session: controller)

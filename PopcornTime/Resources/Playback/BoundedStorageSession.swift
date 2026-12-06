@@ -78,6 +78,11 @@ final class BoundedStorageSession {
         // What offline downloads in progress will still write is not free.
         let pending = pendingDownloadBytes()
         streamer.pendingExternalBytes = pending
+        #if os(macOS)
+        // The app's own streams folder, not the user-wide $TMPDIR
+        // (`StreamStorageLocation`).
+        streamer.downloadDirectoryOverride = StreamStorageLocation.downloads.path
+        #endif
         #if DEBUG
         if let directory = BoundedStorageDebug.downloadDirectory {
             streamer.downloadDirectoryOverride = directory
@@ -821,17 +826,40 @@ final class BoundedStorageSession {
     private static var downloadLastMoving: [ObjectIdentifier: TimeInterval] = [:]
     static let stalledDownloadSeconds: TimeInterval = 60
 
+    /// The free space of the volume holding `path` (or its parent while it
+    /// does not exist), read afresh. iOS and the Mac count what the system
+    /// purges on demand (`volumeAvailableCapacityForImportantUsage`), as the
+    /// remux and the Mac player do (`RemuxPlayback.availableCapacity`); tvOS
+    /// keeps the plain figure.
     static func freeBytes(at path: String?) -> Int64? {
         let base = path ?? NSTemporaryDirectory()
+        #if os(tvOS)
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityKey]
+        #else
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]
+        #endif
         for candidate in [base, (base as NSString).deletingLastPathComponent] {
             var url = URL(fileURLWithPath: candidate)
             url.removeAllCachedResourceValues()
-            if let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
-               let capacity = values.volumeAvailableCapacity {
-                return Int64(capacity)
+            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+            #if os(tvOS)
+            let important: Int64? = nil
+            #else
+            let important = values.volumeAvailableCapacityForImportantUsage
+            #endif
+            if let free = usableCapacity(important: important, available: values.volumeAvailableCapacity.map(Int64.init)) {
+                return free
             }
         }
         return nil
+    }
+
+    /// The figure `freeBytes` gives: the capacity for important usage
+    /// (purgeable space included) when the system gives one above zero,
+    /// else the plain available capacity, else that zero.
+    static func usableCapacity(important: Int64?, available: Int64?) -> Int64? {
+        if let important, important > 0 { return important }
+        return available ?? important
     }
 }
 
@@ -892,6 +920,13 @@ enum StreamFailure {
         default:
             self = .other
         }
+    }
+
+    /// The release to offer when `failed` found the disk full: the best of
+    /// those with a known resolution strictly below its own (never 3D), as
+    /// the Apple TV offers it; nil when there is none.
+    static func smallerRelease(than failed: Torrent, in sources: [Torrent]) -> Torrent? {
+        sources.filter { $0.qualityValue < failed.qualityValue && $0.qualityValue > .threeD }.max(by: <)
     }
 
     /// A disk-space failure (the tvOS flow frees its caches and retries, then

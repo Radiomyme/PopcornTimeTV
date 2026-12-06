@@ -1403,8 +1403,9 @@ final class RemuxPlayback {
         self.streamer = streamer
         self.lockedHadStreamer = streamer != nil
         self.isAtmos = isAtmos
-        // The "remux-" prefix is what purgeOrphanTorrentDownloads() sweeps.
-        self.outputDir = (Self.outputParentOverride ?? FileManager.default.temporaryDirectory)
+        // The "remux-" prefix is what purgeOrphanTorrentDownloads() sweeps, in
+        // the app's streams folder (the Mac's is not the shared $TMPDIR).
+        self.outputDir = (Self.outputParentOverride ?? StreamStorageLocation.current)
             .appendingPathComponent("remux-\(UUID().uuidString.prefix(8))")
         self.boundedSession = BoundedStorageSession.session(for: streamer)
         var schedule = Self.subtitleSyncScheduleOverride ?? .standard
