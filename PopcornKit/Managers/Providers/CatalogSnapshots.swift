@@ -120,15 +120,40 @@ final class CatalogSnapshotStore {
         lock.lock()
         memory[key] = snapshot
         lock.unlock()
-        guard let url = fileURL(key), let directory = directory else { return }
+        writer.async { self.writeFile(key, snapshot) }
+    }
+
+    /// `write`, the models turned into their JSON (`encoding`) on the
+    /// store's queue too: off the caller's — the main queue's — time. What
+    /// `perform` runs afterwards finds the list.
+    func write(_ key: String, encoding: @escaping () -> [[String: Any]]) {
+        let date = now()
         writer.async {
-            let root: [String: Any] = ["date": snapshot.date.timeIntervalSince1970, "items": items]
-            guard JSONSerialization.isValidJSONObject(root),
-                  let data = try? JSONSerialization.data(withJSONObject: root) else { return }
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
-            CatalogSnapshotStore.prune(directory, keeping: CatalogSnapshotStore.maxFiles)
+            let items = encoding()
+            guard !items.isEmpty else { return }
+            let snapshot = Snapshot(date: date, items: items)
+            self.lock.lock()
+            self.memory[key] = snapshot
+            self.lock.unlock()
+            self.writeFile(key, snapshot)
         }
+    }
+
+    /// Runs `work` on the store's queue, after the writes asked before it:
+    /// for a reader that keeps the main queue free (`CatalogSnapshotLoader`).
+    func perform(_ work: @escaping () -> Void) {
+        writer.async(qos: .userInitiated, execute: work)
+    }
+
+    /// The store's queue.
+    private func writeFile(_ key: String, _ snapshot: Snapshot) {
+        guard let url = fileURL(key), let directory = directory else { return }
+        let root: [String: Any] = ["date": snapshot.date.timeIntervalSince1970, "items": snapshot.items]
+        guard JSONSerialization.isValidJSONObject(root),
+              let data = try? JSONSerialization.data(withJSONObject: root) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+        CatalogSnapshotStore.prune(directory, keeping: CatalogSnapshotStore.maxFiles)
     }
 
     /// An explicit refresh (a pull to refresh): every list saved so far is
@@ -191,6 +216,10 @@ final class CatalogSnapshotStore {
 /// `load` is the network load (items, error, partial); `encode` / `decode`
 /// turn the models into their JSON and back. Main queue: `load` must call back there, and
 /// `snapshot` / `completion` run there (`snapshot` first, at most once).
+/// `offMain`: the saved list is read and decoded, and the network's
+/// encoded, on the store's queue — not on the main queue, where a grid is
+/// animating to its placeholders meanwhile (`load` is then asked from the
+/// main queue once the saved list is known).
 enum CatalogSnapshotLoader {
 
     typealias Scheduler = (_ delay: TimeInterval, _ work: @escaping () -> Void) -> Void
@@ -205,35 +234,53 @@ enum CatalogSnapshotLoader {
                            schedule: @escaping Scheduler = CatalogSnapshotLoader.mainQueue,
                            encode: @escaping ([Item]) -> [[String: Any]],
                            decode: @escaping ([[String: Any]]) -> [Item],
-                           load: (_ completion: @escaping ([Item]?, NSError?, _ partial: Bool) -> Void) -> Void,
+                           offMain: Bool = false,
+                           load: @escaping (_ completion: @escaping ([Item]?, NSError?, _ partial: Bool) -> Void) -> Void,
                            snapshot: (([Item]) -> Void)?,
                            completion: @escaping ([Item]?, NSError?) -> Void) {
-        var state = CatalogFreshness.State.expired
-        var saved: [Item] = []
-        if let found = store.read(key) {
-            state = freshness.state(age: found.age)
-            if state == .fresh, store.mustBeAskedAgain(found.snapshot) { state = .stale }
-            if state != .expired { saved = decode(found.snapshot.items) }
-            if saved.isEmpty { state = .expired }
-        }
-        if state == .fresh {
-            return schedule(0) { completion(saved, nil) }
-        }
-
-        let once = Once<([Item]?, NSError?)> { completion($0.0, $0.1) }
-        if state == .stale, let snapshot = snapshot {
-            // Never after the network's list (a `load` that answers at once).
-            schedule(0) { if !once.isDone { snapshot(saved) } }
-        }
-        load { items, error, partial in
-            if let items = items, !items.isEmpty {
-                if !partial { store.write(key, items: encode(items)) }
-                once((items, nil))
-            } else if state == .stale {
-                once((saved, nil))
-            } else {
-                once((items, error))
+        /// What is saved for `key`, and how fresh.
+        let read: () -> (CatalogFreshness.State, [Item]) = {
+            var state = CatalogFreshness.State.expired
+            var saved: [Item] = []
+            if let found = store.read(key) {
+                state = freshness.state(age: found.age)
+                if state == .fresh, store.mustBeAskedAgain(found.snapshot) { state = .stale }
+                if state != .expired { saved = decode(found.snapshot.items) }
+                if saved.isEmpty { state = .expired }
             }
+            return (state, saved)
+        }
+        /// Main queue (or the caller's, without `offMain`).
+        let answer: (CatalogFreshness.State, [Item]) -> Void = { state, saved in
+            if state == .fresh {
+                return schedule(0) { completion(saved, nil) }
+            }
+
+            let once = Once<([Item]?, NSError?)> { completion($0.0, $0.1) }
+            if state == .stale, let snapshot = snapshot {
+                // Never after the network's list (a `load` that answers at once).
+                schedule(0) { if !once.isDone { snapshot(saved) } }
+            }
+            load { items, error, partial in
+                if let items = items, !items.isEmpty {
+                    if !partial {
+                        if offMain { store.write(key, encoding: { encode(items) }) } else { store.write(key, items: encode(items)) }
+                    }
+                    once((items, nil))
+                } else if state == .stale {
+                    once((saved, nil))
+                } else {
+                    once((items, error))
+                }
+            }
+        }
+        guard offMain else {
+            let (state, saved) = read()
+            return answer(state, saved)
+        }
+        store.perform {
+            let (state, saved) = read()
+            DispatchQueue.main.async { answer(state, saved) }
         }
     }
 }

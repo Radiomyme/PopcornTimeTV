@@ -213,6 +213,38 @@ final class LibraryWatchStateTests: CheckedTestCase {
         check(posted.allSatisfy { $0.onMain }, "every notification was posted on the main thread")
     }
 
+    /// Trakt is asked on each visit (Back, My List): the same answer again must
+    /// not redraw every screen.
+    func testATraktAnswerWithNothingNewPostsNothing() {
+        let center = NotificationCenter()
+        let storage = CountingStorage()
+        let library = Library(storage: storage, guideDirectory: nil, remote: .offline, center: center, now: Date.init)
+        var posted: [LibraryChange.Reason?] = []
+        let token = center.addObserver(forName: .libraryDidChange, object: library, queue: nil) { posted.append(LibraryChange.reason(of: $0)) }
+        defer { center.removeObserver(token) }
+
+        library.mergeFromTrakt(watched: ["tt0816692", "tt15239678"], list: .movies)
+        check(posted == [.watched], "new watched ids: posted")
+        library.mergeFromTrakt(watched: ["tt15239678", "tt0816692"], list: .movies)
+        eq(posted.count, 1, "the same ids again: nothing posted")
+        eq(storage.writes["moviesWatchedlist"], 1, "…nor written")
+        library.mergeFromTrakt(watched: ["tt0816692", "tt0468569"], list: .movies)
+        check(posted.last == .watched && posted.count == 2, "one new id: posted")
+
+        library.mergeFromTrakt(progress: ["tt0111161": 0.4], list: .movies)
+        check(posted.last == .progress && posted.count == 3, "a new position: posted")
+        library.mergeFromTrakt(progress: ["tt0111161": 0.4], list: .movies)
+        eq(posted.count, 3, "the same position again: nothing posted")
+        library.mergeFromTrakt(progress: ["tt0111161": 0.5], list: .movies)
+        eq(posted.count, 4, "a position that moved: posted")
+        eq(library.progress("tt0111161", .movies), 0.5, "…and stored")
+
+        library.replaceWatchlist([["imdb_id": "tt15239678", "title": "Dune: Part Two", "year": "2024"]], list: .movies)
+        check(posted.last == .watchlist && posted.count == 5, "a new watchlist: posted")
+        library.replaceWatchlist([["imdb_id": "tt15239678", "title": "Dune: Part Two", "year": "2024"]], list: .movies)
+        eq(posted.count, 5, "the same watchlist again: nothing posted")
+    }
+
     // MARK: - Checkpoints
 
     func testPlaybackCheckpointIsDueEvery30Seconds() {

@@ -645,6 +645,11 @@ public final class HomeFeed: @unchecked Sendable {
                 running.skipped = []
                 for source in skipped { ask(source, running) }
             }
+            // The local shelves `refresh` just read are on the page now, not
+            // when the running refresh next answers: a caller needs no
+            // `refreshLocal()` of its own first (nothing is delivered when
+            // they did not change).
+            rebuild()
             return
         }
         let inputs = currentInputs()

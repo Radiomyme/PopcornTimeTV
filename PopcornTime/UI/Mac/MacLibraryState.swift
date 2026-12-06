@@ -62,8 +62,20 @@ final class MacLibraryState: ObservableObject {
         if watched != watchedMovieIDs { watchedMovieIDs = watched }
     }
 
+    /// When `reload()` last asked Trakt.
+    private var reloadedAt: Date?
+
+    /// Back on a section's page: `reload()`, at most once a minute. The
+    /// local changes already came through `.libraryDidChange`; Trakt's
+    /// three lists at every Back cost requests and a redraw for nothing.
+    func reloadIfDue(every interval: TimeInterval = 60) {
+        if let reloadedAt, Date().timeIntervalSince(reloadedAt) < interval { return }
+        reload()
+    }
+
     /// The local lists now; Trakt's when it answers (signed in only).
     func reload() {
+        reloadedAt = Date()
         let movies = WatchlistManager<Movie>.movie.getWatchlist { [weak self] updated in
             DispatchQueue.main.async { self?.setWatchlist(movies: updated) }
         }
