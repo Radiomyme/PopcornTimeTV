@@ -414,3 +414,19 @@ final class MacFrontNavigator: ObservableObject {
         if canGoBack != value { canGoBack = value }
     }
 }
+
+private struct MacWindowNavigatorKey: EnvironmentKey {
+    static let defaultValue: MacNavigator? = nil
+}
+
+extension EnvironmentValues {
+    /// The navigator of the view's own window, without following its
+    /// changes (`@EnvironmentObject` would redraw every poster at each
+    /// push): what a context menu's action opens in — the window clicked,
+    /// which a right click does not make key (`MacFrontNavigator` is the
+    /// key window's).
+    var macWindowNavigator: MacNavigator? {
+        get { self[MacWindowNavigatorKey.self] }
+        set { self[MacWindowNavigatorKey.self] = newValue }
+    }
+}

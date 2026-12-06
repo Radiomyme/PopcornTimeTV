@@ -196,6 +196,11 @@ final class GridCursorTests: CheckedTestCase {
         eq(walk([.down], from: nil), [.moved("a0")], "the page's first poster")
         eq(walk([.left], from: nil, pointer: "a4"), [.moved("a4")], "the one under the pointer")
         eq(walk([.right], from: "gone", pointer: "zz"), [.moved("a0")], "a poster no longer there, a pointer off the posters")
+        var scrolled = GridCursor()
+        eq(scrolled.press(.down, in: page, visible: ["b3", "a5", "b0", "zz"]), .moved("a5"),
+           "no pointer: the first poster on screen, in page order (the page keeps its place)")
+        var pointed = GridCursor()
+        eq(pointed.press(.down, in: page, pointer: "b1", visible: ["a5"]), .moved("b1"), "the pointer's poster first")
         var empty = GridCursor()
         eq(empty.press(.down, in: [S(ids: [], columns: 3)]), .ignored, "no poster: not the page's key")
     }

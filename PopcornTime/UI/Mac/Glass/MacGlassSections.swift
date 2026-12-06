@@ -377,6 +377,9 @@ struct MacGlassRelatedShelf: View {
     private static let width = MacGlassMetrics.posterWidth
 
     @Environment(\.displayScale) private var displayScale
+    /// The page's own window (the context menu's Play): a right click does
+    /// not make it key.
+    @Environment(\.macWindowNavigator) private var navigator
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -424,7 +427,7 @@ struct MacGlassRelatedShelf: View {
     /// then its Play).
     private func playMenuItem(_ media: Media) -> some View {
         Button {
-            MacPlayTitle.play(media, in: MacFrontNavigator.shared.navigator)
+            MacPlayTitle.play(media, in: navigator ?? MacFrontNavigator.shared.navigator)
         } label: {
             Label { Text("Play") } icon: { Image(systemName: "play.fill") }
         }

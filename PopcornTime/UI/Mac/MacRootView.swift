@@ -72,6 +72,7 @@ struct MacRootView: View {
             .background(HomePalette.background.ignoresSafeArea())
         }
         .environmentObject(navigator)
+        .environment(\.macWindowNavigator, navigator)
         .environmentObject(navigator.library)
         // The Go menu acts on the window in front (MacCommands): the last
         // window that had the keyboard (`MacFrontNavigator`, below).
@@ -340,6 +341,7 @@ struct MacRootView: View {
         content
             .environment(\.macStackDepth, depth)
             .environmentObject(navigator)
+            .environment(\.macWindowNavigator, navigator)
             .environmentObject(navigator.library)
     }
 

@@ -8,7 +8,8 @@ import Foundation
 ///
 /// The rules:
 /// - the first arrow puts the keyboard on the poster under the pointer, else
-///   on the first poster of the page;
+///   on the first poster on screen (the page keeps its place), else on the
+///   first poster of the page;
 /// - ← → go through the posters in reading order, from one grid to the next;
 /// - ↑ ↓ go to the poster above or below, in the same column; under a short
 ///   last row ↓ goes to its last poster; past a grid's edge, to the next
@@ -50,12 +51,15 @@ public struct GridCursor: Equatable {
     }
 
     /// An arrow key. `pointer`: the poster under the pointer, where the
-    /// keyboard starts from when it is on none.
-    public mutating func press(_ direction: Direction, in sections: [Section], pointer: String? = nil) -> Step {
+    /// keyboard starts from when it is on none; `visible`: the posters on
+    /// screen, the first of which it starts from otherwise.
+    public mutating func press(_ direction: Direction, in sections: [Section], pointer: String? = nil,
+                               visible: Set<String> = []) -> Step {
         let grids = sections.filter { !$0.ids.isEmpty }
         guard !grids.isEmpty else { return .ignored }
         guard let current, let position = GridCursor.position(of: current, in: grids) else {
             let start = pointer.flatMap { GridCursor.position(of: $0, in: grids) }.map { grids[$0.grid].ids[$0.index] }
+                ?? (visible.isEmpty ? nil : grids.lazy.flatMap(\.ids).first { visible.contains($0) })
                 ?? grids[0].ids[0]
             self.current = start
             return .moved(start)

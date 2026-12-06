@@ -162,6 +162,8 @@ struct MacPosterLink<Item: MacCatalogItem>: View {
     @EnvironmentObject private var library: MacLibraryState
     /// The page's keyboard, when it has one.
     @Environment(\.macGridKeys) private var keys
+    /// The poster's own window (the context menu's Play).
+    @Environment(\.macWindowNavigator) private var navigator
 
     var body: some View {
         #if DEBUG
@@ -175,7 +177,7 @@ struct MacPosterLink<Item: MacCatalogItem>: View {
         // drawn again only if its card or its marks changed.
         MacPosterLinkBody(item: item, card: MacGridCard.item(item), size: size, inWatchlist: library.isInWatchlist(item),
                           watched: library.isWatched(item), forced: forced, library: library,
-                          keys: keys, selection: keys?.selection(of: item.id))
+                          navigator: navigator, keys: keys, selection: keys?.selection(of: item.id))
     }
 }
 
@@ -192,6 +194,8 @@ private struct MacPosterLinkBody<Item: MacCatalogItem>: View {
     let forced: Bool
     /// For the context menu's actions only.
     let library: MacLibraryState
+    /// The poster's own window: a right click does not make it key.
+    let navigator: MacNavigator?
     let keys: MacGridKeys?
     let selection: MacGridSelection?
     @State private var isHovered = false
@@ -211,6 +215,8 @@ private struct MacPosterLinkBody<Item: MacCatalogItem>: View {
                     .frame(width: size.width, height: size.height, alignment: .bottomTrailing)
             }
         }
+        .onAppear { keys?.poster(item.id, isShown: true) }
+        .onDisappear { keys?.poster(item.id, isShown: false) }
         .onHover { inside in
             isHovered = inside
             keys?.pointer(inside, on: item.id)
@@ -225,7 +231,7 @@ private struct MacPosterLinkBody<Item: MacCatalogItem>: View {
         }
         .contextMenu {
             Button {
-                MacPlayTitle.play(item, in: MacFrontNavigator.shared.navigator)
+                MacPlayTitle.play(item, in: navigator ?? MacFrontNavigator.shared.navigator)
             } label: {
                 Label { Text("Play") } icon: { Image(systemName: "play.fill") }
             }
@@ -352,6 +358,9 @@ final class MacGridKeys {
     @ObservationIgnored private var boxes: [String: MacGridSelection] = [:]
     /// The poster under the pointer.
     @ObservationIgnored private var pointerID: String?
+    /// The posters drawn (on screen, give or take a row): the first arrow
+    /// starts from the first of them, not from the top of a scrolled page.
+    @ObservationIgnored private var shownIDs: Set<String> = []
     @ObservationIgnored weak var navigator: MacNavigator?
 
     /// The keyboard state of a poster (read while the poster is drawn).
@@ -374,6 +383,11 @@ final class MacGridKeys {
         reconcile()
     }
 
+    /// A poster's cell appeared or went (the lazy grid's).
+    func poster(_ id: String, isShown: Bool) {
+        if isShown { shownIDs.insert(id) } else { shownIDs.remove(id) }
+    }
+
     func pointer(_ inside: Bool, on id: String) {
         if inside {
             pointerID = id
@@ -394,7 +408,7 @@ final class MacGridKeys {
         case .left, .right, .up, .down:
             let direction: GridCursor.Direction = key == .left ? .left : key == .right ? .right : key == .up ? .up : .down
             let old = cursor.current
-            switch cursor.press(direction, in: sections, pointer: pointerID) {
+            switch cursor.press(direction, in: sections, pointer: pointerID, visible: shownIDs) {
             case .ignored:
                 return false
             case .stayed:
