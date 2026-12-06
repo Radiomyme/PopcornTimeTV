@@ -103,6 +103,9 @@ struct MacPlaybackCommandState: Equatable {
     var audioTracks: [MacCommandTrack] = []
     /// The first entry turns subtitles off.
     var subtitleTracks: [MacCommandTrack] = []
+    /// The video is in full screen (true) or in the player's window
+    /// (false); nil: the player has no full screen of its own to offer.
+    var isFullScreen: Bool? = nil
 }
 
 /// What the Playback menu asks of a player.
@@ -112,6 +115,8 @@ struct MacPlaybackCommandHandlers {
     var skip: (Double) -> Void
     var selectAudioTrack: (String) -> Void
     var selectSubtitleTrack: (String) -> Void
+    /// Into the video's full screen and out of it; nil: not offered.
+    var toggleFullScreen: (() -> Void)? = nil
 }
 
 /// Connects the Playback menu to the player in use. A player registers
@@ -191,11 +196,12 @@ final class MacPlaybackCommandCenter: ObservableObject {
     func skip(by seconds: Double) { current?.handlers.skip(seconds) }
     func selectAudioTrack(_ id: String) { current?.handlers.selectAudioTrack(id) }
     func selectSubtitleTrack(_ id: String) { current?.handlers.selectSubtitleTrack(id) }
+    func toggleFullScreen() { current?.handlers.toggleFullScreen?() }
 }
 
-/// Playback: Play / Pause (Space), ±10 seconds (← →), and the audio and
-/// subtitle tracks of what plays — the native player or VLC. Disabled
-/// while nothing plays.
+/// Playback: Play / Pause (Space), ±10 seconds (← →), the video's full
+/// screen (F, the native player), and the audio and subtitle tracks of what
+/// plays — the native player or VLC. Disabled while nothing plays.
 struct MacPlaybackCommands: Commands {
     /// Seconds one skip moves the playhead.
     static let skipSeconds: Double = 10
@@ -219,6 +225,16 @@ struct MacPlaybackCommands: Commands {
                     .keyboardShortcut(keys ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
                 Button("Skip Back 10 Seconds") { center.skip(by: -Self.skipSeconds) }
                     .keyboardShortcut(keys ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
+                // The player is a sheet: its video alone fills the screen,
+                // the way AVKit's own button does (F, as in most players).
+                if let isFullScreen = state?.isFullScreen {
+                    Button {
+                        center.toggleFullScreen()
+                    } label: {
+                        isFullScreen ? Text("Exit Full Screen") : Text("Enter Full Screen")
+                    }
+                    .keyboardShortcut(keys ? KeyboardShortcut("f", modifiers: []) : nil)
+                }
                 Divider()
                 trackMenu("Audio", tracks: state?.audioTracks ?? []) { center.selectAudioTrack($0) }
                 trackMenu("Subtitles", tracks: state?.subtitleTracks ?? []) { center.selectSubtitleTrack($0) }

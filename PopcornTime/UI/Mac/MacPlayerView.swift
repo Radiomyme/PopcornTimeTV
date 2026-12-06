@@ -2954,6 +2954,8 @@ final class MacPlayerController: ObservableObject {
         guard elsewhere != isVideoFullScreen else { return }
         isVideoFullScreen = elsewhere
         print("[Player] video " + (elsewhere ? "in AVKit's full screen: the buttons in its panel" : "back in the sheet"))
+        // The Playback menu's « Enter / Exit Full Screen ».
+        publishCommandState()
     }
 
     /// `MacAVPlayerRepresentable`: Picture in Picture started / ended.
@@ -2973,7 +2975,8 @@ final class MacPlayerController: ObservableObject {
             togglePlay: { [weak self] in self?.commandTogglePlay() },
             skip: { [weak self] seconds in self?.commandSkip(by: seconds) },
             selectAudioTrack: { [weak self] id in self?.commandSelectAudioTrack(id) },
-            selectSubtitleTrack: { [weak self] id in self?.commandSelectSubtitleTrack(id) }))
+            selectSubtitleTrack: { [weak self] id in self?.commandSelectSubtitleTrack(id) },
+            toggleFullScreen: { [weak self] in self?.videoFullScreen.toggle() }))
         publishCommandState()
     }
 
@@ -3038,7 +3041,7 @@ final class MacPlayerController: ObservableObject {
     /// what the sheet's subtitle button offers).
     private func publishCommandState() {
         guard let player = player, vlcURL == nil, !stopped else { return }
-        var state = MacPlaybackCommandState(isPlaying: player.rate != 0)
+        var state = MacPlaybackCommandState(isPlaying: player.rate != 0, isFullScreen: isVideoFullScreen)
         let groups = commandGroups.flatMap { $0.item === player.currentItem ? $0 : nil }
         if let groups, let audible = groups.audible, audible.options.count > 1 {
             let selected = groups.item.currentMediaSelection.selectedMediaOption(in: audible)

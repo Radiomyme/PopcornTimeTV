@@ -403,6 +403,8 @@
 "Refresh" = "Actualiser";
 "Skip Forward 10 Seconds" = "Avancer de 10 secondes";
 "Skip Back 10 Seconds" = "Reculer de 10 secondes";
+"Enter Full Screen" = "Passer en mode plein écran";
+"Exit Full Screen" = "Quitter le mode plein écran";
 "Find a movie or a show by its title." = "Recherchez un film ou une série par son titre.";
 "Metadata" = "Métadonnées";
 

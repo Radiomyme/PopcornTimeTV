@@ -403,6 +403,8 @@
 "Refresh" = "Refresh";
 "Skip Forward 10 Seconds" = "Skip Forward 10 Seconds";
 "Skip Back 10 Seconds" = "Skip Back 10 Seconds";
+"Enter Full Screen" = "Enter Full Screen";
+"Exit Full Screen" = "Exit Full Screen";
 "Find a movie or a show by its title." = "Find a movie or a show by its title.";
 "Metadata" = "Metadata";
 
