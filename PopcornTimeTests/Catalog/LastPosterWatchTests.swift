@@ -126,3 +126,66 @@ final class LastPosterWatchTests: CheckedTestCase {
         check(watch.appeared("b", in: 2, last: pager.items.last), "until the end of page 1 is on screen again")
     }
 }
+
+/// The keyboard in the Mac's poster grids (PopcornKit, GridCursor): reading order for ← →,
+/// columns for ↑ ↓, short last rows, from one grid of the page to the next, the edges.
+final class GridCursorTests: CheckedTestCase {
+
+    private typealias S = GridCursor.Section
+
+    /// "a0"…"a6" in rows of 3 (a short last row), then "b0"…"b3" in rows of 4.
+    private let page = [S(ids: (0..<7).map { "a\($0)" }, columns: 3), S(ids: (0..<4).map { "b\($0)" }, columns: 4)]
+
+    private func walk(_ keys: [GridCursor.Direction], from start: String?, pointer: String? = nil) -> [GridCursor.Step] {
+        var cursor = GridCursor(current: start)
+        return keys.map { cursor.press($0, in: page, pointer: pointer) }
+    }
+
+    func testTheFirstArrowStartsOnThePointersPosterElseTheFirst() {
+        eq(walk([.down], from: nil), [.moved("a0")], "the page's first poster")
+        eq(walk([.left], from: nil, pointer: "a4"), [.moved("a4")], "the one under the pointer")
+        eq(walk([.right], from: "gone", pointer: "zz"), [.moved("a0")], "a poster no longer there, a pointer off the posters")
+        var empty = GridCursor()
+        eq(empty.press(.down, in: [S(ids: [], columns: 3)]), .ignored, "no poster: not the page's key")
+    }
+
+    func testLeftAndRightGoInReadingOrderAcrossGrids() {
+        eq(walk([.right, .right, .right], from: "a1"), [.moved("a2"), .moved("a3"), .moved("a4")], "to the next row")
+        eq(walk([.right], from: "a6"), [.moved("b0")], "into the next grid")
+        eq(walk([.left], from: "b0"), [.moved("a6")], "back into the previous one")
+        eq(walk([.left], from: "a0"), [.stayed], "the page's first poster")
+        eq(walk([.right], from: "b3"), [.stayed], "its last")
+    }
+
+    func testUpAndDownKeepTheColumn() {
+        eq(walk([.down, .down, .down], from: "a1"), [.moved("a4"), .moved("a6"), .moved("b0")],
+           "below, then the short last row's poster, then the next grid's first row")
+        eq(walk([.down], from: "a5"), [.moved("a6")], "a short last row below: its last poster")
+        eq(walk([.down], from: "a3"), [.moved("a6")], "below")
+        let full = [S(ids: ["f0", "f1", "f2", "f3"], columns: 2), S(ids: ["g0", "g1", "g2"], columns: 3)]
+        var next = GridCursor(current: "f3")
+        eq(next.press(.down, in: full), .moved("g1"), "the last row: into the next grid, same column")
+        eq(walk([.up], from: "b2"), [.moved("a6")], "up into a short last row: its nearest poster")
+        eq(walk([.up], from: "b0"), [.moved("a6")], "column 0 of the last row")
+        eq(walk([.up], from: "a2"), [.stayed], "the top row")
+        eq(walk([.down], from: "b1"), [.stayed], "the bottom row")
+        let rows = [S(ids: ["x0", "x1", "x2", "x3"], columns: 3)]
+        var cursor = GridCursor(current: "x2")
+        eq(cursor.press(.down, in: rows), .moved("x3"), "under a short last row: its last poster")
+        eq(cursor.current, "x3", "kept")
+        let wide = [S(ids: ["w0", "w1"], columns: 2), S(ids: ["n0", "n1", "n2", "n3", "n4"], columns: 5)]
+        cursor = GridCursor(current: "n4")
+        eq(cursor.press(.up, in: wide), .moved("w1"), "from a wider grid: the nearest column")
+    }
+
+    func testEscapeAndChangedLists() {
+        var cursor = GridCursor(current: "a2")
+        check(cursor.clear(), "Escape lets go")
+        check(!cursor.clear(), "on none: not the page's key")
+        cursor.move(to: "a3")
+        cursor.reconcile(page)
+        eq(cursor.current, "a3", "still on the page: kept")
+        cursor.reconcile([S(ids: ["c0"], columns: 3)])
+        eq(cursor.current, nil, "gone: on none")
+    }
+}

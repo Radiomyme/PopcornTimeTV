@@ -25,7 +25,7 @@ struct MacWatchlistView: View {
                             MacPosterSection(title: Text("Movies"), items: library.watchlistMovies)
                         }
                         if !library.watchlistShows.isEmpty {
-                            MacPosterSection(title: Text("Shows"), items: library.watchlistShows)
+                            MacPosterSection(title: Text("Shows"), items: library.watchlistShows, order: 1)
                         }
                     }
                     .padding(.top, 14)
@@ -34,6 +34,7 @@ struct MacWatchlistView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(MacGridKeyboard())
         .macPageBackground()
         .navigationTitle(Text("Watchlist"))
         .modifier(MacNoBarTitle())

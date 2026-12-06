@@ -61,6 +61,10 @@ struct MacRootView: View {
                     .navigationDestination(for: MacRoute.self) {
                         page(destination(for: $0), depth: depth)
                     }
+                    // A poster's Play (`MacPlayTitle`): its page, playing.
+                    .navigationDestination(for: MacPlayTitle.self) {
+                        page(MacGlassDetailScreen(media: $0.media, request: MediaPageRequest(autoPlay: true)), depth: depth)
+                    }
             }
             // The detail column is black before any page is in it, as the
             // pages are: never the window's grey.

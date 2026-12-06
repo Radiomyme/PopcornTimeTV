@@ -224,7 +224,7 @@ private struct MacHomeToolbarStyle: ViewModifier {
 /// Tells when a click lands on the view it is the background of, without
 /// taking it: a monitor on the app's events, not a gesture — a click in a
 /// scroll view never reaches a gesture set around or behind its content.
-private struct MacClickWatcher: NSViewRepresentable {
+struct MacClickWatcher: NSViewRepresentable {
     let isOn: Bool
     let onClick: () -> Void
 

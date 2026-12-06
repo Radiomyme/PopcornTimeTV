@@ -391,6 +391,9 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
                         // No badge hidden in a catalogue grid (no shelf): set so no
                         // ancestor's set is inherited, without building cards for it.
                         .environment(\.homeHiddenBadges, [])
+                        .macGridKeysSection(ids: pager.items.map(\.id), columns: grid.columnCount) { [items = pager.items] id in
+                            items.first { $0.id == id }
+                        }
                         .padding(.horizontal, grid.sideInset)
                         .padding(.top, 14)
                         .padding(.bottom, 28)
@@ -405,6 +408,8 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .macGridWidth($width)
+        // ← → ↑ ↓, Return, Space, Escape on the posters, as on the Home.
+        .modifier(MacGridKeyboard(isShown: isShown))
         .macPageBackground()
         .modifier(MacNoBarTitle(isShown: isShown))
         .toolbar {
