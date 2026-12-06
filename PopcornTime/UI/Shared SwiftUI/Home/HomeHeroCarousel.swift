@@ -13,7 +13,10 @@ import Foundation
 import SwiftUI
 import PopcornKit
 
-struct HomeHeroCarousel: View {
+/// Equatable on what it draws, the `open` closure left out (`HomeScreen`
+/// applies `.equatable()`): a pass of the page that changed none of it does
+/// not draw it again.
+struct HomeHeroCarousel: View, Equatable {
     let items: [HomeItem]
     let layout: HomeLayout
     let text: HomeCardText
@@ -24,6 +27,11 @@ struct HomeHeroCarousel: View {
     /// The page shown first, which then stays (verification launches).
     var pinnedPage: Int? = nil
     let open: (HomeSelection) -> Void
+
+    static func == (lhs: HomeHeroCarousel, rhs: HomeHeroCarousel) -> Bool {
+        lhs.items == rhs.items && lhs.layout == rhs.layout && lhs.topInset == rhs.topInset
+            && lhs.isActive == rhs.isActive && lhs.pinnedPage == rhs.pinnedPage
+    }
 
     @State private var pager = HomeHeroPager()
     /// The id of the page the scroll view rests on.
@@ -43,8 +51,11 @@ struct HomeHeroCarousel: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(items) { item in
+                    // The pointer coming on or off the carousel (`pager`)
+                    // draws the carousel again, not its pages.
                     HomeHeroPage(item: item, layout: layout, text: text, topInset: topInset,
                                  leadingInset: sideInsets.leading, trailingInset: sideInsets.trailing, open: open)
+                        .equatable()
                         .containerRelativeFrame(.horizontal)
                 }
             }
@@ -226,7 +237,7 @@ extension HomeHeroPage {
     }
 }
 
-struct HomeHeroPage: View {
+struct HomeHeroPage: View, Equatable {
     let item: HomeItem
     let layout: HomeLayout
     let text: HomeCardText
@@ -236,6 +247,12 @@ struct HomeHeroPage: View {
     var leadingInset: CGFloat = 0
     var trailingInset: CGFloat = 0
     let open: (HomeSelection) -> Void
+
+    /// `open` left out: the carousel hands the same action every time.
+    static func == (lhs: HomeHeroPage, rhs: HomeHeroPage) -> Bool {
+        lhs.item == rhs.item && lhs.layout == rhs.layout && lhs.topInset == rhs.topInset
+            && lhs.leadingInset == rhs.leadingInset && lhs.trailingInset == rhs.trailingInset
+    }
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.homeLibraryVersion) private var libraryVersion

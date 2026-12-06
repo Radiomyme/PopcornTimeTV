@@ -13,7 +13,11 @@ final class HomeScrollMemory {
     var positions: [String: String] = [:]
 }
 
-struct HomeShelfRow: View {
+/// Equatable on what it draws (`HomeScreen` applies `.equatable()`): a pass
+/// of the page — a push, Back, a section change, a library change that left
+/// this shelf as it was — does not draw its cards again. The keyboard's
+/// cursor, the pointer and the environment still reach it on their own.
+struct HomeShelfRow: View, Equatable {
     let shelf: HomeShelf
     let layout: HomeLayout
     let text: HomeCardText
@@ -21,6 +25,14 @@ struct HomeShelfRow: View {
     let open: (HomeSelection) -> Void
     /// Nil: the shelf has no "See All".
     let seeAll: ((HomeShelf) -> Void)?
+
+    /// The closures are left out: the page hands the same actions every
+    /// time, only made again (`HomeScreen.choose`, its host's). `text` is
+    /// the page's one `HomeCardText`.
+    static func == (lhs: HomeShelfRow, rhs: HomeShelfRow) -> Bool {
+        lhs.shelf == rhs.shelf && lhs.layout == rhs.layout && lhs.memory === rhs.memory
+            && (lhs.seeAll == nil) == (rhs.seeAll == nil)
+    }
 
     /// The id of the card on the row's leading edge.
     @State private var position: String?

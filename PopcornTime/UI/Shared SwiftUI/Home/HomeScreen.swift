@@ -74,7 +74,7 @@ struct HomeScreen: View {
     @State private var harmonyMemo = HarmonyMemo()
 
     private final class HarmonyMemo {
-        var page: (shelves: [HomeShelf], hero: [HomeItem], library: Int, value: HomeHarmony)?
+        var page: (shelves: [HomeShelf], hero: [HomeItem], value: HomeHarmony)?
         var shown: (input: [HomeShelf], value: [HomeShelf])?
     }
 
@@ -142,7 +142,11 @@ struct HomeScreen: View {
         .modifier(HomeKeyboard(controls: controls, isOn: isActive, press: press))
         .onChange(of: state.shelves) { _, _ in controls?.shelvesChanged(shownShelves) }
         .environment(\.homeLibraryVersion, libraryVersion)
-        .onReceive(NotificationCenter.default.publisher(for: .libraryDidChange)) { _ in libraryVersion &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .libraryDidChange)) { note in
+            // A playback checkpoint (every 30 s of a film) changes no mark
+            // or menu: the resume card follows the hub's shelves.
+            if HomeScreen.changesMarks(LibraryChange.reason(of: note)) { libraryVersion &+= 1 }
+        }
         .onChange(of: PaintKey(loaded: state.hasLoaded, shelves: state.shelves.map(\.id), hasHero: !state.heroItems.isEmpty,
                                isRefreshing: state.isRefreshing), initial: true) { _, _ in settle() }
         .task(id: paint) {
@@ -270,18 +274,29 @@ struct HomeScreen: View {
     }
 
     /// The page's `HomeHarmony`, worked out again only when the hub's
-    /// shelves or hero changed, or the library did (`libraryVersion`: the
-    /// rest of the app is told the Home's titles again then, as before).
-    /// A key, the pointer or a resize redraw the page without walking
-    /// every title again.
+    /// shelves or hero changed. A key, the pointer, a resize or a library
+    /// change that left the shelves as they were (the hub rebuilds them
+    /// when it matters) redraw the page without walking every title again:
+    /// the titles the rest of the app is told are the shelves' own.
     private func pageHarmony() -> HomeHarmony {
         let shelves = state.shelves, hero = state.heroItems
-        if let memo = harmonyMemo.page, memo.library == libraryVersion, memo.shelves == shelves, memo.hero == hero {
+        if let memo = harmonyMemo.page, memo.shelves == shelves, memo.hero == hero {
             return memo.value
         }
         let value = HomeHarmony(shelves: shelves, hero: hero, deduplicates: true)
-        harmonyMemo.page = (shelves, hero, libraryVersion, value)
+        harmonyMemo.page = (shelves, hero, value)
         return value
+    }
+
+    /// A library change the cards' marks and menus read (`homeLibraryVersion`):
+    /// a watched mark or the watchlist — and one that does not say. Not a
+    /// saved position, the Continue Watching row's titles or the airings:
+    /// what they change is in the hub's shelves.
+    static func changesMarks(_ reason: LibraryChange.Reason?) -> Bool {
+        switch reason {
+        case .watched, .watchlist, nil: return true
+        case .progress, .continueWatching, .newEpisodes: return false
+        }
     }
 
     private var isEmpty: Bool { state.shelves.isEmpty && state.heroItems.isEmpty }
@@ -349,6 +364,7 @@ struct HomeScreen: View {
                 } else {
                     HomeHeroCarousel(items: harmony.hero, layout: layout, text: text, topInset: topInset,
                                      isActive: isActive && isShown && turnsByItself, pinnedPage: pinnedHeroPage, open: choose)
+                        .equatable()
                         // The first shelf's title sits close under the hero.
                         .padding(.bottom, -layout.shelfSpacing * 0.4)
                         .id(HomeScreen.topID)
@@ -366,8 +382,10 @@ struct HomeScreen: View {
                             .id(HomeScreen.markerID(of: shelf.id))
                     }
                     #endif
+                    // Only the rows whose shelf changed are drawn again.
                     HomeShelfRow(shelf: shelf, layout: layout, text: text, memory: memory, open: choose,
                                  seeAll: seeAllAction(for: shelf))
+                        .equatable()
                         .onAppear { prefetchShelf(after: shelf, layout: layout) }
                 }
                 if servicePage.showsRowOnly {
