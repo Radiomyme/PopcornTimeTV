@@ -834,7 +834,10 @@
 "Downloads.Action.Finder" = "Show in Finder";
 "Downloads.Action.Page" = "Go to Page";
 "Downloads.Footer.Mac" = "Downloads stay on this Mac and keep going with the window closed.";
-"Downloads.Footer.iOS" = "Downloads pause when you leave the app and resume when you come back.";
+"Downloads.Footer.iOS" = "Downloads pause when you leave the app and resume when you come back. On cellular data they wait for Wi‑Fi, unless Stream on Cellular Data is on.";
+"Downloads.Metered.Title" = "Download on mobile data?";
+"Downloads.Metered.Message.iOS" = "Downloads wait for Wi‑Fi while Stream on Cellular Data is off. Turn it on to download now.";
+"Downloads.Metered.Message.Mac" = "Downloads wait on a hotspot or in Low Data Mode while Stream on Hotspot or Low Data Mode is off. Turn it on to download now.";
 "Downloads.Storage.Free.Mac" = "%@ free on this Mac";
 "Downloads.Storage.Free.iOS" = "%@ free on this device";
 "Downloads.NoSpace.Message.Mac" = "This download needs %1$@, and only %2$@ is free on this Mac.";

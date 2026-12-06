@@ -142,6 +142,9 @@ struct MacGlassDetailScreen: View {
         } message: {
             Text(verbatim: controller.downloadNotice ?? "")
         }
+        .downloadNetworkQuestion(Binding(get: { controller.networkDownload }, set: { controller.networkDownload = $0 })) {
+            controller.downloadNotice = $0
+        }
     }
 }
 
@@ -190,6 +193,9 @@ final class MacGlassDetailController {
     var isShowingNoSources = false
     /// A download that does not fit: why (`DownloadsStore.start`).
     var downloadNotice: String?
+    /// A download asked for on a hotspot or in Low Data Mode with the
+    /// setting off: held while the question shows (`downloadNetworkQuestion`).
+    var networkDownload: DownloadNetworkAction?
     /// « Show in Downloads »: the window's Downloads section (set by the view).
     @ObservationIgnored var showDownloads: () -> Void = {}
     /// The quality sheet shown for a download, not to play (`startPicked`).
@@ -944,8 +950,11 @@ final class MacGlassDetailController {
         let plan = SourceChoice.plan(picked: torrent, remembered: remembered,
                                      savedProgress: MacPlaybackProgress.saved(for: sources.media))
         print(SourceChoice.logLine(mediaID: sources.media.id, picked: torrent, plan: plan, remembered: remembered))
+        // « Choose Source »: the release picked streams, even when the
+        // title was downloaded.
         start(torrent, media: sources.media, title: sources.title, startFraction: plan.start,
-              patience: plan.replaysRemembered ? UpNextResume.patience : nil)
+              patience: plan.replaysRemembered ? UpNextResume.patience : nil,
+              playsDownloadIfAny: !sources.choosingSource)
     }
 
     /// The player sheet at once — unless the page has gone in the meantime
@@ -956,7 +965,10 @@ final class MacGlassDetailController {
     ///   - startFraction: a decided start (« Resume » of a remembered
     ///     release): no question, a native resume there.
     ///   - patience: a remembered release's patience (D5).
-    func start(_ torrent: Torrent, media: Media, title: String, startFraction: Float = 0, patience: TimeInterval? = nil) {
+    ///   - playsDownloadIfAny: false: the release the user picked streams,
+    ///     even when the title was downloaded.
+    func start(_ torrent: Torrent, media: Media, title: String, startFraction: Float = 0, patience: TimeInterval? = nil,
+               playsDownloadIfAny: Bool = true) {
         #if DEBUG
         // The spinner hooks click the page: nothing may play in those runs.
         if MacGlassDebugPointer.isRequested {
@@ -993,8 +1005,10 @@ final class MacGlassDetailController {
             // The theme never plays over the stream.
             self.stopTheme()
             self.themeAfterSheet = false
-            self.playback = MacPendingPlayback(torrent: torrent, media: target, title: title, sources: sources,
-                                               startFraction: startFraction, patience: patience)
+            var playback = MacPendingPlayback(torrent: torrent, media: target, title: title, sources: sources,
+                                              startFraction: startFraction, patience: patience)
+            playback.playsDownloadIfAny = playsDownloadIfAny
+            self.playback = playback
         }
     }
 
@@ -1062,11 +1076,21 @@ final class MacGlassDetailController {
 
     /// The release picked for a download: started, or why it cannot be.
     private func startDownload(_ media: Media, torrent: Torrent) {
-        switch DownloadsStore.shared.start(media, torrent: torrent) {
-        case .noSpace(let message): downloadNotice = message
-        case .started, .alreadyListed, .unavailable: break
+        runDownload {
+            if case .noSpace(let message) = DownloadsStore.shared.start(media, torrent: torrent) { return message }
+            return nil
         }
-        applyDownloadStates()
+    }
+
+    /// A download action now, or after the metered connection's question;
+    /// why it could not go in `downloadNotice`.
+    private func runDownload(_ action: @escaping DownloadNetworkAction) {
+        let pending = Binding(get: { [weak self] in self?.networkDownload }, set: { [weak self] in self?.networkDownload = $0 })
+        runDownloadAction({ [weak self] in
+            let notice = action()
+            self?.applyDownloadStates()
+            return notice
+        }, pending: pending) { [weak self] in self?.downloadNotice = $0 }
     }
 
     /// A Download control's menu (`MacGlassPageState.downloadAction`).
@@ -1075,8 +1099,8 @@ final class MacGlassDetailController {
         switch action {
         case .play: _ = playDownloaded(id, fromPlayButton: false)
         case .pause: store.pause(id)
-        case .resume: store.resume(id)
-        case .retry: store.retry(id)
+        case .resume: runDownload { store.resume(id) }
+        case .retry: runDownload { store.retry(id) }
         case .delete: store.delete(id)
         case .showDownloads: showDownloads()
         }
@@ -1108,8 +1132,14 @@ final class MacGlassDetailController {
     /// The YouTube trailer in a sheet over the page (`MacTrailerSheet`);
     /// in the browser when it names no YouTube video.
     private func openTrailer() {
-        guard let movie, trailer == nil else { return }
+        // Not over a flow that will present its own sheet (the player, the
+        // quality sheet): one sheet at a time.
+        guard let movie, trailer == nil, !isBusy else { return }
         if let trailer = MacTrailer(movie: movie) {
+            // A Play / Download click still waiting for the sources would
+            // present its sheet under the trailer: the trailer replaces it,
+            // as Play's « Cancel » does (nothing when none waits).
+            session.cancelPress()
             stopTheme()
             themeAfterSheet = false
             self.trailer = trailer

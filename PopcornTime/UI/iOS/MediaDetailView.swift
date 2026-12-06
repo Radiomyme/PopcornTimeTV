@@ -887,6 +887,9 @@ struct MediaDetailView: View {
     @State private var pendingPlayback: PendingPlayback?
     /// A download that does not fit: why (`DownloadsStore.start`).
     @State private var downloadNotice: String?
+    /// A download asked for on cellular data with the setting off: held
+    /// while the question shows (`downloadNetworkQuestion`).
+    @State private var networkDownload: DownloadNetworkAction?
     /// A download whose Stop / Delete asks first (`IOSDownloadDeleteAlert`).
     @State private var downloadToDelete: String?
     /// The Download controls' states by media id (`DownloadsStore.controlStates`):
@@ -1144,6 +1147,7 @@ struct MediaDetailView: View {
             Text(verbatim: downloadNotice ?? "")
         }
         .modifier(IOSDownloadDeleteAlert(id: $downloadToDelete))
+        .downloadNetworkQuestion($networkDownload) { downloadNotice = $0 }
         .alert("Cellular Data is turned off for streaming",
                isPresented: Binding(get: { cellularRequest != nil },
                                     set: { if !$0 { cellularRequest = nil } })) {
@@ -1657,9 +1661,10 @@ struct MediaDetailView: View {
 
     /// The release picked for a download: started, or why it cannot be.
     private func startDownload(_ torrent: Torrent, media downloadMedia: Media) {
-        if case .noSpace(let message) = DownloadsStore.shared.start(downloadMedia, torrent: torrent) {
-            downloadNotice = message
-        }
+        runDownloadAction({
+            if case .noSpace(let message) = DownloadsStore.shared.start(downloadMedia, torrent: torrent) { return message }
+            return nil
+        }, pending: $networkDownload) { downloadNotice = $0 }
     }
 
     /// A download's menu (the movie's button, an episode's).
@@ -1671,8 +1676,8 @@ struct MediaDetailView: View {
                 _ = playDownloaded(target)
             }
         case .pause: store.pause(id)
-        case .resume: store.resume(id)
-        case .retry: store.retry(id)
+        case .resume: runDownloadAction({ store.resume(id) }, pending: $networkDownload) { downloadNotice = $0 }
+        case .retry: runDownloadAction({ store.retry(id) }, pending: $networkDownload) { downloadNotice = $0 }
         case .delete: downloadToDelete = id
         case .showDownloads: router?.showDownloads()
         }

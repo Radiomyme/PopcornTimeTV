@@ -1139,7 +1139,10 @@
 "Downloads.Action.Finder" = "Mostrar no Finder";
 "Downloads.Action.Page" = "Ir para a página";
 "Downloads.Footer.Mac" = "Os downloads ficam neste Mac e continuam com a janela fechada.";
-"Downloads.Footer.iOS" = "Os downloads pausam quando você sai do app e retomam quando você volta.";
+"Downloads.Footer.iOS" = "Os downloads pausam quando você sai do app e retomam quando você volta. Com dados celulares, esperam o Wi‑Fi, a menos que “Transmitir via dados celulares” esteja ativado.";
+"Downloads.Metered.Title" = "Baixar com dados móveis?";
+"Downloads.Metered.Message.iOS" = "Os downloads esperam o Wi‑Fi enquanto “Transmitir via dados celulares” estiver desativado. Ative para baixar agora.";
+"Downloads.Metered.Message.Mac" = "Os downloads esperam no Acesso Pessoal ou em Dados Reduzidos enquanto “Reproduzir pelo Acesso Pessoal ou Dados Reduzidos” estiver desativado. Ative para baixar agora.";
 "Downloads.Storage.Free.Mac" = "%@ livres neste Mac";
 "Downloads.Storage.Free.iOS" = "%@ livres neste dispositivo";
 "Downloads.NoSpace.Message.Mac" = "Este download precisa de %1$@ e há só %2$@ livres neste Mac.";

@@ -28,6 +28,12 @@
 //   the background and resumes them all when it comes back (iOS suspends
 //   the app: libtorrent cannot run then). The ones the user had paused are
 //   paused again (`foregroundReturned`).
+// - iPhone / iPad and Mac: on cellular data, a personal hotspot or (Mac) a
+//   network in Low Data Mode, with « Stream on Cellular Data » (Mac: « on
+//   Hotspot or Low Data Mode ») off, the downloads wait: the ones running
+//   are paused (`heldForNetwork`, not the user's pause) and go on once the
+//   connection or the setting allows it; a new download, a Resume or a
+//   Retry asks first (`networkAsksFirst`, `downloadNetworkQuestion`).
 
 #if os(macOS)
 import AppKit
@@ -88,11 +94,18 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     /// download reports nothing that would.
     private var awakeCheck: DispatchWorkItem?
     #endif
+    #if !os(tvOS)
+    /// Downloads paused because the connection is metered and the setting
+    /// is off (not the user's pause): they go on when it allows them.
+    private var heldForNetwork: Set<String> = []
+    /// The launch's resume waits for the first network path.
+    private var resumesWhenPathKnown = false
+    #endif
 
     private static let userPausedKey = "downloadsUserPaused"
     /// The file size, kept in the download's plist (`mediaMetadata`): a
     /// download reloaded paused knows it before the torrent's metadata.
-    static let fileSizeKey = "downloadFileSize"
+    static let fileSizeKey = BoundedStorageSession.downloadFileSizeKey
     /// The release's quality and tags (HDR, Atmos…), kept in the plist too:
     /// the players read them from a download as from a stream (`release`).
     static let qualityKey = "downloadQuality"
@@ -113,8 +126,22 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         DownloadsLocation.excludeFromBackup()
         manager.add(self)
         removeOrphanFolders()
-        resumeInterruptedDownloads()
         let center = NotificationCenter.default
+        #if !os(tvOS)
+        // A metered connection holds the downloads (`applyNetworkPolicy`):
+        // the path is watched from now on, and the launch's resume waits
+        // for it to be known.
+        NetworkPathObserver.shared.start()
+        center.addObserver(self, selector: #selector(networkChanged), name: NetworkPathObserver.didChange, object: nil)
+        center.addObserver(self, selector: #selector(networkChanged), name: UserDefaults.didChangeNotification, object: nil)
+        if NetworkPathObserver.shared.hasPath {
+            resumeInterruptedDownloads()
+        } else {
+            resumesWhenPathKnown = true
+        }
+        #else
+        resumeInterruptedDownloads()
+        #endif
         #if os(macOS)
         // A Mac app is not suspended: saved when it goes behind another, is
         // hidden, and when it quits.
@@ -152,10 +179,75 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         let ids = Set(DownloadsCatalog.resumedAtLaunch(paused: paused.compactMap(Self.mediaID(of:)), userPaused: userPaused))
         for download in paused {
             guard let id = Self.mediaID(of: download), ids.contains(id) else { continue }
+            #if !os(tvOS)
+            if Self.networkAsksFirst {
+                print("[Downloads] \(id): metered connection, waits to resume after the relaunch")
+                heldForNetwork.insert(id)
+                continue
+            }
+            #endif
             print("[Downloads] resuming \(id) after a relaunch")
             download.resume()
+            BoundedStorageSession.noteDownloadStarted(download)
         }
     }
+
+    #if !os(tvOS)
+    /// On a metered connection (cellular data, a hotspot; the Mac: Low Data
+    /// Mode too) with the setting off: downloads ask first, and wait.
+    static var networkAsksFirst: Bool {
+        #if os(macOS)
+        let metered = NetworkPathObserver.shared.meteredConnection != nil
+        #else
+        let metered = NetworkPathObserver.shared.isExpensive
+        #endif
+        return CellularStreamingPolicy.decision(isExpensive: metered) == .askFirst
+    }
+
+    /// The path or the setting changed.
+    @objc private func networkChanged() {
+        guard Thread.isMainThread else {
+            return DispatchQueue.main.async { [weak self] in self?.networkChanged() }
+        }
+        if resumesWhenPathKnown, NetworkPathObserver.shared.hasPath {
+            resumesWhenPathKnown = false
+            resumeInterruptedDownloads()
+        }
+        applyNetworkPolicy()
+    }
+
+    /// Metered and the setting off: the running downloads wait (paused,
+    /// not as the user's pause). Otherwise the ones that waited go on.
+    private func applyNetworkPolicy() {
+        guard started, !resumesWhenPathKnown else { return }
+        #if DEBUG
+        if DownloadsDebug.isActive { return }
+        #endif
+        var changed = false
+        if Self.networkAsksFirst {
+            for download in manager.activeDownloads
+            where download.downloadStatus == .downloading || download.downloadStatus == .processing {
+                guard let id = Self.mediaID(of: download), !userPaused.contains(id) else { continue }
+                print("[Downloads] \(id): metered connection, waits")
+                download.pause()
+                save(download)
+                heldForNetwork.insert(id)
+                changed = true
+            }
+        } else if !heldForNetwork.isEmpty {
+            let held = heldForNetwork
+            heldForNetwork = []
+            for id in held where !userPaused.contains(id) {
+                guard let download = download(id), download.downloadStatus == .paused else { continue }
+                print("[Downloads] \(id): the connection allows it, goes on")
+                download.resume()
+                BoundedStorageSession.noteDownloadStarted(download)
+                changed = true
+            }
+        }
+        if changed { refreshNow() }
+    }
+    #endif
 
     #if os(iOS)
     /// Back from the background: the manager resumed every download, the
@@ -166,9 +258,15 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             let running = self.manager.activeDownloads.filter { $0.downloadStatus == .downloading }
             let ids = Set(DownloadsCatalog.pausedAgain(running: running.compactMap(Self.mediaID(of:)), userPaused: self.userPaused))
             for download in running {
-                guard let id = Self.mediaID(of: download), ids.contains(id) else { continue }
+                guard let id = Self.mediaID(of: download), ids.contains(id) else {
+                    // Resumed by the manager: counted by a stream from now.
+                    BoundedStorageSession.noteDownloadStarted(download)
+                    continue
+                }
                 download.pause()
             }
+            // On a metered connection they wait again.
+            self.applyNetworkPolicy()
             self.refreshNow()
         }
     }
@@ -389,7 +487,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         switch decision {
         case .alreadyListed: return .alreadyListed
         case .retry:
-            retry(media.id)
+            if let warning = retry(media.id) { return .noSpace(warning) }
             return .started
         case .start, .replaceFailed: break
         }
@@ -400,8 +498,14 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         var metadata = media.mediaItemDictionary
         if let quality = torrent.quality, !quality.isEmpty { metadata[Self.qualityKey] = quality }
         metadata[Self.tagsKey] = NSNumber(value: torrent.tags.rawValue)
-        manager.startDownloading(fromFileOrMagnetLink: torrent.url, mediaMetadata: metadata,
-                                 selectFileTDownload: PTTorrentStreamer.fileSelection(for: torrent.url, media: media, torrent: torrent))
+        // The file's expected size until the torrent's metadata gives the
+        // real one (`save`): a stream starting meanwhile counts it
+        // (`BoundedStorageSession.pendingDownloadBytes`). Never a whole
+        // pack's (`streamedFileBytes` is nil then).
+        if let expected = torrent.streamedFileBytes, expected > 0 { metadata[Self.fileSizeKey] = NSNumber(value: expected) }
+        let download = manager.startDownloading(fromFileOrMagnetLink: torrent.url, mediaMetadata: metadata,
+                                                selectFileTDownload: PTTorrentStreamer.fileSelection(for: torrent.url, media: media, torrent: torrent))
+        BoundedStorageSession.noteDownloadStarted(download)
         print("[Downloads] started \(media.id) (\(torrent.quality ?? "?"))")
         refreshNow()
         return .started
@@ -409,6 +513,9 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
 
     func pause(_ id: String) {
         markUserPaused(id, true)
+        #if !os(tvOS)
+        heldForNetwork.remove(id)
+        #endif
         #if DEBUG
         if DownloadsDebug.pause(id) { return refreshNow() }
         #endif
@@ -418,22 +525,49 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         refreshNow()
     }
 
-    func resume(_ id: String) {
-        markUserPaused(id, false)
+    /// nil when it goes on, else why it cannot: what it still has to write
+    /// does not fit next to what the other downloads and a stream will.
+    @discardableResult
+    func resume(_ id: String) -> String? {
         #if DEBUG
-        if DownloadsDebug.resume(id) { return refreshNow() }
+        if DownloadsDebug.resume(id) {
+            markUserPaused(id, false)
+            refreshNow()
+            return nil
+        }
         #endif
-        guard let download = download(id), download.downloadStatus == .paused else { return }
+        guard let download = download(id), download.downloadStatus == .paused else {
+            markUserPaused(id, false)
+            return nil
+        }
+        #if !os(tvOS)
+        if let warning = DownloadsText().spaceWarning(needed: Self.remainingBytes(of: download),
+                                                      free: freeSpaceLeft(besides: id)) {
+            print("[Downloads] \(id): not resumed, it does not fit")
+            return warning
+        }
+        heldForNetwork.remove(id)
+        #endif
+        markUserPaused(id, false)
         download.resume()
+        BoundedStorageSession.noteDownloadStarted(download)
         refreshNow()
+        return nil
     }
 
     func pauseAll() {
         for entry in entries where entry.isRunning { pause(entry.id) }
     }
 
-    func resumeAll() {
-        for entry in entries where entry.phase == .paused { resume(entry.id) }
+    /// Each one counted as it goes: nil when all went on, else the first
+    /// reason one could not.
+    @discardableResult
+    func resumeAll() -> String? {
+        var refused: String?
+        for entry in entries where entry.phase == .paused {
+            if let warning = resume(entry.id), refused == nil { refused = warning }
+        }
+        return refused
     }
 
     #if os(tvOS)
@@ -455,6 +589,9 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         #endif
         deleting.insert(id)
         markUserPaused(id, false)
+        #if !os(tvOS)
+        heldForNetwork.remove(id)
+        #endif
         lastSaves[id] = nil
         let folder = download.savePath ?? failed[id]?.folder
         let sharesFolder = folder.map { Self.folderHoldsOtherDownloads($0, of: download) } ?? false
@@ -503,24 +640,39 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     }
 
     /// Starts a failed download again, from its magnet, on the file it had.
-    func retry(_ id: String) {
+    /// nil when it starts (or there is nothing to retry), else why it
+    /// cannot: its file does not fit next to what the others will write.
+    @discardableResult
+    func retry(_ id: String) -> String? {
         #if DEBUG
-        if DownloadsDebug.resume(id) { return refreshNow() }
+        if DownloadsDebug.resume(id) {
+            refreshNow()
+            return nil
+        }
         #endif
-        guard let failure = failed[id] else { return }
+        guard let failure = failed[id] else { return nil }
         var metadata = failure.download.mediaMetadata
-        guard let link = metadata["filePathOrLink"] as? String, !link.isEmpty else { return }
+        guard let link = metadata["filePathOrLink"] as? String, !link.isEmpty else { return nil }
+        #if !os(tvOS)
+        if let warning = DownloadsText().spaceWarning(needed: (metadata[Self.fileSizeKey] as? NSNumber)?.int64Value,
+                                                      free: freeSpaceLeft(besides: id)) {
+            print("[Downloads] \(id): not retried, it does not fit")
+            return warning
+        }
+        #endif
         failed[id] = nil
         markUserPaused(id, false)
         let stored = (metadata["selectedFileIndex"] as? NSNumber)?.intValue
         metadata["downloadStatus"] = nil
         metadata["progress"] = nil
         let fallback = PTTorrentStreamer.fileSelection(for: link)
-        manager.startDownloading(fromFileOrMagnetLink: link, mediaMetadata: metadata) { names, sizes in
+        let download = manager.startDownloading(fromFileOrMagnetLink: link, mediaMetadata: metadata) { names, sizes in
             if let stored, stored >= 0, stored < names.count { return Int32(stored) }
             return fallback(names, sizes)
         }
+        BoundedStorageSession.noteDownloadStarted(download)
         refreshNow()
+        return nil
     }
 
     // MARK: - Space
@@ -574,9 +726,32 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
 
     /// Before a new download: nil when `torrent` fits, else why it cannot.
     func spaceWarning(for torrent: Torrent) -> String? {
-        guard Self.isAvailable, let directory = PTTorrentDownload.downloadDirectory() else { return nil }
+        guard Self.isAvailable else { return nil }
         return DownloadsText().spaceWarning(needed: torrent.streamedFileBytes ?? torrent.sizeInBytes,
-                                            free: Self.freeSpace(at: directory))
+                                            free: freeSpaceLeft())
+    }
+
+    /// The free space less what is already promised: the files of the
+    /// downloads running (`besides` one: its own share is the caller's)
+    /// and of a stream in full storage are sparse, so the free space does
+    /// not show what they will still write. nil when unknown.
+    private func freeSpaceLeft(besides id: String? = nil) -> Int64? {
+        guard let directory = PTTorrentDownload.downloadDirectory(), let free = Self.freeSpace(at: directory) else { return nil }
+        var promised = BoundedStorageSession.fullStreamPendingBytes()
+        for download in manager.activeDownloads
+        where download.downloadStatus == .downloading || download.downloadStatus == .processing {
+            if let id, Self.mediaID(of: download) == id { continue }
+            promised += Self.remainingBytes(of: download)
+        }
+        return max(0, free - promised)
+    }
+
+    /// What a download still has to write: its file less what is on disk,
+    /// or its expected size before the torrent's metadata.
+    private static func remainingBytes(of download: PTTorrentDownload) -> Int64 {
+        let size = download.fileSize.longLongValue
+        if size > 0 { return max(0, size - download.bytesOnDisk) }
+        return (download.mediaMetadata[fileSizeKey] as? NSNumber)?.int64Value ?? 0
     }
 
     // MARK: - Saving the progress

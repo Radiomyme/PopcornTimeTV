@@ -42,6 +42,11 @@ private struct MacDownloadsPage: View {
     let play: (MacPendingPlayback) -> Void
     /// Delete asks first (`MacDownloadDeleteAlert`).
     @State private var deleteID: String?
+    /// A Resume or Retry on a hotspot or in Low Data Mode with the setting
+    /// off: held while the question shows (`downloadNetworkQuestion`).
+    @State private var networkDownload: DownloadNetworkAction?
+    /// A download that could not go on: why (not enough space).
+    @State private var notice: String?
     /// Ratings learned since the page opened (a kids profile's rows).
     @State private var ratingsLearned = 0
     private let text = DownloadsText()
@@ -100,6 +105,12 @@ private struct MacDownloadsPage: View {
             if ContentRestriction.current != nil { ratingsLearned += 1 }
         }
         .modifier(MacDownloadDeleteAlert(id: $deleteID) { store.delete($0) })
+        .downloadNetworkQuestion($networkDownload) { notice = $0 }
+        .alert(Text("Downloads.NoSpace.Title"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: notice ?? "")
+        }
         .accessibilityIdentifier("Downloads.Page")
     }
 
@@ -117,7 +128,11 @@ private struct MacDownloadsPage: View {
                 let running = active.contains(where: \.isRunning)
                 if running || active.contains(where: { $0.phase == .paused }) {
                     Button {
-                        running ? store.pauseAll() : store.resumeAll()
+                        if running {
+                            store.pauseAll()
+                        } else {
+                            runDownloadAction({ store.resumeAll() }, pending: $networkDownload) { notice = $0 }
+                        }
                     } label: {
                         Label(text.localize(running ? "Downloads.PauseAll" : "Downloads.ResumeAll"),
                               systemImage: running ? "pause.fill" : "arrow.down")
@@ -212,8 +227,8 @@ private struct MacDownloadsPage: View {
         switch action {
         case .play: playDownload(entry)
         case .pause: store.pause(entry.id)
-        case .resume: store.resume(entry.id)
-        case .retry: store.retry(entry.id)
+        case .resume: runDownloadAction({ store.resume(entry.id) }, pending: $networkDownload) { notice = $0 }
+        case .retry: runDownloadAction({ store.retry(entry.id) }, pending: $networkDownload) { notice = $0 }
         case .delete: deleteID = entry.id
         case .showDownloads: break
         }

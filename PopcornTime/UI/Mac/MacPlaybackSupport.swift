@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import MediaPlayer
 import PopcornKit
+import PopcornTorrent
 
 /// Everything the player sheet needs to start streaming.
 struct MacPendingPlayback: Identifiable {
@@ -23,6 +24,17 @@ struct MacPendingPlayback: Identifiable {
     /// offers another source (decision D5, `UpNextResume.patience`) — and the
     /// release is forgotten then, or when it fails. nil: the usual 45 s.
     var patience: TimeInterval?
+    /// A finished offline download of the title plays from its file instead
+    /// of `torrent` (Play, Resume, the next episode, the Downloads page).
+    /// false: the user picked this release (« Choose Source », « Choose
+    /// Version », another source, a lighter release) — it streams.
+    var playsDownloadIfAny = true
+
+    /// The finished download this playback plays from its file, if any.
+    @MainActor
+    var offlineDownload: PTTorrentDownload? {
+        playsDownloadIfAny ? DownloadsStore.shared.finishedDownload(of: media.id) : nil
+    }
 
     /// `sources`, else the media's own list (DEBUG: plus
     /// `-PTDebugLighterTorrent`), each with the media's runtime when it has

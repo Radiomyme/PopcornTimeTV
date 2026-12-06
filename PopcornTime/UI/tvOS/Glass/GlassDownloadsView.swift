@@ -140,7 +140,7 @@ struct GlassDownloadsView: View {
                 let running = active.contains(where: \.isRunning)
                 if running || active.contains(where: { $0.phase == .paused }) {
                     SwiftUI.Button {
-                        running ? store.pauseAll() : store.resumeAll()
+                        if running { store.pauseAll() } else { store.resumeAll() }
                     } label: {
                         Label(glassSettingsLocalized(running ? "Downloads.PauseAll" : "Downloads.ResumeAll"),
                               systemImage: running ? "pause.fill" : "arrow.down")

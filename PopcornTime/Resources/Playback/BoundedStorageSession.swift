@@ -89,6 +89,7 @@ final class BoundedStorageSession {
         }
         #endif
         let session = BoundedStorageSession(streamer: streamer, durationSeconds: durationSeconds)
+        live.add(session)
         session.lock.withLock { session.lockedPendingDownloads = pending }
         objc_setAssociatedObject(streamer, &associationKey, session, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         session.startTimer()
@@ -788,11 +789,14 @@ final class BoundedStorageSession {
     /// read afresh like PopcornTorrent does (`NSURLVolumeAvailableCapacityKey`
     /// on a new URL: a reused one caches its values).
     /// What the offline downloads in progress will still write to the
-    /// volume: Σ (file size − bytes on disk) of those downloading (paused or
+    /// volume: Σ (file size − bytes on disk) of those downloading or getting
+    /// their metadata (the size expected at the start until then: paused or
     /// finished ones write nothing). Their files are sparse, so the free
     /// space does not show it yet. A download with no peer and no speed for
-    /// `stalledDownloadSeconds` (no seed: it writes nothing) is not counted —
-    /// it refused bounded streams with -5 for space it would never take
+    /// `stalledDownloadSeconds` since it last moved, or since it was started
+    /// or resumed (`noteDownloadStarted`: its first seconds, before a peer
+    /// answers), is not counted (no seed: it writes nothing) — it refused
+    /// bounded streams with -5 for space it would never take
     /// (verify-storage F5); when it moves again the next tick counts it, and
     /// the budget and PopcornTorrent's free space follow. Main queue (the
     /// download manager's list). macOS: 0 until the downloads' folder is the
@@ -805,20 +809,55 @@ final class BoundedStorageSession {
         let now = uptime
         var pending: Int64 = 0
         var seen: [ObjectIdentifier: TimeInterval] = [:]
-        for download in PTTorrentDownloadManager.shared().activeDownloads where download.downloadStatus == .downloading {
-            let size = download.fileSize.longLongValue
+        for download in PTTorrentDownloadManager.shared().activeDownloads
+        where download.downloadStatus == .downloading || download.downloadStatus == .processing {
+            let known = download.fileSize.longLongValue
+            let size = known > 0 ? known : ((download.mediaMetadata[downloadFileSizeKey] as? NSNumber)?.int64Value ?? 0)
             guard size > 0 else { continue }
             let status = download.torrentStatus
             let id = ObjectIdentifier(download)
             let moving = status.downloadSpeed > 0 || status.seeds > 0 || status.peers > 0
-            guard let lastMoving = moving ? now : downloadLastMoving[id] else { continue }
+            let marks = [moving ? now : nil, downloadLastMoving[id], downloadStartedAt[id]].compactMap { $0 }
+            guard let lastMoving = marks.max() else { continue }
             seen[id] = lastMoving
             guard now - lastMoving < stalledDownloadSeconds else { continue }
-            pending += max(0, size - download.bytesOnDisk)
+            pending += max(0, size - (known > 0 ? download.bytesOnDisk : 0))
         }
         downloadLastMoving = seen
+        downloadStartedAt = downloadStartedAt.filter { now - $0.value < stalledDownloadSeconds }
         return pending
     }
+
+    /// A download started or resumed now (`DownloadsStore`): counted from
+    /// now, before any peer has answered. Main queue.
+    static func noteDownloadStarted(_ download: PTTorrentDownload?) {
+        guard let download else { return }
+        downloadStartedAt[ObjectIdentifier(download)] = uptime
+    }
+
+    /// The download's plist key of its file's size (`DownloadsStore.fileSizeKey`),
+    /// written at the start from the release's size until the torrent's
+    /// metadata gives the real one.
+    static let downloadFileSizeKey = "downloadFileSize"
+
+    /// What the streams in full storage will still write: their file fills
+    /// as it downloads (sparse) and they cannot switch to bounded storage
+    /// later. Bounded streams make room for a download themselves
+    /// (`pendingExternalBytes`): not counted. Nor a stream joined to a
+    /// download (its file is the download's, counted with it). Main queue.
+    static func fullStreamPendingBytes() -> Int64 {
+        let offline = PTTorrentDownload.downloadDirectory().map { ($0 as NSString).standardizingPath + "/" }
+        return live.allObjects.reduce(Int64(0)) { total, session in
+            guard let streamer = session.streamer, streamer.hasMetadata, streamer.storageMode == .full else { return total }
+            if let offline, let path = streamer.savePath, ((path as NSString).standardizingPath + "/").hasPrefix(offline) {
+                return total
+            }
+            return total + max(0, streamer.fileSize.longLongValue - streamer.bytesOnDisk)
+        }
+    }
+
+    /// The sessions of the streams set up (weak).
+    private static let live = NSHashTable<BoundedStorageSession>.weakObjects()
 
     /// The Mac: the offline downloads' folder is the app's own and the
     /// download manager may be asked (`DownloadsStore.start`).
@@ -827,6 +866,8 @@ final class BoundedStorageSession {
     /// `pendingDownloadBytes`: when each download in progress last had a
     /// peer or a speed (uptime). Main queue.
     private static var downloadLastMoving: [ObjectIdentifier: TimeInterval] = [:]
+    /// `noteDownloadStarted`: when each download was started or resumed (uptime).
+    private static var downloadStartedAt: [ObjectIdentifier: TimeInterval] = [:]
     static let stalledDownloadSeconds: TimeInterval = 60
 
     /// The free space of the volume holding `path` (or its parent while it

@@ -48,6 +48,11 @@ private struct DownloadsList: View {
     @Environment(\.mediaStackTab) private var stackTab
     /// Delete asks first (`IOSDownloadDeleteAlert`).
     @State private var deleteID: String?
+    /// A Resume or Retry on cellular data with the setting off: held while
+    /// the question shows (`downloadNetworkQuestion`).
+    @State private var networkDownload: DownloadNetworkAction?
+    /// A download that could not go on: why (not enough space).
+    @State private var notice: String?
     /// Ratings learned since the tab showed (a kids profile's rows).
     @State private var ratingsLearned = 0
     private let text = DownloadsText()
@@ -99,7 +104,11 @@ private struct DownloadsList: View {
                 let running = sections.active.contains(where: \.isRunning)
                 if running || sections.active.contains(where: { $0.phase == .paused }) {
                     Button(text.localize(running ? "Downloads.PauseAll" : "Downloads.ResumeAll")) {
-                        running ? store.pauseAll() : store.resumeAll()
+                        if running {
+                            store.pauseAll()
+                        } else {
+                            runDownloadAction({ store.resumeAll() }, pending: $networkDownload) { notice = $0 }
+                        }
                     }
                     .accessibilityIdentifier(running ? "Downloads.PauseAll" : "Downloads.ResumeAll")
                 }
@@ -118,6 +127,12 @@ private struct DownloadsList: View {
             if ContentRestriction.current != nil { ratingsLearned += 1 }
         }
         .modifier(IOSDownloadDeleteAlert(id: $deleteID))
+        .downloadNetworkQuestion($networkDownload) { notice = $0 }
+        .alert("Downloads.NoSpace.Title", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: notice ?? "")
+        }
         .accessibilityIdentifier("Downloads.Page")
     }
 
@@ -173,8 +188,8 @@ private struct DownloadsList: View {
             let title = [text.title(of: entry), text.episodeCode(of: entry)].compactMap { $0 }.joined(separator: " — ")
             play(OfflinePlayer(media: media, title: title))
         case .pause: store.pause(entry.id)
-        case .resume: store.resume(entry.id)
-        case .retry: store.retry(entry.id)
+        case .resume: runDownloadAction({ store.resume(entry.id) }, pending: $networkDownload) { notice = $0 }
+        case .retry: runDownloadAction({ store.retry(entry.id) }, pending: $networkDownload) { notice = $0 }
         case .delete: deleteID = entry.id
         case .showDownloads: break
         }

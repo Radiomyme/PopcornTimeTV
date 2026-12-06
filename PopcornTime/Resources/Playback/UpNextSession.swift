@@ -119,6 +119,9 @@ struct UpNextPlan {
     /// The chooser rather than `torrent` (no clear continuity and the quality
     /// setting is « Always Ask », decision D3; or no release).
     var needsChooser: Bool
+    /// The user picked it in « Choose Version »: that release streams, even
+    /// when the episode was downloaded (the Mac plays a download otherwise).
+    var isUsersChoice = false
 
     /// The card's version line: "1080p HEVC · same pack", nil when none.
     var versionLine: String? {
@@ -430,6 +433,7 @@ final class UpNextSession: ObservableObject {
                                         needsChooser: false)
         chosen.torrent = torrent
         chosen.needsChooser = false
+        chosen.isUsersChoice = true
         chosen.reasons = ["chosen: \(torrent.quality ?? "?")"]
         plan = chosen
         handle(countdown.chose(now: environment.now()))
