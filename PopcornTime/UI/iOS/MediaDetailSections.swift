@@ -56,12 +56,13 @@ struct MediaDetailHero: View {
             // `-PTDebugAmbient`: as for a title without landscape art.
             if IOSDebugHooks.forcesAmbientHero { backdrop = nil; fallback = nil }
             #endif
-            artwork = await GlassArtwork.load(backdrop: backdrop,
-                                              fallbackBackdrop: fallback,
-                                              // metahub's poster for a page opened by id alone (a link, a hook).
-                                              poster: GlassDetailAdapter.url(media.mediumCoverImage ?? media.largeCoverImage)
-                                                  ?? OpenMetadata.posterURL(imdbId: media.id),
-                                              maxPixelSize: 1600)
+            // A montage of tiles gives way to another backdrop, or to the poster (as on the Apple TV).
+            artwork = await GlassArtwork.loadSkippingMontages(backdrop: backdrop,
+                                                              fallbackBackdrop: fallback,
+                                                              // metahub's poster for a page opened by id alone (a link, a hook).
+                                                              poster: GlassDetailAdapter.url(media.mediumCoverImage ?? media.largeCoverImage)
+                                                                  ?? OpenMetadata.posterURL(imdbId: media.id),
+                                                              maxPixelSize: 1600)
             if case .landscape(let image, _) = artwork, let cgImage = image.cgImage {
                 printed = await BackdropTitle.read(cgImage, title: media.title)
                 if printed?.isPrinted == true { showsLogo = true }

@@ -25,8 +25,9 @@ enum MacGlassMetrics {
     static let posterCorner: CGFloat = 12
     static let headshot: CGFloat = 108
     static let personWidth: CGFloat = 130
-    /// Artwork decode size (longest side, pixels): Retina windows.
-    static let backdropPixels: CGFloat = 2560
+    /// The largest backdrop decoded (longest side, pixels): the sources'
+    /// largest files; a page asks for its window's size up to it.
+    static let backdropPixels: CGFloat = 3840
 }
 
 /// Mac type scale (explicit sizes: the page draws over artwork, not in a
@@ -455,10 +456,15 @@ struct MacGlassShelf<Item: Identifiable, Content: View>: View {
                 // scroll view draws an opaque background on macOS.
                 .frame(minWidth: viewportLength, alignment: .leading)
                 .background {
-                    GeometryReader { content in
-                        Color.clear.preference(key: MacShelfGeometryKey.self,
-                                               value: MacShelfGeometry(minX: content.frame(in: .named(spaceName)).minX,
-                                                                       width: content.size.width))
+                    // macOS 14 only (15+ reads the scroll geometry itself):
+                    // a value that changes on every scroll frame.
+                    if #available(macOS 15.0, *) {
+                    } else {
+                        GeometryReader { content in
+                            Color.clear.preference(key: MacShelfGeometryKey.self,
+                                                   value: MacShelfGeometry(minX: content.frame(in: .named(spaceName)).minX,
+                                                                           width: content.size.width))
+                        }
                     }
                 }
             }

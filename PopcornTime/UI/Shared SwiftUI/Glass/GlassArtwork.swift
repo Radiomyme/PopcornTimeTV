@@ -40,6 +40,31 @@ extension GlassArtwork {
         return first
     }
 
+    /// `load`, then the Apple TV page's test: a backdrop made of tiles
+    /// (`HomeCollage`) gives way to `fallbackBackdrop` when that one is a
+    /// real one, else to the poster as ambient light (with the crisp
+    /// poster card).
+    static func loadSkippingMontages(backdrop: URL?, fallbackBackdrop: URL? = nil, poster: URL?,
+                                     maxPixelSize: CGFloat = 1920) async -> GlassArtwork {
+        let loaded = await load(backdrop: backdrop, fallbackBackdrop: fallbackBackdrop, poster: poster, maxPixelSize: maxPixelSize)
+        guard await isMontage(loaded) else { return loaded }
+        var replacement = GlassArtwork.none
+        if let fallbackBackdrop, fallbackBackdrop != backdrop {
+            replacement = await load(backdrop: fallbackBackdrop, poster: nil, maxPixelSize: maxPixelSize)
+        }
+        let replacementIsMontage = await isMontage(replacement)
+        if !replacement.isLandscape || replacementIsMontage {
+            replacement = await load(backdrop: nil, poster: poster, maxPixelSize: maxPixelSize)
+        }
+        return replacement == .none ? loaded : replacement
+    }
+
+    /// A landscape backdrop that is a montage, measured off the main thread.
+    static func isMontage(_ artwork: GlassArtwork) async -> Bool {
+        guard case .landscape(let image, _) = artwork, let cgImage = image.glassCGImage else { return false }
+        return await Task.detached(priority: .userInitiated) { HomeCollage.isCollage(cgImage) }.value
+    }
+
     private static func loadSingle(backdrop: URL?, poster: URL?, maxPixelSize: CGFloat) async -> GlassArtwork {
         let cache = GlassImageCache.shared
         if let url = backdrop,

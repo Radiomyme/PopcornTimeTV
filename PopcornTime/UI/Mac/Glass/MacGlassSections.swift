@@ -222,9 +222,11 @@ struct MacGlassEpisodeStill: View {
     let width: CGFloat
     var isBusy = false
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         let height = width * 9 / 16
-        GlassRemoteImage(url: episode.stillURL, maxPixelSize: width * 2) {
+        GlassRemoteImage(url: episode.stillURL, maxPixelSize: (width * max(displayScale, 1)).rounded(.up)) {
             ZStack {
                 LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -360,6 +362,8 @@ struct MacGlassRelatedShelf: View {
 
     private static let width = MacGlassMetrics.posterWidth
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MacGlassSectionHeader(title: "Viewers Also Watched")
@@ -402,7 +406,8 @@ struct MacGlassRelatedShelf: View {
 
     private func lockup(_ item: GlassRelatedItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassRemoteImage(url: item.posterURL, maxPixelSize: Self.width * 2) {
+            // The poster's height (2:3) in the window's pixels.
+            GlassRemoteImage(url: item.posterURL, maxPixelSize: (Self.width * 1.5 * max(displayScale, 1)).rounded(.up)) {
                 ZStack {
                     LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)],
                                    startPoint: .top, endPoint: .bottom)
@@ -491,6 +496,8 @@ struct MacGlassPersonLockup: View {
     let person: GlassPerson
     let size: CGFloat
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         VStack(spacing: 10) {
             ZStack {
@@ -500,7 +507,9 @@ struct MacGlassPersonLockup: View {
                     .frame(width: size, height: size)
                     .glassSurface(Circle(), fallback: .thinMaterial)
                 if person.imageURL != nil {
-                    GlassRemoteImage(url: person.imageURL, maxPixelSize: size * 2) { Color.clear }
+                    // A portrait photo (2:3) filling the circle: its height
+                    // in the window's pixels.
+                    GlassRemoteImage(url: person.imageURL, maxPixelSize: (size * 1.5 * max(displayScale, 1)).rounded(.up)) { Color.clear }
                         .frame(width: size, height: size)
                         .clipShape(Circle())
                 }
