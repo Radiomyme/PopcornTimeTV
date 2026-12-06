@@ -40,12 +40,17 @@ struct MacVLCPlayerView: View {
     let upNext: UpNextSession?
     /// The sheet's stats switch (« n »), the native player's too.
     let showsStats: Binding<Bool>
+    /// The sheet's controller learns VLC's full screen (it leaves it before
+    /// the next stream, and carries it over to the next episode).
+    let onChrome: ((MacVLCChrome) -> Void)?
     @StateObject private var controller = MacVLCController()
 
     init(url: URL, subtitles: [Subtitle] = [], media: Media? = nil, startPosition: Float = 0,
          resumePoint: Float? = nil, nativeHighWater: Float = 0, boundedStorage: BoundedStorageSession? = nil,
          streamer: PTTorrentStreamer? = nil, deficitMonitor: BandwidthDeficitMonitor? = nil,
-         upNext: UpNextSession? = nil, showsStats: Binding<Bool> = .constant(false)) {
+         upNext: UpNextSession? = nil, showsStats: Binding<Bool> = .constant(false),
+         onChrome: ((MacVLCChrome) -> Void)? = nil) {
+        self.onChrome = onChrome
         self.upNext = upNext
         self.streamer = streamer
         self.deficitMonitor = deficitMonitor
@@ -68,6 +73,7 @@ struct MacVLCPlayerView: View {
                          overlay: MacVLCOverlay(controller: controller, chrome: controller.chrome, clock: controller.clock,
                                                 deficitMonitor: deficitMonitor, upNext: upNext))
         .onAppear {
+            onChrome?(controller.chrome)
             controller.onFirstPlaying = { [streamer] in streamer?.noteStartFirstFrame(detail: "VLC") }
             controller.lifecycleStream = streamer
             // The demuxer a start at a position gets — this one, and 0:00
@@ -697,7 +703,10 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             togglePlay: { [weak self] in self?.togglePlay() },
             skip: { [weak self] seconds in self?.skip(by: seconds) },
             selectAudioTrack: { [weak self] id in self?.selectAudioTrack(id: id) },
-            selectSubtitleTrack: { [weak self] id in self?.selectSubtitle(commandID: id) }))
+            selectSubtitleTrack: { [weak self] id in self?.selectSubtitle(commandID: id) },
+            toggleFullScreen: { [weak self] in self?.chrome.toggleFullScreen() }))
+        // The menu's « Enter / Exit Full Screen » follows VLC's window at once.
+        chrome.fullScreenChanged = { [weak self] in self?.publishCommandState() }
         publishCommandState()
         joinPlaybackLifecycle()
         // The system's Now Playing and its keys (Play/Pause, AirPods, the
@@ -763,7 +772,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// What the Playback menu shows: the transport bar's own state and menus.
     private func publishCommandState() {
         guard !isStopped else { return }
-        var state = MacPlaybackCommandState(isPlaying: isPlaying)
+        var state = MacPlaybackCommandState(isPlaying: isPlaying, isFullScreen: chrome.isFullScreen)
         if audioTracks.count > 1 {
             state.audioTracks = audioTracks.map {
                 MacCommandTrack(id: $0.id, name: $0.name, isSelected: $0.id == selectedAudioTrackId)
@@ -1035,8 +1044,13 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         // press is kept for the arrival, `VLCResumeWait.pausesAtArrival`).
         chrome.noteActivity()
         if var wait = resumeWait {
-            setPlaying(!wait.togglePauseAtArrival())
+            let pauses = wait.togglePauseAtArrival()
+            setPlaying(!pauses)
             resumeWait = wait
+            // A VLC paused during the wait (by anything) never arrives: it
+            // plays again once the user wants it to.
+            if !pauses, player.state == .paused { player.play() }
+            MacPlaybackLifecycle.shared.setKeepsSystemAwake(!pauses, for: self)
             publishResumeState(wait, offer: resume?.isOfferShown == true)
             publishCommandState()
             updateNowPlaying()
@@ -1781,6 +1795,21 @@ extension MacVLCController {
     /// The Mac goes to sleep: VLC pauses (Play on wake) and saves.
     private func pauseForSleep() {
         guard !isStopped else { return }
+        // A resume on its way: VLC is never paused mid-wait (it could not
+        // arrive, and Play only flips the arrival's intent). The pause is
+        // kept for the arrival instead, as a press of Play / Pause does.
+        if var wait = resumeWait {
+            if !wait.pausesAtArrival {
+                _ = wait.togglePauseAtArrival()
+                resumeWait = wait
+                setPlaying(false)
+                publishResumeState(wait, offer: resume?.isOfferShown == true)
+                publishCommandState()
+                updateNowPlaying()
+            }
+            noteUserPlayback(playing: false)
+            return
+        }
         if player.isPlaying {
             noteUserPlayback(playing: false)
             player.pause()

@@ -200,7 +200,7 @@ final class MacPlaybackCommandCenter: ObservableObject {
 }
 
 /// Playback: Play / Pause (Space), ±10 seconds (← →), the video's full
-/// screen (F, the native player), and the audio and subtitle tracks of what
+/// screen (F, either player), and the audio and subtitle tracks of what
 /// plays — the native player or VLC. Disabled while nothing plays.
 struct MacPlaybackCommands: Commands {
     /// Seconds one skip moves the playhead.

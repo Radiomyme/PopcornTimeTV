@@ -43,8 +43,10 @@ struct MacPlayerView: View {
                     choosing = nil
                     guard let torrent else { return dismiss() }
                     print("[Player] another source chosen: \(torrent.quality ?? "?")")
-                    current = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
-                                                 sources: active.knownSources)
+                    var picked = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
+                                                    sources: active.knownSources)
+                    picked.playsDownloadIfAny = false
+                    current = picked
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 #if DEBUG
@@ -59,15 +61,17 @@ struct MacPlayerView: View {
                                      choosing = alternatives(to: active)
                                  },
                                  onSwitch: { torrent, fraction in
-                                     let next = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
+                                     var next = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
                                                                    sources: active.knownSources, startFraction: fraction)
-                                     // Accepted over a video in AVKit's full screen: its
-                                     // view leaves it first (not torn down inside it), and
-                                     // the lighter release's view goes back to it. The
+                                     next.playsDownloadIfAny = false
+                                     // Accepted over a video in full screen (AVKit's or
+                                     // VLC's): its view leaves it first (not torn down
+                                     // inside it), and the lighter release's view goes
+                                     // back to it. The
                                      // stream playing stops, its data deleted and its
                                      // space back, before the next one measures the disk.
                                      if let controller = upNext.controller {
-                                         upNext.reentersFullScreen = controller.isVideoFullScreen
+                                         upNext.reentersFullScreen = controller.isInFullScreen
                                          controller.leaveVideoFullScreen {
                                              controller.stopForNextEpisode { current = next }
                                          }
@@ -87,8 +91,9 @@ struct MacPlayerView: View {
         // session's: `MacPlayerChrome`, in the sheet or over a full-screen video.)
         // The sheet closes: nothing starts.
         .onDisappear { upNext.playerClosed() }
-        // On a hotspot or in Low Data Mode: asked first (`CellularStreamingPolicy`).
-        .meteredNetworkQuestion()
+        // On a hotspot or in Low Data Mode: asked first (`CellularStreamingPolicy`)
+        // — not for a download played from its file, which needs no network.
+        .meteredNetworkQuestion(needed: active.offlineDownload == nil)
         #if DEBUG
         .onChange(of: upNext.card?.kind) { _, kind in
             guard let kind, let card = upNext.card else { return }
@@ -110,12 +115,15 @@ struct MacPlayerView: View {
                 // one starts in this sheet — a new session, a new stream.
                 upNext.choosing = nil
                 choosing = nil
-                let next = MacUpNext.playback(of: plan.episode, torrent: torrent, sources: plan.sources,
+                var next = MacUpNext.playback(of: plan.episode, torrent: torrent, sources: plan.sources,
                                               subtitles: plan.subtitles)
-                // A series watched in AVKit's full screen: its view leaves it
-                // the way its button does (not torn down inside it), and the
-                // next episode's view goes back to it once it is shown.
-                upNext.reentersFullScreen = controller.isVideoFullScreen
+                // « Choose Version »'s pick streams; the planned release
+                // plays the episode's download, if any.
+                next.playsDownloadIfAny = !plan.isUsersChoice
+                // A series watched in full screen (AVKit's or VLC's): its view
+                // leaves it the way its button does (not torn down inside it),
+                // and the next episode's view goes back to it once it is shown.
+                upNext.reentersFullScreen = controller.isInFullScreen
                 controller.leaveVideoFullScreen {
                     controller.stopForNextEpisode {
                         unanswered = []
@@ -420,7 +428,8 @@ private struct MacPlayerSession: View {
                                  streamer: controller.streamer,
                                  deficitMonitor: controller.deficitMonitor,
                                  upNext: controller.upNext,
-                                 showsStats: $controller.showStats)
+                                 showsStats: $controller.showStats,
+                                 onChrome: { [controller] chrome in controller.vlcChrome = chrome })
                     .ignoresSafeArea()
             } else if let player = controller.player {
                 // Subtitles and the waiting card are drawn in the video's
@@ -916,6 +925,9 @@ final class MacPlayerController: ObservableObject {
     /// Bounded storage ended playback for good (`endPlaybackForBoundedStorage`):
     /// the status screen keeps saying why, nothing restarts it.
     private var boundedPlaybackEnded = false
+    /// The native player is on its way out (VLC takes over, or bounded
+    /// storage ends the playback), waiting for AVKit's full screen to go.
+    private var isLeavingNativePlayer = false
 
     /// The torrent's direct HTTP endpoint (direct AVPlayer path, VLC).
     private var directURL: URL?
@@ -1089,6 +1101,13 @@ final class MacPlayerController: ObservableObject {
     /// AVKit's full screen of the native player's view: left before the
     /// sheet closes or the next episode starts, entered again for it.
     let videoFullScreen = MacVideoFullScreen()
+    /// The VLC fallback's full screen (its own window), once VLC plays.
+    weak var vlcChrome: MacVLCChrome?
+    /// The video is in a full screen: AVKit's, or VLC's once it took over
+    /// (the next stream goes back to it).
+    var isInFullScreen: Bool {
+        isVideoFullScreen || (vlcURL != nil && vlcChrome?.isFullScreen == true)
+    }
 
     /// - Parameter sheet: the sheet that plays it (`MacPlayerView`'s
     ///   `MacUpNext`): one stream at a time — another window's goes first.
@@ -1152,7 +1171,7 @@ final class MacPlayerController: ObservableObject {
         // A title downloaded for offline plays from its file, as on the
         // Apple TV (`Media.play`): no torrent, no deficit watch, no bounded
         // storage — its resume point and players are a stream's.
-        let download = DownloadsStore.shared.finishedDownload(of: playback.media.id)
+        let download = playback.offlineDownload
         if let download {
             streamer = download
             print("[Player] \(playback.media.id): the offline download plays (\(download.fileName ?? "?"))")
@@ -2499,7 +2518,7 @@ final class MacPlayerController: ObservableObject {
     /// target), clamped to `ResumePolicy.handOffMaxFraction`: a failure in
     /// the end credits continues there instead of restarting the movie.
     private func fallBackToVLC(_ reason: String, resumeTime: Double? = nil) {
-        guard !stopped, vlcURL == nil else { return }
+        guard !stopped, vlcURL == nil, !isLeavingNativePlayer else { return }
         // Bounded storage: VLC reads the torrent's file — never where it
         // was deleted (it would get HTTP 410 and stop).
         var resumeTime = resumeTime
@@ -2523,8 +2542,13 @@ final class MacPlayerController: ObservableObject {
             vlcStartPosition = ResumePolicy.handOffFraction(reached: fraction)
         }
         print("[Player] native playback unavailable (\(reason)) — handing over to VLC at \(Int(vlcStartPosition * 100)) %")
-        // In AVKit's full screen: VLC comes up in full screen (read before the player view goes).
-        MacVLCFullScreen.noteHandOff()
+        // In AVKit's full screen, or about to go back to it (the next
+        // episode of a series watched there, played straight by VLC): VLC
+        // comes up in full screen (read before AVKit's window goes).
+        MacVLCFullScreen.noteHandOff(pending: videoFullScreen.entersWhenShown)
+        videoFullScreen.entersWhenShown = false
+        // A second failure while AVKit's full screen goes does nothing.
+        isLeavingNativePlayer = true
         // VLC plays from here on (its controller takes the Playback menu):
         // nothing left to ask or to seek.
         MacPlaybackCommandCenter.shared.unregister(self)
@@ -2557,14 +2581,22 @@ final class MacPlayerController: ObservableObject {
         cueController = nil
         removePlayerObservers()
         player?.pause()
-        // Release the HTTP connection to the torrent's local server.
-        player?.replaceCurrentItem(with: nil)
-        player = nil
-        remux?.stop()
-        remux = nil
-        BoundedStorageSession.session(for: streamer)?.detachHTTPPlayer(self)
-        statusLine = "Playing with VLC…".localized
-        vlcURL = url
+        // The player's view leaves AVKit's full screen first, through
+        // AVKit's own way out: torn down inside it, its window would stay
+        // behind (black) and VLC's full screen would open a second Space.
+        // At once when it is not in it.
+        videoFullScreen.exit { [weak self] in
+            guard let self, !self.stopped else { return }
+            // Release the HTTP connection to the torrent's local server.
+            self.player?.replaceCurrentItem(with: nil)
+            self.player = nil
+            self.remux?.stop()
+            self.remux = nil
+            BoundedStorageSession.session(for: self.streamer)?.detachHTTPPlayer(self)
+            self.statusLine = "Playing with VLC…".localized
+            self.vlcURL = url
+            self.isLeavingNativePlayer = false
+        }
     }
 
     /// Formats AVPlayer resolved, refreshed asynchronously by the stats timer.
@@ -3006,7 +3038,7 @@ final class MacPlayerController: ObservableObject {
     /// segment it may be writing) — the folders the quit waits for.
     private func appWillTerminate() -> [String] {
         guard !stopped else { return [] }
-        var folders = [streamer.savePath].compactMap { $0 }
+        var folders = [ownStreamFolder].compactMap { $0 }
         if let remux, !RemuxPlayback.keepsOutputAfterStop { folders.append(remux.outputDirectory.path) }
         stop(deletingData: true)
         return folders
@@ -3022,15 +3054,27 @@ final class MacPlayerController: ObservableObject {
         // Its VLC fallback first: it saves where it is and stops reading
         // before the stream under it is deleted.
         MacPlaybackLifecycle.shared.stopOthers(of: streamer, besides: self)
-        stop(deletingData: true)
-        closedByAnotherStream = true
+        // Stopped now (the new stream starts at once: one at a time), but a
+        // video in AVKit's full screen keeps its view until AVKit's own way
+        // out has run — torn down inside it, its window would stay behind.
+        stop(deletingData: true, keepsPlayerView: videoFullScreen.isActive)
+        leaveVideoFullScreen { [weak self] in
+            guard let self else { return }
+            self.player = nil
+            self.closedByAnotherStream = true
+        }
     }
 
-    /// `then` once the native video is out of AVKit's full screen (at once
-    /// when it is not in it): the sheet closes, or the next episode starts,
-    /// through AVKit's own way out rather than tearing its view down inside it.
+    /// `then` once the video is out of its full screen (at once when it is
+    /// not in it): the sheet closes, or the next episode starts, through
+    /// the full screen's own way out — AVKit's, or VLC's window once VLC
+    /// took over — rather than tearing its view down inside it.
     func leaveVideoFullScreen(then done: @escaping () -> Void) {
-        videoFullScreen.exit(then: done)
+        if vlcURL != nil, let vlcChrome, vlcChrome.isFullScreen {
+            vlcChrome.exitFullScreen(then: done)
+        } else {
+            videoFullScreen.exit(then: done)
+        }
     }
 
     /// `MacAVPlayerRepresentable`: the video went into AVKit's full screen
@@ -3321,6 +3365,7 @@ final class MacPlayerController: ObservableObject {
     private func endPlaybackForBoundedStorage(_ reason: String) {
         print("[Bounded] native playback unavailable (\(reason)) and its data is deleted — stopped")
         boundedPlaybackEnded = true
+        isLeavingNativePlayer = true
         MacPlaybackCommandCenter.shared.unregister(self)
         MacNowPlaying.shared.end(self)
         // Nothing plays: the Mac may sleep while the message waits.
@@ -3337,6 +3382,16 @@ final class MacPlayerController: ObservableObject {
         cueController = nil
         removePlayerObservers()
         player?.pause()
+        // Out of AVKit's full screen first (its own way out), so the message
+        // shows in the sheet rather than behind a black full-screen window.
+        videoFullScreen.exit { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.showBoundedPlaybackEnded()
+        }
+    }
+
+    /// `endPlaybackForBoundedStorage`, once out of AVKit's full screen.
+    private func showBoundedPlaybackEnded() {
         player?.replaceCurrentItem(with: nil)
         player = nil
         remux?.stop()
@@ -3374,8 +3429,12 @@ final class MacPlayerController: ObservableObject {
     /// rig). At most `spaceWait` seconds.
     func stopForNextEpisode(then next: @escaping () -> Void = {}) {
         guard !stopped else { return next() }
-        // An offline download keeps its file: no space comes back.
-        let folder = streamer is PTTorrentDownload ? nil : streamer.savePath
+        // Its VLC fallback first: it saves where it is and stops reading
+        // before the stream under it is deleted.
+        MacPlaybackLifecycle.shared.stopOthers(of: streamer, besides: self)
+        // An offline download (or a stream that joined one) keeps its file:
+        // no space comes back.
+        let folder = ownStreamFolder
         let volume = folder.map { ($0 as NSString).deletingLastPathComponent }
         let held = folder.map(Self.allocatedBytes) ?? 0
         let before = volume.flatMap(Self.freeBytes) ?? 0
@@ -3406,6 +3465,20 @@ final class MacPlayerController: ObservableObject {
         check()
     }
 
+    /// The stream's own folder, the one its stop deletes: nil for an
+    /// offline download, and for a stream that joined a download still
+    /// running (a PopcornTorrent guest: its save path is the download's
+    /// folder, which it never deletes). Read before the stop (a guest's
+    /// save path goes with its cancel).
+    private var ownStreamFolder: String? {
+        guard !(streamer is PTTorrentDownload), let path = streamer.savePath else { return nil }
+        if let offline = PTTorrentDownload.downloadDirectory() {
+            let root = (offline as NSString).standardizingPath + "/"
+            if ((path as NSString).standardizingPath + "/").hasPrefix(root) { return nil }
+        }
+        return path
+    }
+
     /// The longest the next episode waits for the space of the finished one.
     static let spaceWait: TimeInterval = 8
     /// Below this free space the next episode waits for the finished one's.
@@ -3432,7 +3505,10 @@ final class MacPlayerController: ObservableObject {
         return total
     }
 
-    func stop(deletingData: Bool = false) {
+    /// - Parameter keepsPlayerView: the player stays (paused, no item) so
+    ///   its view is not torn down inside AVKit's full screen; the caller
+    ///   lets it go once out of it.
+    func stop(deletingData: Bool = false, keepsPlayerView: Bool = false) {
         #if DEBUG
         debugObservers.forEach { NotificationCenter.default.removeObserver($0) }
         debugObservers = []
@@ -3461,7 +3537,7 @@ final class MacPlayerController: ObservableObject {
         removePlayerObservers()
         boundedRewindCheck?.cancel()
         player?.pause()
-        player = nil
+        if keepsPlayerView { player?.replaceCurrentItem(with: nil) } else { player = nil }
         remux?.stop()
         remux = nil
         BoundedStorageSession.session(for: streamer)?.detachHTTPPlayer(self)
