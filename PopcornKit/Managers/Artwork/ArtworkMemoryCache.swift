@@ -68,6 +68,16 @@ public struct ArtworkNeed: Hashable, Sendable {
         }
     }
 
+    /// The size step of a longest side, for a view whose drawn size moves
+    /// (a window resized, full screen, another screen's scale): steps of
+    /// 1 / `ArtworkURL.coverage` (18 %), the room a picture is allowed
+    /// anyway. A view loads its picture again when the step of its size
+    /// goes above the one it was loaded at, not at every point of a resize.
+    public static func step(ofSide side: CGFloat) -> Int {
+        guard side > 1 else { return 0 }
+        return Int((log(side) / log(1 / ArtworkURL.coverage)).rounded(.down))
+    }
+
     /// Whether `image` is enough for this need: it was downloaded for a
     /// width at least as large — or happens to be about that wide (a
     /// prefetch, another screen) — and decoding did not cut it below the

@@ -43,17 +43,32 @@ public final class ArtworkPrefetcher: @unchecked Sendable {
     public func prefetch(urls: [URL], width: CGFloat) {
         guard width > 0 else { return }
         for url in urls {
-            let need = Self.need(for: url, width: width)
-            if pipeline.cached(url, need: need)?.isEnough == true { continue }
-            lock.lock()
-            if tasks[url] == nil {
-                tasks[url] = Task(priority: .utility) { [weak self, pipeline] in
-                    _ = await pipeline.image(for: url, need: need, priority: .prefetch)
-                    self?.ended(url)
-                }
-            }
-            lock.unlock()
+            start(url, need: Self.need(for: url, width: width))
         }
+    }
+
+    /// Starts loading `urls` for exactly `need`, with no room to spare: for
+    /// the views that ask the pipeline that very need (the Home's artwork:
+    /// `ArtworkNeed(longestSide:)`), which then find the picture in memory
+    /// or join its load. A backdrop prefetched at twice its side would be
+    /// decoded at four times the pixels it is drawn at.
+    public func prefetch(urls: [URL], need: ArtworkNeed) {
+        guard need.longestSide != nil || need.pixelWidth != nil else { return }
+        for url in urls {
+            start(url, need: need)
+        }
+    }
+
+    private func start(_ url: URL, need: ArtworkNeed) {
+        if pipeline.cached(url, need: need)?.isEnough == true { return }
+        lock.lock()
+        if tasks[url] == nil {
+            tasks[url] = Task(priority: .utility) { [weak self, pipeline] in
+                _ = await pipeline.image(for: url, need: need, priority: .prefetch)
+                self?.ended(url)
+            }
+        }
+        lock.unlock()
     }
 
     /// Stops the prefetches of `urls` that have not ended (a load a view
