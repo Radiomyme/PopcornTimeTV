@@ -29,7 +29,10 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
         var pager = CatalogPager<Item>(id: { $0.id })
         pager.isRestricted = ContentRestriction.current != nil
         return pager
-    }()
+    }() {
+        // Where each poster is: worked out again when next asked.
+        didSet { positions = nil }
+    }
     @Published private(set) var filter: Filter
     @Published private(set) var genre: NetworkManager.Genres = .all
     /// The poster at the top of the grid (`scrollPosition`): where the
@@ -45,6 +48,14 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     /// `onDisappear`), and when the last one asks for the next page. Not
     /// published.
     private var cells = LastPosterWatch()
+    /// The posters of the rows below the ones drawn, fetched ahead.
+    private let prefetch = MacGridPrefetch()
+    /// Each poster's place in the list, by id (nil: to work out again).
+    private var positions: [String: Int]?
+
+    /// How many posters before the end the next page is asked (the Apple
+    /// TV's grids ask 21 ahead): its posters are there before the end is.
+    static var ahead: Int { 21 }
 
     /// The filters offered, in menu order, and their names.
     let filters: [Filter]
@@ -79,9 +90,33 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     }
 
     /// A poster's cell appeared in the scroll view `list` (the `listID` it
-    /// was drawn for): the last one asks for the next page.
-    func posterAppeared(_ id: String, in list: Int) {
-        if cells.appeared(id, in: list, last: pager.items.last?.id) { loadMore() }
+    /// was drawn for): the mark (`loadMark`) or the last one asks for the
+    /// next page, and the posters of the next rows are fetched ahead —
+    /// `columns` across, drawn `pixelWidth` pixels wide.
+    func posterAppeared(_ id: String, in list: Int, columns: Int, pixelWidth: CGFloat) {
+        if cells.appeared(id, in: list, last: pager.items.last?.id, mark: loadMark) { loadMore() }
+        guard list == listID, let index = position(of: id) else { return }
+        let items = pager.items
+        prefetch.cellAppeared(at: index, count: items.count, columns: columns, pixelWidth: pixelWidth) {
+            MacGridPrefetch.posterURL(of: items[$0])
+        }
+    }
+
+    /// The poster whose cell asks for the next page ahead of the end. None
+    /// for a sorted list ("A - Z"): its pages land anywhere in it, and a
+    /// title landing on the mark under the eyes would ask page after page
+    /// (`LastPosterWatch`); its last poster asks.
+    private var loadMark: String? {
+        guard order(filter) == nil else { return nil }
+        return LastPosterWatch.mark(in: pager.items.lazy.map(\.id), ahead: Self.ahead)
+    }
+
+    private func position(of id: String) -> Int? {
+        if let positions { return positions[id] }
+        var found: [String: Int] = [:]
+        for (index, item) in pager.items.enumerated() where found[item.id] == nil { found[item.id] = index }
+        positions = found
+        return found[id]
     }
 
     func posterDisappeared(_ id: String, in list: Int) {
@@ -95,7 +130,7 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
     /// most (`LastPosterWatch`: an A–Z list went on to the end of the
     /// catalogue, page after page, while its last poster stayed on screen).
     private func loadMoreIfLastIsShown() {
-        if cells.answered(last: pager.items.last?.id) { loadMore() }
+        if cells.answered(last: pager.items.last?.id, mark: loadMark) { loadMore() }
     }
 
     /// Try Again: what failed, again — the page that is missing, or the
@@ -147,6 +182,7 @@ final class MacCatalogModel<Item: MacCatalogItem, Filter: Hashable>: ObservableO
         scrolledID = nil
         listID += 1
         cells.start(list: listID)
+        prefetch.reset()
     }
 
     #if DEBUG
@@ -257,6 +293,7 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
     /// again (`MacPosterLink.revision`), with the facts the Home recorded
     /// while it was hidden — as when the page was made anew each time.
     @State private var cardsRevision = 0
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let pager = model.pager
@@ -264,6 +301,7 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
         // The scroll view the cells below are made for: what they report
         // after another one took its place is not about the new list.
         let list = model.listID
+        let columns = grid.columnCount, pixelWidth = (grid.cellWidth * displayScale).rounded(.up)
         // A container of its own, not a Group: before the first load the
         // status draws nothing, and modifiers on nothing (`task`, the
         // toolbar) would never take effect.
@@ -282,7 +320,7 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
                         LazyVGrid(columns: grid.columns, alignment: .leading, spacing: MacPosterGrid.rowSpacing) {
                             ForEach(pager.items, id: \.id) { item in
                                 MacPosterLink(item: item, size: grid.cellSize, revision: cardsRevision)
-                                    .onAppear { model.posterAppeared(item.id, in: list) }
+                                    .onAppear { model.posterAppeared(item.id, in: list, columns: columns, pixelWidth: pixelWidth) }
                                     .onDisappear { model.posterDisappeared(item.id, in: list) }
                             }
                         }
@@ -339,6 +377,44 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
             cardsRevision &+= 1
             model.loadIfNeeded()
         }
+    }
+}
+
+/// The posters of the rows below the ones a grid draws, fetched ahead
+/// (PopcornKit's `ArtworkPrefetcher`, the Home's shelves' too) at the size
+/// they are drawn: a flick through the grid finds them decoded instead of
+/// grey placeholders fading in. One per grid; each poster is asked once.
+@MainActor
+final class MacGridPrefetch {
+    /// Rows fetched below the row of the cell that appeared.
+    static let rows = 3
+
+    private let prefetcher = ArtworkPrefetcher()
+    /// The last place asked for in this list.
+    private var through = -1
+
+    /// Another list (another sort, a refresh back at its top): what was on
+    /// its way for the old one stops.
+    func reset() {
+        prefetcher.cancel()
+        through = -1
+    }
+
+    /// The cell at `index` of a list of `count` posters appeared, in a grid
+    /// `columns` across whose posters are `pixelWidth` pixels wide: the
+    /// posters of the `rows` rows below its own are asked (`url` of each place).
+    func cellAppeared(at index: Int, count: Int, columns: Int, pixelWidth: CGFloat, url: (Int) -> URL?) {
+        let rowEnd = (index / max(columns, 1) + 1) * max(columns, 1)
+        let end = min(count, rowEnd + Self.rows * max(columns, 1))
+        let start = max(rowEnd, through + 1)
+        guard start < end, pixelWidth > 0 else { return }
+        through = end - 1
+        prefetcher.prefetch(urls: (start..<end).compactMap(url), width: pixelWidth)
+    }
+
+    /// The poster a grid's card draws first (`MacGridCard`).
+    static func posterURL(of media: Media) -> URL? {
+        (media.smallCoverImage ?? media.mediumCoverImage).flatMap { $0.isEmpty ? nil : URL(string: $0) }
     }
 }
 

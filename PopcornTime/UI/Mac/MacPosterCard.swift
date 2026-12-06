@@ -232,6 +232,9 @@ struct MacPosterSection<Item: MacCatalogItem>: View {
     let items: [Item]
 
     @State private var width = MacPosterGrid.defaultWidth
+    /// The posters of the rows below the ones drawn, fetched ahead.
+    @State private var prefetch = MacGridPrefetch()
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let grid = MacPosterGrid(width: width)
@@ -246,6 +249,7 @@ struct MacPosterSection<Item: MacCatalogItem>: View {
             LazyVGrid(columns: grid.columns, alignment: .leading, spacing: MacPosterGrid.rowSpacing) {
                 ForEach(items, id: \.id) { item in
                     MacPosterLink(item: item, size: grid.cellSize)
+                        .onAppear { prefetchBelow(item, grid: grid) }
                 }
             }
             .padding(.horizontal, grid.sideInset)
@@ -255,6 +259,15 @@ struct MacPosterSection<Item: MacCatalogItem>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .macGridWidth($width)
+        // Other titles (another search): asked from the top again.
+        .onChange(of: items.map(\.id)) { _, _ in prefetch.reset() }
+    }
+
+    private func prefetchBelow(_ item: Item, grid: MacPosterGrid) {
+        let items = self.items
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        prefetch.cellAppeared(at: index, count: items.count, columns: grid.columnCount,
+                              pixelWidth: (grid.cellWidth * displayScale).rounded(.up)) { MacGridPrefetch.posterURL(of: items[$0]) }
     }
 }
 

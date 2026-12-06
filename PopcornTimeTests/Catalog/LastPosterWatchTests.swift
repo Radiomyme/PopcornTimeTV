@@ -6,6 +6,8 @@
 //  appearing, an answer that leaves it on screen (a bounded number of times in a row), and
 //  the cells of a scroll view that was replaced. With a CatalogPager, as the grid runs them:
 //  an "A - Z" list whose last title never moves, and a refresh asked from the end of page 1.
+//  The mark some posters before the end, which asks ahead in a list whose pages are added at
+//  its end.
 //
 
 import XCTest
@@ -124,5 +126,54 @@ final class LastPosterWatchTests: CheckedTestCase {
         watch.disappeared("b", in: 1)
         check(!watch.answered(last: pager.items.last), "still nothing asked")
         check(watch.appeared("b", in: 2, last: pager.items.last), "until the end of page 1 is on screen again")
+    }
+
+    // MARK: Ahead of the end
+
+    func testTheMarkIsAheadOfTheEnd() {
+        let ids = (0..<50).map { "t\($0)" }
+        eq(LastPosterWatch.mark(in: ids, ahead: 21), "t29", "21 posters before the end")
+        eq(LastPosterWatch.mark(in: ids[0..<10], ahead: 21), "t0", "a shorter list: its first poster")
+        eq(LastPosterWatch.mark(in: ids, ahead: 0), "t49", "nothing ahead: the last poster")
+        eq(LastPosterWatch.mark(in: [String](), ahead: 21), nil, "an empty list has none")
+    }
+
+    func testTheMarksCellAsksForTheNextPage() {
+        var watch = LastPosterWatch(followUpLimit: 3)
+        watch.start(list: 1)
+        check(!watch.appeared("a", in: 1, last: "z", mark: "m"), "a poster before the mark asks for nothing")
+        check(watch.appeared("m", in: 1, last: "z", mark: "m"), "the mark asks")
+        check(watch.appeared("z", in: 1, last: "z", mark: "m"), "the last one still does")
+        check(!watch.appeared("q", in: 1, last: "z", mark: nil), "without a mark only the last asks")
+        check(watch.answered(last: "zz", mark: "m"), "a page that left the mark on screen is followed at once")
+        eq((0..<10).filter { _ in watch.answered(last: "zz", mark: "m") }.count, 2, "within the same limit")
+        check(watch.appeared("m2", in: 1, last: "z2", mark: "m2"), "a new mark appearing")
+        check(watch.answered(last: "z2", mark: "m2"), "starts the count again")
+    }
+
+    /// Pages of 50 added at the end, a window that shows 30 posters, the
+    /// mark 21 before the end: the second page is asked while the first
+    /// one's end is still off screen, then nothing more until the user
+    /// scrolls on.
+    func testAListAddedAtItsEndIsAskedAheadOnce() {
+        var pager = CatalogPager<String>(id: { $0 })
+        var watch = LastPosterWatch(followUpLimit: pager.toleratedBarrenPages)
+        watch.start(list: 1)
+        var asked = [Int]()
+        func answer(_ request: CatalogPager<String>.Request) {
+            asked.append(request.page)
+            let page = (0..<50).map { "p\(request.page)-\($0)" }
+            guard pager.receive(.success(page), for: request) == .applied else { return }
+            let mark = LastPosterWatch.mark(in: pager.items, ahead: 21)
+            if watch.answered(last: pager.items.last, mark: mark), let next = pager.next() { answer(next) }
+        }
+        answer(pager.reset())
+        // The first 30 cells come on screen: p1-29 is the mark.
+        for id in pager.items.prefix(30) {
+            let mark = LastPosterWatch.mark(in: pager.items, ahead: 21)
+            if watch.appeared(id, in: 1, last: pager.items.last, mark: mark), let next = pager.next() { answer(next) }
+        }
+        eq(asked, [1, 2], "page 2 asked by the mark, before the end of page 1 shows")
+        eq(LastPosterWatch.mark(in: pager.items, ahead: 21), "p2-29", "the next mark is off screen")
     }
 }
