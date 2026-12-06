@@ -11,6 +11,11 @@ import Alamofire
 /// another page asked for its own theme, is dropped when it lands — a theme
 /// never starts over the player or over the next page. A stop fades out the
 /// theme that was playing, and only that one.
+///
+/// A page may pass itself as the `owner` of its theme: its stop then only
+/// touches what it asked for, so the page leaving can never cancel the theme
+/// of the page arriving, whatever order the two run in (the Mac's SwiftUI
+/// pages, where UIKit's disappear-then-appear order does not hold).
 public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
 
     /// The setting the Apple TV and the Mac share: the theme's volume, 0
@@ -39,6 +44,12 @@ public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
     /// for is dropped when it arrives.
     private var turn = 0
 
+    /// Who asked for the current turn's theme (nil: nobody said).
+    private weak var turnOwner: AnyObject?
+
+    /// Who asked for the theme `player` plays (nil: nobody said).
+    private weak var playerOwner: AnyObject?
+
     /// Creates new instance of ThemeSongManager class
     public static let shared: ThemeSongManager = ThemeSongManager()
 
@@ -46,10 +57,11 @@ public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
      Starts playing TV Show theme music.
 
      - Parameter id: TVDB id of the show.
+     - Parameter owner: The page asking, for `stopTheme(owner:)`.
      */
-    public func playShowTheme(_ id: Int) {
+    public func playShowTheme(_ id: Int, owner: AnyObject? = nil) {
         onMain {
-            let turn = self.nextTurn()
+            let turn = self.nextTurn(owner: owner)
             self.playTheme("https://tvthemes.plexapp.com/\(id).mp3", turn: turn)
         }
     }
@@ -58,10 +70,11 @@ public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
      Starts playing Movie theme music.
 
      - Parameter name: The name of the movie.
+     - Parameter owner: The page asking, for `stopTheme(owner:)`.
      */
-    public func playMovieTheme(_ name: String) {
+    public func playMovieTheme(_ name: String, owner: AnyObject? = nil) {
         onMain {
-            let turn = self.nextTurn()
+            let turn = self.nextTurn(owner: owner)
             self.search = AF.request("https://itunes.apple.com/search", parameters: ["term": "\(name) soundtrack", "media": "music", "attribute": "albumTerm", "limit": 1]).validate().responseData { response in
                 // Main queue (Alamofire's default).
                 guard
@@ -109,6 +122,7 @@ public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
 
                     self.player?.stop()
                     self.player = player
+                    self.playerOwner = self.turnOwner
                 } catch let error {
                     print(error)
                 }
@@ -121,21 +135,48 @@ public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
     /// Stops playing theme music, if previously playing.
     public func stopTheme() {
         onMain {
-            _ = self.nextTurn()
-            // Faded out, then stopped: that player only — a theme started
-            // within the second must not be stopped with it.
-            guard let player = self.player else { return }
-            self.player = nil
-            let delay = 1.0
-            player.setVolume(0, fadeDuration: delay)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { player.stop() }
+            _ = self.nextTurn(owner: nil)
+            self.fadeOutPlayer()
         }
+    }
+
+    /// Stops what `owner` asked for, and nothing else: its pending search or
+    /// download if its turn is still the current one, and its theme if that
+    /// is the one playing. Another page's theme, asked for meanwhile, goes on.
+    public func stopTheme(owner: AnyObject) {
+        onMain {
+            if self.turnOwner === owner {
+                _ = self.nextTurn(owner: nil)
+            }
+            if self.playerOwner === owner {
+                self.fadeOutPlayer()
+            }
+        }
+    }
+
+    /// `owner`'s theme is on its way or playing, and was not stopped since
+    /// (main queue). Off once anyone stops all themes (the setting turned
+    /// off), so the page asks again next time.
+    public func hasTheme(of owner: AnyObject) -> Bool {
+        turnOwner === owner || playerOwner === owner
+    }
+
+    /// Faded out, then stopped: that player only — a theme started within
+    /// the second must not be stopped with it.
+    private func fadeOutPlayer() {
+        guard let player else { return }
+        self.player = nil
+        playerOwner = nil
+        let delay = 1.0
+        player.setVolume(0, fadeDuration: delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { player.stop() }
     }
 
     /// A new turn: the download and the search of the last one are dropped,
     /// and a theme playing now goes at once (another page's starts).
-    private func nextTurn() -> Int {
+    private func nextTurn(owner: AnyObject?) -> Int {
         turn &+= 1
+        turnOwner = owner
         task?.cancel()
         task = nil
         search?.cancel()

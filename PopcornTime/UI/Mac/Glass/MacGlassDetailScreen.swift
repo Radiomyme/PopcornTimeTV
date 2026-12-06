@@ -227,8 +227,6 @@ final class MacGlassDetailController {
     @ObservationIgnored var skipsThemeOnce = false
     /// The title is not known yet: its record plays the theme.
     @ObservationIgnored private var themeWaitsForTitle = false
-    /// This page asked for its theme, and has not stopped it since.
-    @ObservationIgnored private var playsTheme = false
     /// A sheet of the page closed (the player, the trailer): the theme
     /// plays again once the window is back in front.
     @ObservationIgnored private var themeAfterSheet = false
@@ -652,7 +650,10 @@ final class MacGlassDetailController {
     /// in front, with no player or trailer over it.
     private func playTheme() {
         themeWaitsForTitle = false
-        guard ThemeSongManager.isEnabled, isVisible, isWindowActive, !playsTheme,
+        // Already asked for (`ThemeSongManager.hasTheme(of:)` drops it once
+        // anyone stops it, the setting included).
+        guard ThemeSongManager.isEnabled, isVisible, isWindowActive,
+              !ThemeSongManager.shared.hasTheme(of: self),
               playback == nil, trailer == nil else { return }
         themeAfterSheet = false
         if skipsThemeOnce {
@@ -664,26 +665,22 @@ final class MacGlassDetailController {
                 themeWaitsForTitle = !session.isFinished
                 return
             }
-            ThemeSongManager.shared.playMovieTheme(movie.title)
+            ThemeSongManager.shared.playMovieTheme(movie.title, owner: self)
         } else if let show {
             guard let tvdbId = Int(show.tvdbId), tvdbId > 0 else {
                 themeWaitsForTitle = !session.hasGuide && !session.isFinished
                 return
             }
-            ThemeSongManager.shared.playShowTheme(tvdbId)
-        } else {
-            return
+            ThemeSongManager.shared.playShowTheme(tvdbId, owner: self)
         }
-        playsTheme = true
     }
 
     /// Fades the page's theme out (the page left, the player or the
-    /// trailer up, the window behind another).
+    /// trailer up, the window behind another) — this page's only: on a push
+    /// or a Back, the other page's theme may already be on its way.
     func stopTheme() {
         themeWaitsForTitle = false
-        guard playsTheme else { return }
-        playsTheme = false
-        ThemeSongManager.shared.stopTheme()
+        ThemeSongManager.shared.stopTheme(owner: self)
     }
 
     // MARK: Actions
