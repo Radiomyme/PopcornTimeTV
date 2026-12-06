@@ -226,14 +226,29 @@ private struct HomeHeroIndicators: View {
 
 extension HomeHeroPage {
     /// Starts loading `item`'s backdrop and logo at the sizes its page
-    /// draws them (`HomeArtwork` then finds them in memory).
+    /// draws them, exactly the need its views ask (`HomeArtwork` and the
+    /// logo then find them in memory, or join their loads): no more. A
+    /// backdrop decoded at twice its side would be a 3840-pixel file whole.
     static func prefetch(_ item: HomeItem, layout: HomeLayout, scale: CGFloat) {
-        if let backdrop = item.backdropURL {
-            ArtworkPrefetcher.shared.prefetch(urls: [backdrop], width: layout.heroPixelSize(scale: scale))
+        if let backdrop = backdropURLs(of: item).first {
+            let need = ArtworkNeed(longestSide: layout.heroPixelSize(scale: scale))
+            ArtworkPrefetcher.shared.prefetch(urls: [backdrop], need: need)
+            // Measured ahead too (`HomeCollage`), on the same load.
+            HomeMontages.shared.prefetch(backdrop, need: need)
         }
         if let logo = item.logoURL {
-            ArtworkPrefetcher.shared.prefetch(urls: [logo], width: (layout.heroLogoSize.width * scale).rounded(.up))
+            ArtworkPrefetcher.shared.prefetch(urls: [logo], need: ArtworkNeed(longestSide: HomeHeroLogo.pixelSize(layout: layout, scale: scale)))
         }
+    }
+
+    /// The item's backdrop, then metahub's by IMDb id (the Apple TV's
+    /// order): the next one when the first gives nothing or is a montage.
+    static func backdropURLs(of item: HomeItem) -> [URL] {
+        var urls: [URL] = []
+        for url in [item.backdropURL, OpenMetadata.backgroundURL(imdbId: item.imdbId)].compactMap({ $0 }) where !urls.contains(url) {
+            urls.append(url)
+        }
+        return urls
     }
 }
 
@@ -285,8 +300,15 @@ struct HomeHeroPage: View, Equatable {
     }
 
     private var backdrop: some View {
-        HomeArtwork(urls: [item.backdropURL].compactMap { $0 }, maxPixelSize: layout.heroPixelSize(scale: displayScale)) { _ in
-            HomePalette.placeholder
+        HomeArtwork(urls: HomeHeroPage.backdropURLs(of: item), maxPixelSize: layout.heroPixelSize(scale: displayScale),
+                    rejectsMontages: true) { failed in
+            // No backdrop, or only montages: the poster as ambient light,
+            // as on the title's page.
+            if failed, let poster = item.posterURL ?? OpenMetadata.posterURL(imdbId: item.imdbId) {
+                HomeHeroAmbient(url: poster)
+            } else {
+                HomePalette.placeholder
+            }
         }
         .frame(width: pageWidth, height: layout.heroHeight)
         .clipped()
@@ -475,12 +497,45 @@ private struct HomeHeroLogo: View {
         .accessibilityHidden(true)
         .task(id: item.logoURL) {
             guard let url = item.logoURL, logo == nil else { return }
-            let pixels = (max(size.width, size.height) * displayScale).rounded(.up)
+            let pixels = HomeHeroLogo.pixelSize(layout: layout, scale: displayScale)
             guard let image = await GlassImageCache.shared.image(for: url, maxPixelSize: pixels), !Task.isCancelled else { return }
             let measured = await Task.detached(priority: .userInitiated) { HomeMeasuredLogo.measure(image) }.value
             guard !Task.isCancelled else { return }
             HomeMeasuredLogo.store(measured, for: url)
             withAnimation(.easeOut(duration: 0.25)) { logo = measured }
+        }
+    }
+}
+
+extension HomeHeroLogo {
+    /// The longest side the logo is decoded at (its box, in pixels).
+    static func pixelSize(layout: HomeLayout, scale: CGFloat) -> CGFloat {
+        let size = layout.heroLogoSize
+        return (max(size.width, size.height) * scale).rounded(.up)
+    }
+}
+
+/// A page's poster, blurred and scaled up as ambient light, for a title
+/// with no backdrop to show (the title page's `.ambient` artwork).
+private struct HomeHeroAmbient: View {
+    let url: URL
+    @State private var blurred: GlassPlatformImage?
+
+    var body: some View {
+        ZStack {
+            HomePalette.placeholder
+            if let blurred {
+                Image(glassImage: blurred)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .scaleEffect(1.25)
+                    .opacity(0.9)
+                    .transition(.opacity)
+            }
+        }
+        .task(id: url) {
+            guard blurred == nil, let image = await GlassImageCache.shared.blurredImage(for: url), !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.3)) { blurred = image }
         }
     }
 }

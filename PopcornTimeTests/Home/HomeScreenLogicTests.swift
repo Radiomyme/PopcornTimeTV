@@ -393,7 +393,14 @@ final class HomeScreenLogicTests: CheckedTestCase {
         // Artwork sizes.
         eq(HomeLayout(width: 402, height: 874).heroPixelSize(scale: 3), 1920, "an iPhone asks the backdrop at the source's size")
         check(HomeLayout(width: 820, height: 1180).heroPixelSize(scale: 2) <= 1920, "an iPad too")
-        eq(HomeLayout(width: 1728, height: 1000).heroPixelSize(scale: 2), 2560, "a Retina Mac window: the detail page's cap")
+        // The tests run on the Mac: a wide layout is a Mac window.
+        eq(HomeLayout(width: 1728, height: 1000).heroPixelSize(scale: 2), 3456, "a full-screen 16-inch Retina Mac: its width in pixels")
+        eq(HomeLayout(width: 1280, height: 800).heroPixelSize(scale: 1), 1280, "the same window on a 1x screen: half as many")
+        eq(HomeLayout(width: 2560, height: 1440).heroPixelSize(scale: 2), 3840, "a 5K screen: the largest backdrops, no more")
+        eq(HomeLayout.backdropPixels(filling: CGSize(width: 1000, height: 900), scale: 2, cap: 3840), 3200,
+           "a tall box: the 16:9 backdrop as tall as it, wider than it")
+        eq(HomeLayout.backdropPixels(filling: CGSize(width: 1512, height: 945), scale: 2, cap: 3840), 3360,
+           "a 14-inch MacBook Pro title page in full screen: the backdrop as tall as the window")
         let ranked = HomeLayout(width: 402, height: 874)
         check(ranked.rankedPosterWidth < ranked.posterWidth && ranked.rankOverlap > 0, "a ranked poster leaves room for its numeral")
     }

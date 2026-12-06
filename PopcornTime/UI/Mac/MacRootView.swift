@@ -248,6 +248,7 @@ struct MacRootView: View {
                     // would cost at each frame of the page scrolled over it.
                     .environment(\.homeTracksPointer, showsHome)
                     .modifier(MacKeptPageSize(isShown: showsHome))
+                    .environment(\.homeArtworkHidden, !showsHome)
                     .opacity(showsHome ? 1 : 0)
                     .allowsHitTesting(showsHome)
                     .disabled(!showsHome)
@@ -259,6 +260,7 @@ struct MacRootView: View {
                     let shown = navigator.section == grid
                     catalogGrid(grid, isShown: shown)
                         .modifier(MacKeptPageSize(isShown: shown))
+                        .environment(\.homeArtworkHidden, !shown)
                         .opacity(shown ? 1 : 0)
                         .allowsHitTesting(shown)
                         .disabled(!shown)

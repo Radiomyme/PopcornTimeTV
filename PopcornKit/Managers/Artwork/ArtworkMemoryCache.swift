@@ -68,6 +68,16 @@ public struct ArtworkNeed: Hashable, Sendable {
         }
     }
 
+    /// The size step of a longest side, for a view whose drawn size moves
+    /// (a window resized, full screen, another screen's scale): steps of
+    /// 1 / `ArtworkURL.coverage` (18 %), the room a picture is allowed
+    /// anyway. A view loads its picture again when the step of its size
+    /// goes above the one it was loaded at, not at every point of a resize.
+    public static func step(ofSide side: CGFloat) -> Int {
+        guard side > 1 else { return 0 }
+        return Int((log(side) / log(1 / ArtworkURL.coverage)).rounded(.down))
+    }
+
     /// Whether `image` is enough for this need: it was downloaded for a
     /// width at least as large — or happens to be about that wide (a
     /// prefetch, another screen) — and decoding did not cut it below the
@@ -84,7 +94,8 @@ public struct ArtworkNeed: Hashable, Sendable {
 
 /// Decoded pictures by the address asked (one per address: the largest
 /// decoded so far), bounded by the pixels they hold; the least recently
-/// used go first.
+/// used go first. The full-bleed ones can have a bound of their own: a
+/// carousel turning by itself then never pushes the posters out.
 struct ArtworkMemoryCache {
 
     private struct Entry {
@@ -94,12 +105,23 @@ struct ArtworkMemoryCache {
 
     /// The bound, in pixels (4 bytes each once decoded).
     var limit: Int
+    /// The bound of the large pictures among them (`isLarge`), nil: none
+    /// of their own.
+    var largeLimit: Int?
     private(set) var pixels = 0
+    private(set) var largePixels = 0
     private var entries: [URL: Entry] = [:]
     private var clock: UInt64 = 0
 
-    init(limit: Int) {
+    init(limit: Int, largeLimit: Int? = nil) {
         self.limit = limit
+        self.largeLimit = largeLimit
+    }
+
+    /// A full-bleed picture (a backdrop the size of a window or a screen,
+    /// 4 to 8 million pixels), not a card's.
+    static func isLarge(_ image: ArtworkImage) -> Bool {
+        max(image.pixelWidth, image.pixelHeight) >= 2000
     }
 
     var count: Int { entries.count }
@@ -122,10 +144,12 @@ struct ArtworkMemoryCache {
             if old.pixels > image.pixels { kept = old }
             kept.askedWidth = max(old.askedWidth, image.askedWidth)
             kept.askedSide = max(old.askedSide, image.askedSide)
-            pixels -= old.pixels
+            remove(old)
         }
         entries[url] = Entry(image: kept, used: clock)
         pixels += kept.pixels
+        if Self.isLarge(kept) { largePixels += kept.pixels }
+        if let largeLimit { evict(to: largeLimit, largeOnly: true, keeping: url) }
         trim(to: limit, keeping: url)
         return kept
     }
@@ -134,17 +158,32 @@ struct ArtworkMemoryCache {
     /// are held (`keeping`: the one just added stays, even alone over the
     /// bound — it is on screen).
     mutating func trim(to bound: Int, keeping kept: URL? = nil) {
-        guard pixels > bound else { return }
-        for (url, entry) in entries.sorted(by: { $0.value.used < $1.value.used }) where url != kept {
-            entries[url] = nil
-            pixels -= entry.image.pixels
-            if pixels <= bound { break }
-        }
+        evict(to: bound, largeOnly: false, keeping: kept)
     }
 
     mutating func removeAll() {
         entries.removeAll()
         pixels = 0
+        largePixels = 0
+    }
+
+    /// Drops the least recently used pictures but `kept` (`largeOnly`:
+    /// only large ones) until at most `bound` pixels of them are held.
+    private mutating func evict(to bound: Int, largeOnly: Bool, keeping kept: URL?) {
+        func held() -> Int { largeOnly ? largePixels : pixels }
+        guard held() > bound else { return }
+        for (url, entry) in entries.sorted(by: { $0.value.used < $1.value.used })
+        where url != kept && (!largeOnly || Self.isLarge(entry.image)) {
+            entries[url] = nil
+            remove(entry.image)
+            if held() <= bound { break }
+        }
+    }
+
+    /// Gives back what `image`, just taken out, held.
+    private mutating func remove(_ image: ArtworkImage) {
+        pixels -= image.pixels
+        if Self.isLarge(image) { largePixels -= image.pixels }
     }
 }
 

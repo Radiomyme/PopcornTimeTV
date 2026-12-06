@@ -74,6 +74,11 @@ struct MacGlassDetailView: View, Equatable {
     }
 
     @State private var artwork: GlassArtwork = .loading
+    /// The backdrop's decode size for the window (nil until laid out), and
+    /// what the artwork shown was loaded for.
+    @State private var backdropNeed: MacBackdropNeed?
+    @State private var shownArtwork: ArtworkLoad?
+    @Environment(\.displayScale) private var displayScale
     /// A third of the hero has scrolled away (dimmed artwork). Only this
     /// Bool is state: the offset itself changes on every scroll frame.
     @State private var isPastHero = false
@@ -122,12 +127,11 @@ struct MacGlassDetailView: View, Equatable {
                         updateDimming(heroHeight: heroHeight)
                     }
                     .onPreferenceChange(MacHeroFrameKey.self) { [topInset = geo.safeAreaInsets.top] frame in
+                        // macOS 14 only: 15+ reads the hero's height alone (`heroTracker`).
+                        guard #unavailable(macOS 15.0) else { return }
                         let height = max(frame.height, 1)
                         if height != heroHeight { heroHeight = height }
-                        // macOS 14 only: 15+ reads the scroll geometry itself.
-                        if #unavailable(macOS 15.0) {
-                            scrollTracker.noteContent(y: frame.minY, inset: topInset)
-                        }
+                        scrollTracker.noteContent(y: frame.minY, inset: topInset)
                         updateDimming(heroHeight: height)
                     }
                     .onChange(of: geo.safeAreaInsets.top) { _, inset in
@@ -156,12 +160,18 @@ struct MacGlassDetailView: View, Equatable {
             GeometryReader { full in
                 GlassBackdropView(artwork: artwork, dimmed: isDimmed, size: full.size)
                     .modifier(MacBackdropExtension())
+                    // The window's size in backdrop pixels, told when it
+                    // moves to another step only (not at every point of a
+                    // live resize).
+                    .onGeometryChange(for: MacBackdropNeed.self) { [scale = displayScale] proxy in
+                        MacBackdropNeed(size: proxy.size, scale: scale)
+                    } action: { backdropNeed = $0 }
             }
             .ignoresSafeArea()
         }
         .environment(\.colorScheme, .dark)
         .animation(.easeOut(duration: 0.2), value: model.expandedText)
-        .task(id: ArtworkKey(backdrop: model.backdropURL, poster: model.posterURL)) {
+        .task(id: ArtworkLoad(backdrop: model.backdropURL, poster: model.posterURL, step: backdropNeed?.step)) {
             await loadArtwork()
         }
         .onChange(of: model.selectedSeason) { _, _ in highlightedEpisodeID = nil }
@@ -219,9 +229,22 @@ struct MacGlassDetailView: View, Equatable {
 
     // MARK: Scroll → dimmed artwork
 
+    /// The hero's height (the dimming's threshold). macOS 15+ reads it
+    /// when it changes; macOS 14 also needs the hero's frame on every
+    /// scroll frame (`MacScrollTracker.noteContent`).
+    @ViewBuilder
     private var heroTracker: some View {
-        GeometryReader { hero in
-            Color.clear.preference(key: MacHeroFrameKey.self, value: hero.frame(in: .named(Self.scrollSpace)))
+        if #available(macOS 15.0, *) {
+            Color.clear
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    let height = max(height, 1)
+                    if height != heroHeight { heroHeight = height }
+                    updateDimming(heroHeight: height)
+                }
+        } else {
+            GeometryReader { hero in
+                Color.clear.preference(key: MacHeroFrameKey.self, value: hero.frame(in: .named(Self.scrollSpace)))
+            }
         }
     }
 
@@ -255,17 +278,40 @@ struct MacGlassDetailView: View, Equatable {
 
     // MARK: Artwork
 
-    private struct ArtworkKey: Hashable {
+    /// A load of the artwork: the title's addresses, and the window's
+    /// backdrop step.
+    private struct ArtworkLoad: Hashable {
         let backdrop: URL?
         let poster: URL?
+        let step: Int?
     }
 
     /// `model.backdropURL`, else `model.backdropFallbackURL` when the first
-    /// gives no landscape image, else the poster as ambient light.
+    /// gives no landscape image or is a montage of tiles (as on the Apple
+    /// TV), else the poster as ambient light. Decoded at the window's size;
+    /// a window made larger (full screen, a Retina screen) loads the
+    /// backdrop again and swaps it in without a fade.
     private func loadArtwork() async {
-        let loaded = await GlassArtwork.load(backdrop: model.backdropURL, fallbackBackdrop: model.backdropFallbackURL,
-                                             poster: model.posterURL, maxPixelSize: MacGlassMetrics.backdropPixels)
+        guard let need = backdropNeed else { return }   // not laid out yet
+        let load = ArtworkLoad(backdrop: model.backdropURL, poster: model.posterURL, step: need.step)
+        let isUpgrade = artwork != .loading && shownArtwork?.backdrop == load.backdrop && shownArtwork?.poster == load.poster
+        if isUpgrade {
+            guard artwork.isLandscape, need.step > (shownArtwork?.step ?? .max) else { return }
+            // Once the window has settled: a live resize crosses steps.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+        }
+        let loaded = await GlassArtwork.loadSkippingMontages(backdrop: model.backdropURL, fallbackBackdrop: model.backdropFallbackURL,
+                                                             poster: model.posterURL, maxPixelSize: need.pixels)
         guard !Task.isCancelled else { return }
+        if isUpgrade {
+            if loaded.isLandscape {
+                artwork = loaded
+                shownArtwork = load
+            }
+            return
+        }
+        shownArtwork = load
         withAnimation(.easeOut(duration: 0.5)) { artwork = loaded }
         actions.artworkShown()
     }
@@ -308,6 +354,24 @@ struct MacGlassDetailView: View, Equatable {
         }
     }
     #endif
+}
+
+/// The longest side a title page's backdrop is decoded at: the window's
+/// size in pixels (`HomeLayout.backdropPixels`), up to the largest
+/// backdrops. Equal by step (`ArtworkNeed.step`): a resize within a step
+/// changes nothing.
+struct MacBackdropNeed: Equatable, Sendable {
+    let pixels: CGFloat
+    let step: Int
+
+    init(size: CGSize, scale: CGFloat) {
+        pixels = HomeLayout.backdropPixels(filling: size, scale: scale, cap: MacGlassMetrics.backdropPixels)
+        step = ArtworkNeed.step(ofSide: pixels)
+    }
+
+    static func == (lhs: MacBackdropNeed, rhs: MacBackdropNeed) -> Bool {
+        lhs.step == rhs.step
+    }
 }
 
 private struct MacHeroFrameKey: PreferenceKey {
@@ -353,6 +417,7 @@ struct MacGlassHeroView: View, Equatable {
     }
 
     @State private var logoLoaded = false
+    @Environment(\.displayScale) private var displayScale
     /// Starts true so the card is clickable until measured.
     @State private var summaryTruncated = true
 
@@ -360,7 +425,9 @@ struct MacGlassHeroView: View, Equatable {
         HStack(alignment: .bottom, spacing: 36) {
             if let posterCardURL {
                 GlassPosterCard(url: posterCardURL, title: model.title, width: 210,
-                                cornerRadius: 14, placeholderFont: MacGlassFont.bodyEmphasis)
+                                cornerRadius: 14, placeholderFont: MacGlassFont.bodyEmphasis,
+                                // The card's height (2:3) in the window's pixels.
+                                maxPixelSize: (210 * 1.5 * max(displayScale, 1)).rounded(.up))
                     .transition(.opacity)
             }
             VStack(alignment: .leading, spacing: 0) {

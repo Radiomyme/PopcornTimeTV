@@ -94,8 +94,17 @@ final class GlassImageCache: @unchecked Sendable {
     }
 
     /// The picture of `url` for `need` (see ArtworkPipeline.image).
-    func image(for url: URL, need: ArtworkNeed, alternates: [URL] = []) async -> GlassPlatformImage? {
-        await pipeline.image(for: url, need: need, alternates: alternates).map { .glassImage($0.cgImage) }
+    /// `.prefetch`: behind every picture a screen waits for (the Mac's Home
+    /// rows far below what shows); `promote` moves it ahead.
+    func image(for url: URL, need: ArtworkNeed, alternates: [URL] = [],
+               priority: ArtworkPriority = .visible) async -> GlassPlatformImage? {
+        await pipeline.image(for: url, need: need, alternates: alternates, priority: priority).map { .glassImage($0.cgImage) }
+    }
+
+    /// The load of `url` for `need` started at `.prefetch` is now waited
+    /// for by a screen (see ArtworkPipeline.promote).
+    func promote(_ url: URL, need: ArtworkNeed) {
+        pipeline.promote(url, need: need)
     }
 
     /// A small, heavily blurred and slightly darkened copy of the image at

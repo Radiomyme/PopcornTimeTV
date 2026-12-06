@@ -387,6 +387,7 @@ struct HomeScreen: View {
                                  seeAll: seeAllAction(for: shelf))
                         .equatable()
                         .onAppear { prefetchShelf(after: shelf, layout: layout) }
+                        .modifier(HomeRowNearness(viewport: layout.height) { prefetchShelf(after: shelf, layout: layout) })
                 }
                 if servicePage.showsRowOnly {
                     // A service just picked, one that listed nothing, or

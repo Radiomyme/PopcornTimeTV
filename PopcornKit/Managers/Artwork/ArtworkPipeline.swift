@@ -54,6 +54,9 @@ public final class ArtworkPipeline: @unchecked Sendable {
     public struct Configuration: Sendable {
         /// The decoded pictures kept in memory, in pixels (4 bytes each).
         public var memoryPixels: Int
+        /// How many of them full-bleed backdrops may take (nil: no bound of
+        /// their own; `ArtworkMemoryCache.isLarge`).
+        public var backdropPixels: Int?
         /// Loads at once, and how many of them prefetches may take.
         public var concurrentLoads: Int
         public var concurrentPrefetches: Int
@@ -66,11 +69,12 @@ public final class ArtworkPipeline: @unchecked Sendable {
         public var sleep: ArtworkLoader.Sleep
         public var now: @Sendable () -> Date
 
-        public init(memoryPixels: Int, concurrentLoads: Int, concurrentPrefetches: Int, hedgeDelay: TimeInterval = 2,
-                    sizesAddresses: Bool = true, fetch: @escaping ArtworkLoader.Fetch,
+        public init(memoryPixels: Int, backdropPixels: Int? = nil, concurrentLoads: Int, concurrentPrefetches: Int,
+                    hedgeDelay: TimeInterval = 2, sizesAddresses: Bool = true, fetch: @escaping ArtworkLoader.Fetch,
                     sleep: @escaping ArtworkLoader.Sleep = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) },
                     now: @escaping @Sendable () -> Date = { Date() }) {
             self.memoryPixels = memoryPixels
+            self.backdropPixels = backdropPixels
             self.concurrentLoads = concurrentLoads
             self.concurrentPrefetches = concurrentPrefetches
             self.hedgeDelay = hedgeDelay
@@ -84,23 +88,40 @@ public final class ArtworkPipeline: @unchecked Sendable {
         /// A decoded poster of a grid is 0.1 to 0.4 million pixels, a
         /// 1920 × 1080 backdrop 2 million. Apple TV HD has 2 GB and a player
         /// to feed: 16 million pixels (64 MB) there, 24 million on the other
-        /// Apple TVs; iPhone and iPad 32 million; the Mac 64 million. (The
+        /// Apple TVs; iPhone and iPad 32 million; the Mac by its memory: 48
+        /// million on 8 GB (shared with the browser, the torrent and the
+        /// remuxer; memory pressure gives it back), 64 million above. (The
         /// cache was 160 MB of full-size pictures on every platform.)
         public static func memoryPixels(physicalMemory: UInt64) -> Int {
             #if os(tvOS)
             return physicalMemory <= 2_200_000_000 ? 16_000_000 : 24_000_000
             #elseif os(macOS)
-            return 64_000_000
+            return physicalMemory <= 9_000_000_000 ? 48_000_000 : 64_000_000
             #else
             return physicalMemory <= 4_400_000_000 ? 24_000_000 : 32_000_000
+            #endif
+        }
+
+        /// The backdrops' share of `memoryPixels`. The Mac's are the size
+        /// of the window (5 to 8 million pixels full screen at 2x) and
+        /// its carousel adds one at each turn: a third of the bound — the
+        /// page shown, the next and the one before, a title page — so
+        /// that the posters keep the rest. Elsewhere backdrops are 2 to 4
+        /// million pixels: no share of their own.
+        public static func backdropPixels(memoryPixels: Int) -> Int? {
+            #if os(macOS)
+            return memoryPixels / 3
+            #else
+            return nil
             #endif
         }
     }
 
     public static let shared: ArtworkPipeline = {
         let store = ArtworkStore.standard
+        let memoryPixels = Configuration.memoryPixels(physicalMemory: ProcessInfo.processInfo.physicalMemory)
         var configuration = Configuration(
-            memoryPixels: Configuration.memoryPixels(physicalMemory: ProcessInfo.processInfo.physicalMemory),
+            memoryPixels: memoryPixels, backdropPixels: Configuration.backdropPixels(memoryPixels: memoryPixels),
             concurrentLoads: 8, concurrentPrefetches: 3,
             fetch: { _ in throw URLError(.unsupportedURL) })
         #if os(tvOS)
@@ -134,6 +155,9 @@ public final class ArtworkPipeline: @unchecked Sendable {
     /// the first address tried: tried first the next time.
     private var detours: [URL: ArtworkRoutes.Detour] = [:]
     private var counters = ArtworkStats()
+    /// Loads promoted before they were started (a view's load and its row
+    /// coming near race): started in a view's places when they come.
+    private var promotedEarly: Set<FlightKey> = []
 
     /// A load is shared by the address it downloads first, whatever side
     /// each caller decodes: two requests for one file are never in flight.
@@ -173,7 +197,7 @@ public final class ArtworkPipeline: @unchecked Sendable {
         self.configuration = configuration
         self.store = store
         self.loader = ArtworkLoader(fetch: configuration.fetch, sleep: configuration.sleep, hedgeDelay: configuration.hedgeDelay)
-        self.memory = ArtworkMemoryCache(limit: configuration.memoryPixels)
+        self.memory = ArtworkMemoryCache(limit: configuration.memoryPixels, largeLimit: configuration.backdropPixels)
         self.queue = ArtworkQueue(limit: configuration.concurrentLoads, prefetchLimit: configuration.concurrentPrefetches)
         store?.onResponse = { [weak self] response in self?.record(response) }
         #if canImport(UIKit)
@@ -183,6 +207,21 @@ public final class ArtworkPipeline: @unchecked Sendable {
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
             self?.purgeMemory()
         }
+        #elseif os(macOS)
+        // The Mac has no memory warning: the system's pressure events. A
+        // warning halves what is held (the least recently used go), a
+        // critical level empties it.
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        pressure.setEventHandler { [weak self, weak pressure] in
+            guard let self, let event = pressure?.data else { return }
+            if event.contains(.critical) {
+                self.purgeMemory()
+            } else if event.contains(.warning) {
+                self.trimMemory(toFraction: 0.5)
+            }
+        }
+        pressure.activate()
+        memoryPressure = pressure
         #endif
     }
 
@@ -190,6 +229,11 @@ public final class ArtworkPipeline: @unchecked Sendable {
     private var memoryWarning: NSObjectProtocol?
     deinit {
         if let memoryWarning { NotificationCenter.default.removeObserver(memoryWarning) }
+    }
+    #elseif os(macOS)
+    private var memoryPressure: DispatchSourceMemoryPressure?
+    deinit {
+        memoryPressure?.cancel()
     }
     #endif
 
@@ -251,13 +295,11 @@ public final class ArtworkPipeline: @unchecked Sendable {
     /// The picture when memory has it, else the load of it: the one already
     /// running for the same download, or a new one.
     private func join(_ url: URL, need: ArtworkNeed, alternates: [URL], priority: Priority) -> Joined {
-        let width = configuration.sizesAddresses ? need.networkWidth(for: url) : nil
-        let plan: [[URL]] = configuration.sizesAddresses
-            ? ArtworkURL.sources(for: url, pixelWidth: width, alternates: alternates)
-            : [[url]]
-        let key = FlightKey(url: url, first: plan.first?.first, alternates: alternates)
+        let (width, plan, key) = planned(url, need: need, alternates: alternates)
 
         lock.lock()
+        var priority = priority
+        if priority == .prefetch, !promotedEarly.isEmpty, promotedEarly.remove(key) != nil { priority = .visible }
         if let image = memory.image(for: url), need.isMet(by: image, of: url) {
             counters.memoryHits += 1
             lock.unlock()
@@ -289,6 +331,38 @@ public final class ArtworkPipeline: @unchecked Sendable {
         lock.unlock()
         admitted.forEach { $0.resume(returning: true) }
         return .flight(flight)
+    }
+
+    /// What a load of `url` for `need` downloads, in order, and the key it
+    /// is shared by.
+    private func planned(_ url: URL, need: ArtworkNeed, alternates: [URL]) -> (width: CGFloat?, plan: [[URL]], key: FlightKey) {
+        let width = configuration.sizesAddresses ? need.networkWidth(for: url) : nil
+        let plan: [[URL]] = configuration.sizesAddresses
+            ? ArtworkURL.sources(for: url, pixelWidth: width, alternates: alternates)
+            : [[url]]
+        return (width, plan, FlightKey(url: url, first: plan.first?.first, alternates: alternates))
+    }
+
+    /// A screen now waits for `url` (a row of the Mac's Home that came near
+    /// the visible part): its load queued as a prefetch goes in the places
+    /// of the loads a view waits for — and one not started yet will start
+    /// there. `need` and `alternates` as the load is asked with.
+    public func promote(_ url: URL, need: ArtworkNeed = ArtworkNeed(), alternates: [URL] = []) {
+        let key = planned(url, need: need, alternates: alternates).key
+        lock.lock()
+        var promoted: [UInt64] = []
+        if let flight = flights[key] {
+            if flight.priority == .prefetch {
+                flight.priority = .visible
+                promoted = queue.promote(flight.id)
+            }
+        } else if memory.image(for: url).map({ need.isMet(by: $0, of: url) }) != true {
+            if promotedEarly.count >= 1000 { promotedEarly.removeAll() }
+            promotedEarly.insert(key)
+        }
+        let admitted = promoted.compactMap { waiting.removeValue(forKey: $0) }
+        lock.unlock()
+        admitted.forEach { $0.resume(returning: true) }
     }
 
     /// One caller's "I have left" flag: leaving is counted once, whether
@@ -429,6 +503,21 @@ public final class ArtworkPipeline: @unchecked Sendable {
         let line = Self.logs ? "[Artwork] memory purged: \(memory.count) pictures \(memory.pixels) px" : nil
         #endif
         memory.removeAll()
+        lock.unlock()
+        #if DEBUG
+        if let line { print(line) }
+        #endif
+    }
+
+    /// Keeps `fraction` of the decoded pictures' pixels, the most recently
+    /// used (memory pressure on the Mac).
+    public func trimMemory(toFraction fraction: Double) {
+        lock.lock()
+        let before = memory.pixels
+        memory.trim(to: Int(Double(before) * min(max(fraction, 0), 1)))
+        #if DEBUG
+        let line = Self.logs ? "[Artwork] memory trimmed: \(before) -> \(memory.pixels) px" : nil
+        #endif
         lock.unlock()
         #if DEBUG
         if let line { print(line) }

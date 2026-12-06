@@ -296,6 +296,25 @@ final class ArtworkPipelineTests: CheckedTestCase {
         eq(pipeline.memoryUse.pixels, 0, "a purge empties it")
     }
 
+    func testMemoryPressureKeepsTheMostRecentHalf() async {
+        let network = ArtworkTestNetwork()
+        var urls: [URL] = []
+        for index in 0..<4 {
+            let url = URL(string: "https://example.org/pressure-\(index).png")!
+            network[url] = .data(artworkTestPicture(100, 100))
+            urls.append(url)
+        }
+        let pipeline = pipeline(network)
+        for url in urls { _ = await pipeline.image(for: url) }
+        eq(pipeline.memoryUse.pixels, 40_000, "four pictures held")
+        // The Mac's memory-pressure warning.
+        pipeline.trimMemory(toFraction: 0.5)
+        eq(pipeline.memoryUse.pixels, 20_000, "half of the pixels go")
+        check(pipeline.cached(urls[0], need: ArtworkNeed()) == nil && pipeline.cached(urls[1], need: ArtworkNeed()) == nil,
+              "the least recently used")
+        check(pipeline.cached(urls[3], need: ArtworkNeed()) != nil, "the last one shown stays")
+    }
+
     // MARK: Needs
 
     func testWhatANeedAccepts() {
@@ -328,6 +347,21 @@ final class ArtworkPipelineTests: CheckedTestCase {
               "one the decoder cut below the view's size does not")
     }
 
+    func testTheSizeStepsOfAViewThatGrows() {
+        // A Home poster on a Retina Mac: 246 points tall, 492 pixels.
+        let poster = ArtworkNeed.step(ofSide: 492)
+        eq(ArtworkNeed.step(ofSide: 492 * 1.1), poster, "a window 10 % wider: the same step, nothing loaded")
+        check(ArtworkNeed.step(ofSide: 492 * 1.4) > poster, "40 % wider: the next step, the poster is loaded sharper")
+        eq(ArtworkNeed.step(ofSide: 984), poster + 4, "twice the side (a 1x screen to a Retina one): four steps of 18 %")
+        check(ArtworkNeed.step(ofSide: 2560) < ArtworkNeed.step(ofSide: 3456), "a carousel made full screen")
+        eq(ArtworkNeed.step(ofSide: 0), 0, "no size: the first step")
+        for side in stride(from: CGFloat(100), through: 4000, by: 37) {
+            let step = ArtworkNeed.step(ofSide: side)
+            check(ArtworkNeed.step(ofSide: side / ArtworkURL.coverage * 1.001) > step,
+                  "\(side): a side grown by more than the tolerance is always another step")
+        }
+    }
+
     // MARK: The memory cache
 
     func testTheMemoryCacheKeepsTheLargestPictureOfAnAddress() {
@@ -351,6 +385,30 @@ final class ArtworkPipelineTests: CheckedTestCase {
         check(cache.image(for: small) != nil, "and stays: it is on screen")
         cache.trim(to: 0)
         eq(cache.pixels, 0, "trimmed to nothing")
+    }
+
+    func testBackdropsHaveTheirOwnShareOfTheMemoryCache() {
+        func image(_ width: Int, _ height: Int) -> ArtworkImage {
+            let source = CGImageSourceCreateWithData(artworkTestPicture(width, height) as CFData, nil)!
+            return ArtworkImage(cgImage: CGImageSourceCreateImageAtIndex(source, 0, nil)!, source: medium)
+        }
+        func url(_ name: String) -> URL { URL(string: "https://artwork.test/\(name).png")! }
+        // Room for 3 backdrops of 2000 × 1000 among 10 million pixels.
+        var cache = ArtworkMemoryCache(limit: 10_000_000, largeLimit: 6_000_000)
+        cache.insert(image(200, 300), for: url("poster"))
+        for page in 1...5 { cache.insert(image(2000, 1000), for: url("hero\(page)")) }
+        eq(cache.largePixels, 6_000_000, "the backdrops stay in their share")
+        check(cache.image(for: url("hero5")) != nil && cache.image(for: url("hero3")) != nil, "the last ones are kept")
+        check(cache.image(for: url("hero2")) == nil, "the older ones go")
+        check(cache.image(for: url("poster")) != nil, "the poster stays: the carousel never pushes it out")
+        cache.insert(image(4000, 2000), for: url("hero3"))
+        eq(cache.largePixels, 8_000_000, "a larger picture of an address counts once, and stays alone over the share")
+        eq(cache.count, 2, "the poster and that backdrop")
+        _ = cache.image(for: url("poster"))
+        cache.trim(to: 60_000)
+        eq(cache.largePixels, 0, "trimming gives the backdrops' pixels back too")
+        eq(cache.pixels, 60_000, "the poster, used last, is kept")
+        check(!ArtworkMemoryCache.isLarge(image(1999, 1124)), "a 1999 px picture is not a backdrop of the share")
     }
 
     // MARK: The queue
@@ -408,6 +466,56 @@ final class ArtworkPipelineTests: CheckedTestCase {
         eq(prefetcher.pending, 0, "a picture already in memory is not prefetched again")
         prefetcher.prefetch(urls: [large], width: 0)
         eq(prefetcher.pending, 0, "no width, no prefetch")
+    }
+
+    func testAnExactPrefetchIsDecodedAtTheViewsSizeOnly() async {
+        // A carousel backdrop on a Retina Mac: drawn 2560 px wide, and the
+        // source's file is 3840 px (metahub's `background/large`).
+        let backdrop = URL(string: "https://images.metahub.space/background/large/tt7526136/img")!
+        let network = ArtworkTestNetwork()
+        network[backdrop] = .data(artworkTestPicture(3840, 2160))
+        let pipeline = pipeline(network, memoryPixels: 40_000_000)
+        let prefetcher = ArtworkPrefetcher(pipeline: pipeline)
+        let view = ArtworkNeed(longestSide: 2560)   // what HomeArtwork asks
+        prefetcher.prefetch(urls: [backdrop], need: view)
+        for _ in 0..<400 where prefetcher.pending > 0 { try? await Task.sleep(nanoseconds: 5_000_000) }
+        eq(network.requests, [backdrop], "the file the view would ask for")
+        eq(pipeline.memoryUse.pixels, 2560 * 1440, "decoded at the drawn size: 3.7 million pixels, not the file's 8.3")
+        check(pipeline.cached(backdrop, need: view)?.isEnough == true, "enough for the view, found at once")
+        _ = await pipeline.image(for: backdrop, need: view)
+        eq(pipeline.stats.decoded, 1, "and not decoded again")
+        prefetcher.prefetch(urls: [backdrop], need: ArtworkNeed())
+        eq(prefetcher.pending, 0, "no size, no prefetch")
+    }
+
+    func testAPromotedPrefetchGoesAheadOfTheOthers() async {
+        let network = ArtworkTestNetwork()
+        let blocker = URL(string: "https://example.org/row-far.png")!
+        let near = URL(string: "https://example.org/row-near.png")!
+        network[blocker] = .late(artworkTestPicture(10, 10), 5)
+        network[near] = .data(artworkTestPicture(10, 10))
+        // One prefetch at a time: the row that comes near waits behind a far one.
+        let pipeline = pipeline(network, loads: 2, prefetches: 1)
+        let need = ArtworkNeed(longestSide: 15)
+        let far = Task { await pipeline.image(for: blocker, need: need, priority: .prefetch) }
+        for _ in 0..<400 where network.requests.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        let started = Date()
+        let waiting = Task { await pipeline.image(for: near, need: need, priority: .prefetch) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        eq(network.requests, [blocker], "queued behind the far row")
+        pipeline.promote(near, need: need)
+        let image = await waiting.value
+        check(image != nil, "the near row gets its picture")
+        check(Date().timeIntervalSince(started) < 3, "without waiting for the far one", "\(Date().timeIntervalSince(started)) s")
+        eq(network.requests.filter { $0 == near }.count, 1, "through its own load: one request")
+        // A row that comes near before its load has started: the load starts in a view's places.
+        let late = URL(string: "https://example.org/row-late.png")!
+        network[late] = .data(artworkTestPicture(10, 10))
+        pipeline.promote(late, need: need)
+        let lateStarted = Date()
+        let lateImage = await pipeline.image(for: late, need: need, priority: .prefetch)
+        check(lateImage != nil && Date().timeIntervalSince(lateStarted) < 3, "promoted before it started")
+        far.cancel()
     }
 
     func testCancelledPrefetchesStop() async {
@@ -508,7 +616,9 @@ final class ArtworkPipelineTests: CheckedTestCase {
         eq(policy.diskBytes, 500 << 20, "500 MB on disk on the Mac")
         eq(policy.memoryBytes, 8 << 20, "8 MB of files in memory")
         eq(policy.timeout, 15, "15 s without a byte")
-        check(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 16 << 30) == 64_000_000, "64 million decoded pixels on the Mac")
+        eq(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 8 << 30), 48_000_000, "48 million decoded pixels on an 8 GB Mac")
+        eq(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 16 << 30), 64_000_000, "64 million above")
+        eq(ArtworkPipeline.Configuration.backdropPixels(memoryPixels: 48_000_000), 16_000_000, "a third of it for the backdrops")
         // The Mac app is not sandboxed: ~/Library/Caches is every app's.
         let caches = URL(fileURLWithPath: "/Users/someone/Library/Caches", isDirectory: true)
         eq(ArtworkStore.directory(in: caches, bundleIdentifier: "com.popcorntime.mac").path,
