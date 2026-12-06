@@ -365,8 +365,6 @@ struct MacShelfGridView: View {
     }
 }
 
-/// The catalogue pages after a shelf's own cards.
-@MainActor
 /// Whether the Home's page is scrolled past its carousel (`MacHomeView`).
 final class MacHomeBarShadeState: ObservableObject {
     @Published var pastHero = false
@@ -394,6 +392,8 @@ private struct MacHomeBarShade: View {
     }
 }
 
+/// The catalogue pages after a shelf's own cards.
+@MainActor
 final class MacShelfMore: ObservableObject {
     @Published private(set) var movies: [Movie] = []
     @Published private(set) var shows: [Show] = []

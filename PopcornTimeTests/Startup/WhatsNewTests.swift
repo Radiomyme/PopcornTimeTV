@@ -209,8 +209,8 @@ final class WhatsNewTests: CheckedTestCase {
     // MARK: The notes
 
     func testTheLatestNotesAre563AndTheEarlierOnesAreKept() {
-        eq(WhatsNewRelease.latest.version, "5.6.3", "latest")
-        eq(WhatsNewRelease.latest.shortVersion, "5.6.3", "the title's number")
+        eq(WhatsNewRelease.latest.version, "5.6.4", "latest")
+        eq(WhatsNewRelease.latest.shortVersion, "5.6.4", "the title's number")
         eq(WhatsNewRelease.v5_6_2.version, "5.6.2", "5.6.2 kept")
         eq(WhatsNewRelease.v5_6_1.version, "5.6.1", "5.6.1 kept")
         eq(WhatsNewRelease.v5_6_0.version, "5.6.0", "5.6.0 kept")
@@ -250,14 +250,14 @@ final class WhatsNewTests: CheckedTestCase {
         }
     }
 
-    /// 5.6.3 is for the Mac only: the Apple TV, the iPhone and the iPad keep 5.6.2's notes
+    /// 5.6.3 and 5.6.4 are for the Mac only: the Apple TV, the iPhone and the iPad keep 5.6.2's notes
     /// (already seen after 5.6.2: nothing shows) instead of an empty screen.
     func testAReleaseForOnePlatformLeavesTheOthersOnTheirNewestNotes() {
-        eq(WhatsNewRelease.newest(for: .macOS).version, "5.6.3", "the Mac")
+        eq(WhatsNewRelease.newest(for: .macOS).version, "5.6.4", "the Mac")
         eq(WhatsNewRelease.newest(for: .tvOS).version, "5.6.2", "the Apple TV")
         eq(WhatsNewRelease.newest(for: .iOS).version, "5.6.2", "the iPhone and the iPad")
-        eq(decide(app: "5.6.3", notes: WhatsNewRelease.newest(for: .tvOS).version, seen: "5.6.2"), .skip,
-           "5.6.2 seen, app updated to 5.6.3: nothing on the Apple TV")
+        eq(decide(app: "5.6.4", notes: WhatsNewRelease.newest(for: .tvOS).version, seen: "5.6.2"), .skip,
+           "5.6.2 seen, app updated to 5.6.4: nothing on the Apple TV")
         eq(WhatsNewRelease.all.map(\.version), WhatsNewRelease.all.map(\.version).sorted { $0.compare($1, options: .numeric) == .orderedDescending },
            "all: newest first")
     }

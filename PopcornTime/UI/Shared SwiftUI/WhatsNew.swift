@@ -59,14 +59,14 @@ struct WhatsNewRelease {
 
     /// The latest release's notes: the version the app is numbered with
     /// (keep CHANGELOG.md's section of that version in step).
-    static let latest = v5_6_3
+    static let latest = v5_6_4
 
     /// Every release's notes, newest first.
-    static let all = [v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
+    static let all = [v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
 
     /// The notes shown at launch and from Settings: the newest release
     /// with something for this platform. A release made for one platform
-    /// only (5.6.3, the Mac) then shows nothing new elsewhere, instead of
+    /// only (5.6.3 and 5.6.4, the Mac) then shows nothing new elsewhere, instead of
     /// an empty screen.
     static var current: WhatsNewRelease { newest(for: .current) }
 
@@ -74,6 +74,22 @@ struct WhatsNewRelease {
     static func newest(for platform: WhatsNewPlatform) -> WhatsNewRelease {
         all.first { !$0.items(for: platform).isEmpty } ?? latest
     }
+
+    /// What is new since 5.6.3 (CHANGELOG.md's "5.6.4"): the Mac only.
+    static let v5_6_4 = WhatsNewRelease(version: "5.6.4", items: [
+        WhatsNewItem(id: "mac-far-seek", symbol: "forward",
+                     titleFR: "Avance rapide plus sûre",
+                     bodyFR: "Un saut lointain affiche l'écran d'attente, même en plein écran, puis reprend l'image directement.",
+                     titleEN: "Smoother far seeks",
+                     bodyEN: "A far jump shows the waiting screen, in full screen too, then picks the picture right up.",
+                     platforms: [.macOS]),
+        WhatsNewItem(id: "mac-trackpad", symbol: "hand.draw",
+                     titleFR: "Défilement au trackpad",
+                     bodyFR: "Un grand geste fait glisser l'Accueil d'un trait, sans à-coup.",
+                     titleEN: "Trackpad scrolling",
+                     bodyEN: "A big swipe glides down the Home in one go, without a hitch.",
+                     platforms: [.macOS]),
+    ])
 
     /// What is new since 5.6.2 (CHANGELOG.md's "5.6.3"): the Mac only.
     static let v5_6_3 = WhatsNewRelease(version: "5.6.3", items: [

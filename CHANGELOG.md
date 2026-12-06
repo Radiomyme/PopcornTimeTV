@@ -5,6 +5,25 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.6.4
+
+The Mac only: its short form is shown once after the update on the Mac
+(`WhatsNewRelease.v5_6_4`); the Apple TV, the iPhone and the iPad keep 5.6.2's notes. Checked
+with the unit tests, the builds of the three platforms, a far-seek rig and a trackpad bench;
+not yet seen on a real device.
+
+**Playback (Mac)**
+- A far seek in a remuxed stream shows the waiting card in full screen too: the card and the
+  subtitles now sit on the video itself (AVKit moves the video into its own window in full
+  screen, leaving the sheet's overlays behind).
+- When the stream catches up, the Mac keeps the picture already playing at the target instead
+  of loading the title again, which could stall and hand over to VLC for no reason. Kept only
+  after two healthy looks: playing, with a live picture, near the target and its clock moving.
+
+**Scrolling (Mac)**
+- A big trackpad swipe glides down the Home in one go at 120 Hz: crossing the carousel's end
+  no longer redraws the whole page (a 35 ms stall in every swipe); only the bar's shade changes.
+
 ## 5.6.3
 
 The Mac only: its short form is shown once after the update on the Mac
