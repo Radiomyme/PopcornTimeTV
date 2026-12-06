@@ -45,9 +45,9 @@ enum DolbyVisionPlaybackMode: String, CaseIterable, Identifiable {
     /// static mastering metadata kept.
     case hdr10
     /// The base layer with its HDR10+ metadata when the file has some. On
-    /// tvOS a file without it gets HDR10+ generated from the RPUs' L1 / L6
-    /// levels (`MKVToHLSRemuxSession.Options.hdr10PlusFromDolbyVision`);
-    /// elsewhere, and when the RPUs can't be read, HDR10.
+    /// tvOS and the Mac a file without it gets HDR10+ generated from the
+    /// RPUs' L1 / L6 levels (`MKVToHLSRemuxSession.Options.hdr10PlusFromDolbyVision`);
+    /// on iOS, and when the RPUs can't be read, HDR10.
     case hdr10Plus
 
     var id: String { rawValue }
@@ -73,6 +73,26 @@ enum DolbyVisionPlaybackMode: String, CaseIterable, Identifiable {
         return displaySupportsDolbyVision ? .dolbyVision : .hdr10Plus
     }
 
+    /// Whether `automatic` keeps Dolby Vision (`resolved`'s argument). An
+    /// Apple TV hands the picture to the TV, an iPhone or iPad to its
+    /// screen or what it mirrors to: Dolby Vision only when that display
+    /// takes it. The Mac renders and tone-maps the picture itself, on any
+    /// display: its Dolby Vision decoder is enough, and a window moved to
+    /// an HDR or XDR display later keeps it.
+    static func automaticKeepsDolbyVision(displayTakesDolbyVision: Bool, decodesDolbyVision: Bool,
+                                          rendersOnDevice: Bool) -> Bool {
+        rendersOnDevice ? decodesDolbyVision : displayTakesDolbyVision
+    }
+
+    /// This platform renders the picture itself (the Mac).
+    static var rendersOnDevice: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return false
+        #endif
+    }
+
     /// Format names, the same in every language; « Automatique » translated.
     var title: String {
         switch self {
@@ -85,8 +105,14 @@ enum DolbyVisionPlaybackMode: String, CaseIterable, Identifiable {
 
     /// « Your TV: Dolby Vision, HDR10, HLG. » — the HDR formats the display
     /// path takes, as detected now (`PlaybackCapabilities.displayHDRFormats`).
+    /// The Apple TV's is the TV; the iPhone's, iPad's and Mac's a display.
     static func detectedFormatsLine(_ formats: [String]) -> String {
-        let format = Bundle.main.localizedString(forKey: "Your TV: %@.", value: "Your TV: %@.", table: nil)
+        #if os(tvOS)
+        let key = "Your TV: %@."
+        #else
+        let key = "Your display: %@."
+        #endif
+        let format = Bundle.main.localizedString(forKey: key, value: key, table: nil)
         return String(format: format, formats.isEmpty ? "SDR" : formats.joined(separator: ", "))
     }
 

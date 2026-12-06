@@ -179,6 +179,18 @@ final class DolbyVisionPlaybackModeTests: CheckedTestCase {
         eq(DolbyVisionPlaybackMode.automatic.resolved(displaySupportsDolbyVision: true), .dolbyVision, "a Dolby Vision TV")
         eq(DolbyVisionPlaybackMode.automatic.resolved(displaySupportsDolbyVision: false), .hdr10Plus, "another HDR TV")
         eq(DolbyVisionPlaybackMode.hdr10.resolved(displaySupportsDolbyVision: true), .hdr10, "a choice stays")
+        // « Automatic » keeps Dolby Vision: the display decides on the Apple
+        // TV and the iPhone, the decoder on the Mac (it tone-maps itself).
+        eq(DolbyVisionPlaybackMode.automaticKeepsDolbyVision(displayTakesDolbyVision: false, decodesDolbyVision: true,
+                                                             rendersOnDevice: true), true,
+           "an Apple silicon Mac on an SDR display keeps Dolby Vision")
+        eq(DolbyVisionPlaybackMode.automaticKeepsDolbyVision(displayTakesDolbyVision: false, decodesDolbyVision: false,
+                                                             rendersOnDevice: true), false, "an Intel Mac: HDR10+")
+        eq(DolbyVisionPlaybackMode.automaticKeepsDolbyVision(displayTakesDolbyVision: false, decodesDolbyVision: true,
+                                                             rendersOnDevice: false), false, "an Apple TV on a TV without Dolby Vision")
+        eq(DolbyVisionPlaybackMode.automaticKeepsDolbyVision(displayTakesDolbyVision: true, decodesDolbyVision: true,
+                                                             rendersOnDevice: false), true, "an Apple TV on a Dolby Vision TV")
+        eq(DolbyVisionPlaybackMode.rendersOnDevice, true, "the tests run on the Mac")
         defaults.removePersistentDomain(forName: "DolbyVisionPlaybackModeTests")
     }
 
