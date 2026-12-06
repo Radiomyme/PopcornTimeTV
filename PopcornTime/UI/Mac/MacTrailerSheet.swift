@@ -276,13 +276,22 @@ private struct MacTrailerWebView: NSViewRepresentable {
                 NSWorkspace.shared.open(url)
                 return decisionHandler(.cancel)
             }
+            // A link to another scheme (an app's) goes nowhere.
+            if isPage, action.navigationType == .linkActivated,
+               !["http", "https"].contains(action.request.url?.scheme?.lowercased() ?? "") {
+                return decisionHandler(.cancel)
+            }
             decisionHandler(.allow)
         }
 
         /// A link for a new window (YouTube's logo, its title): the browser.
+        /// Web links only: the embed is third-party content, and another
+        /// scheme would open an app (this one included) without a browser.
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let url = action.request.url { NSWorkspace.shared.open(url) }
+            if let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+                NSWorkspace.shared.open(url)
+            }
             return nil
         }
 

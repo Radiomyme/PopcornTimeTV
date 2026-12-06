@@ -416,9 +416,11 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
             if isShown {
             ToolbarItemGroup {
                 // Only with services to offer (a TMDB key, services chosen).
+                // "Service: All" / "Genre: All", as on the Apple TV: two bare
+                // "All" menus side by side could not be told apart.
                 if model.streaming != nil, !services.isEmpty {
                     MacToolbarChoice(label: "Settings.StreamingServices",
-                                     current: model.service?.name ?? "All".localized,
+                                     current: String(format: "Service: %@".localized, model.service?.name ?? "All".localized),
                                      options: [(nil, "All".localized)] + services.map { ($0.id, $0.name) },
                                      selection: model.service?.id) { id in
                         model.setService(services.first { $0.id == id })
@@ -427,7 +429,7 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
                 MacToolbarChoice(label: "Filter", current: model.filterTitle(model.filter),
                                  options: model.offeredFilters.map { ($0, model.filterTitle($0)) },
                                  selection: model.filter) { model.setFilter($0) }
-                MacToolbarChoice(label: "Genre", current: model.genre.string,
+                MacToolbarChoice(label: "Genre", current: String(format: "Genre: %@".localized, model.genre.string),
                                  options: model.offeredGenres.map { ($0, $0.string) },
                                  selection: model.genre) { model.setGenre($0) }
                 if pager.isRefreshing {
