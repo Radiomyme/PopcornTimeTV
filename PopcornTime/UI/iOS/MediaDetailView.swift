@@ -959,6 +959,14 @@ struct MediaDetailView: View {
     @State private var cellularRequest: PlayRequest?
     /// The English synopsis opened in full ("Plus").
     @State private var showsWholeSynopsis = false
+    /// The page's theme song (Settings › Theme Songs): this page's own, so a
+    /// page leaving never stops the theme of the page arriving.
+    @State private var themeOwner = ThemeSongOwner()
+    /// The page is on screen (not covered by a pushed one, not popped).
+    @State private var isShown = false
+    /// Opened to play (`request.autoPlay`): no theme first, as on the Mac.
+    @State private var themeSkipped = false
+    @Environment(\.scenePhase) private var scenePhase
     /// The synopsis's height on three lines, and whole: "Plus" shows when
     /// the three lines cut it, whatever its length in characters.
     @State private var synopsisShownHeight: CGFloat = 0
@@ -1043,10 +1051,14 @@ struct MediaDetailView: View {
         .onAppear {
             viewModel.refreshWatchState(of: media)
             if let stackTab { router?.pageAppeared(pageToken, media: media, in: stackTab) { reopen($0) } }
+            isShown = true
+            playTheme()
         }
         // A press that waits for the sources starts nothing on a page that
         // was left.
         .onDisappear {
+            isShown = false
+            stopTheme()
             viewModel.cancelPendingPlay()
             if let stackTab { router?.pageDisappeared(pageToken, in: stackTab) }
             // A page that leaves with no player up holds no link back.
@@ -1054,7 +1066,12 @@ struct MediaDetailView: View {
         }
         // A link that arrives while this page prepares a stream or shows
         // the player waits until both are over (`AppRouter.playerChanged`).
-        .onChange(of: isPlayerUp) { _, up in router?.playerChanged(pageToken, isUp: up) }
+        .onChange(of: isPlayerUp) { _, up in
+            router?.playerChanged(pageToken, isUp: up)
+            if up { stopTheme() } else { playTheme() }
+        }
+        .modifier(ThemeSongTriggers(showTVDBId: viewModel.enrichedShow?.tvdbId, trailerUp: safariURL != nil,
+                                    scenePhase: scenePhase, play: playTheme, stop: stopTheme))
         .onChange(of: pendingPlayback != nil) { _, shown in if shown { isCoverUp = true } }
         // The episode list opens on the next episode's season, once.
         .onChange(of: viewModel.enrichedShow?.id) { _, _ in
@@ -1217,6 +1234,34 @@ struct MediaDetailView: View {
 
     /// A stream is being prepared, or the player is on screen.
     private var isPlayerUp: Bool { startingStream || pendingPlayback != nil || isCoverUp }
+
+    // MARK: Theme song
+
+    /// The title's theme (Settings › Theme Songs), as on the Apple TV and the
+    /// Mac: a movie's searched by its title, a show's by its TVDB id. Only on
+    /// the page on screen, the app in front, with no player (Picture in
+    /// Picture included, any page's) or trailer up.
+    private func playTheme() {
+        guard ThemeSongManager.isEnabled, isShown, scenePhase == .active, !isPlayerUp, safariURL == nil,
+              router?.isPlayerUp != true, !ThemeSongManager.shared.hasTheme(of: themeOwner) else { return }
+        if request.autoPlay, !themeSkipped {
+            themeSkipped = true
+            return
+        }
+        if media is Movie {
+            let title = viewModel.enrichedMovie?.title ?? media.title
+            guard !title.isEmpty else { return }
+            ThemeSongManager.shared.playMovieTheme(title, owner: themeOwner)
+        } else if let show = viewModel.enrichedShow ?? media as? Show {
+            guard let tvdbId = Int(show.tvdbId), tvdbId > 0 else { return }
+            ThemeSongManager.shared.playShowTheme(tvdbId, owner: themeOwner)
+        }
+    }
+
+    /// Fades this page's theme out (and only this page's).
+    private func stopTheme() {
+        ThemeSongManager.shared.stopTheme(owner: themeOwner)
+    }
 
     /// What `runRequest` waits for: the show and its guide (a season, an episode), then
     /// the sources Play picks from — for a show, the list completed by every
@@ -2485,3 +2530,24 @@ enum UpNextIOSDebug {
     }
 }
 #endif
+
+/// Who asks for a page's theme song (`ThemeSongManager`'s owner: an object).
+private final class ThemeSongOwner {}
+
+/// When a page's theme song comes and goes besides the page and its player:
+/// it waits for the show's TVDB id, and goes with the trailer and while the
+/// app is not in front.
+private struct ThemeSongTriggers: ViewModifier {
+    let showTVDBId: String?
+    let trailerUp: Bool
+    let scenePhase: ScenePhase
+    let play: () -> Void
+    let stop: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: showTVDBId) { _, _ in play() }
+            .onChange(of: trailerUp) { _, up in if up { stop() } else { play() } }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { play() } else { stop() } }
+    }
+}

@@ -106,7 +106,12 @@ public class ThemeSongManager: NSObject, AVAudioPlayerDelegate {
                 guard turn == self.turn else { return }
                 do {
                     // AVAudioSession doesn't exist on macOS — playback just works.
-                    #if !os(macOS)
+                    // iPhone / iPad: mixed with the user's music, and silent
+                    // with the Ring / Silent switch (the players set
+                    // `.playback` again before a film).
+                    #if os(iOS)
+                    try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+                    #elseif !os(macOS)
                     try AVAudioSession.sharedInstance().setCategory(.playback)
                     #endif
 

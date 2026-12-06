@@ -94,6 +94,10 @@ final class AppRouter {
     /// The depth of the stack where pushed Downloads is on top, by tab.
     @ObservationIgnored private var downloadsOnTop: [AppTab: Int] = [:]
 
+    /// A page's stream is being prepared or its player is up (Picture in
+    /// Picture included).
+    var isPlayerUp: Bool { linkHold.isBusy }
+
     /// A page's stream is being prepared or its player is up (`isUp`), or
     /// that is over: a link held meanwhile is shown then, without playing.
     func playerChanged(_ token: UUID, isUp: Bool) {

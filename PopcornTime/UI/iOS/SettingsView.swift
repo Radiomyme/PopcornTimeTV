@@ -26,6 +26,8 @@ struct SettingsView: View {
     @AppStorage(UpNextPreferences.cardLeadKey) private var storedCardLead = Int(UpNextCountdown.defaultCardLead)
     /// « Animation d'ouverture » (`LaunchIntroPolicy`, on by default).
     @AppStorage(LaunchIntroPolicy.enabledKey) private var launchIntro = true
+    /// « Theme Songs » (`ThemeSongManager.isEnabled`, shared with the Apple TV and the Mac).
+    @State private var themeSongs = ThemeSongManager.isEnabled
     // Localized language NAME ("Français"), same convention as tvOS Settings.
     @AppStorage(PlaybackLanguagePreferences.audioLanguageDefaultsKey)    private var preferredAudioLanguage: String?
     @AppStorage(PlaybackLanguagePreferences.subtitleLanguageDefaultsKey) private var preferredSubtitleLanguage: String?
@@ -152,6 +154,21 @@ struct SettingsView: View {
             homeSections
 
             StreamingSettingsSection(store: streaming)
+
+            // The theme of the title on its page (`ThemeSongManager`, as on
+            // the Apple TV and the Mac).
+            Section {
+                Toggle(isOn: Binding(get: { themeSongs }, set: { on in
+                    themeSongs = on
+                    ThemeSongManager.isEnabled = on
+                    // Off: the theme playing now goes too.
+                    if !on { ThemeSongManager.shared.stopTheme() }
+                })) {
+                    Text("Theme Songs")
+                    Text("Plays the soundtrack of the movie or the theme of the show on its page.")
+                }
+                .accessibilityIdentifier("Settings.ThemeSongs")
+            }
 
             // The opening titles at a cold launch (`LaunchIntroOverlay`).
             Section {
