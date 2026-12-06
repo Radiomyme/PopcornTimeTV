@@ -32,11 +32,6 @@ final class GlassDownloadsHostingController: UIHostingController<GlassDownloadsV
     }
 }
 
-/// What a row's menu can do.
-enum DownloadsAction: String {
-    case play, pause, resume, retry, delete, showDownloads
-}
-
 struct GlassDownloadsView: View {
     @ObservedObject var store: DownloadsStore
 
@@ -493,14 +488,7 @@ struct DownloadsActionSheet: View {
     private let text = DownloadsText()
 
     static func actions(for entry: DownloadsEntry) -> [DownloadsAction] {
-        switch entry.phase {
-        case .finished: return [.play, .delete]
-        case .downloading: return [.pause, .delete]
-        // Still looking for its sources: nothing to pause yet.
-        case .waiting: return [.delete]
-        case .paused: return [.resume, .delete]
-        case .failed: return [.retry, .delete]
-        }
+        DownloadsCatalog.actions(for: entry)
     }
 
     static func title(of action: DownloadsAction) -> String {

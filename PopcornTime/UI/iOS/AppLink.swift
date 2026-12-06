@@ -11,12 +11,15 @@ import PopcornKit
 ///
 /// Settings is not one of them: on an iPhone the bar holds five entries, and
 /// they are Home, Movies, Shows, Watchlist and Search. Settings opens from
-/// the gear of every root screen (`RootToolbar`).
+/// the gear of every root screen (`RootToolbar`). Downloads is a tab only on
+/// an iPad in a wide window; elsewhere it opens beside that gear and is
+/// pushed on the tab in front (`AppRouter.showDownloads`).
 enum AppTab: String, Hashable, CaseIterable {
     case home
     case movies
     case shows
     case watchlist
+    case downloads
     case search
 }
 
@@ -75,7 +78,6 @@ enum AppLinkAction: Equatable {
     /// Push a title's page on the tab in front.
     case page(kind: Kind, id: String, title: String?, request: MediaPageRequest)
 
-    /// Nil for a link the iOS app has no screen for (Downloads).
     init?(_ link: DeepLink) {
         switch link {
         case let .movie(id, title, play):
@@ -94,7 +96,7 @@ enum AppLinkAction: Equatable {
             case .watchlist: self = .tab(.watchlist)
             case .search: self = .search("")
             case .settings: self = .settings
-            case .downloads: return nil
+            case .downloads: self = .tab(.downloads)
             }
         }
     }

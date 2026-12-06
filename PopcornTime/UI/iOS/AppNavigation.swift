@@ -65,6 +65,9 @@ final class AppRouter {
     var selection: AppTab = AppRouter.initialTab
     /// The Settings sheet (the gear of the root screens).
     var showsSettings = false
+    /// The tab bar has a Downloads tab (an iPad in a wide window); else
+    /// Downloads is pushed on the tab in front (`RootTabView`, `RootToolbar`).
+    var hasDownloadsTab = true
     /// A text a link asked to search: the Search screen types it in its
     /// field and forgets it (`SearchView`).
     var searchRequest: String?
@@ -88,6 +91,8 @@ final class AppRouter {
     @ObservationIgnored private var pagesOnTop: [AppTab: PageOnTop] = [:]
     /// Links held while a stream or the player is up (`AppLinkHold`).
     @ObservationIgnored private var linkHold = AppLinkHold()
+    /// The depth of the stack where pushed Downloads is on top, by tab.
+    @ObservationIgnored private var downloadsOnTop: [AppTab: Int] = [:]
 
     /// A page's stream is being prepared or its player is up (`isUp`), or
     /// that is over: a link held meanwhile is shown then, without playing.
@@ -152,6 +157,8 @@ final class AppRouter {
 
     private func show(_ action: AppLinkAction) {
         switch action {
+        case .tab(.downloads):
+            showDownloads()
         case .tab(let tab):
             showsSettings = false
             selection = tab
@@ -192,6 +199,31 @@ final class AppRouter {
             // looking at, and Back returns there.
             open(route, in: selection)
         }
+    }
+
+    /// Downloads: its tab, or — no such tab in the bar (an iPhone) — the
+    /// page pushed on the tab in front, unless it is already on top there.
+    func showDownloads() {
+        showsSettings = false
+        guard !hasDownloadsTab else {
+            selection = .downloads
+            return
+        }
+        let tab = selection == .downloads ? Self.initialTab : selection
+        selection = tab
+        if let depth = downloadsOnTop[tab], depth == (paths[tab]?.count ?? 0) { return }
+        var path = paths[tab] ?? NavigationPath()
+        path.append(DownloadsRoute())
+        paths[tab] = path
+    }
+
+    /// Pushed Downloads appeared on top of `tab`'s stack (`DownloadsTabView`).
+    func downloadsAppeared(in tab: AppTab) {
+        downloadsOnTop[tab] = paths[tab]?.count ?? 0
+    }
+
+    func downloadsDisappeared(in tab: AppTab) {
+        downloadsOnTop[tab] = nil
     }
 
     /// Shows `tab` and pushes a catalogue grid on it.
@@ -241,6 +273,9 @@ struct MediaStack<Root: View>: View {
                     case .person(let name, let imdbId, let tmdbId):
                         PersonGridView(person: Actor(name: name, imdbId: imdbId, tmdbId: tmdbId))
                     }
+                }
+                .navigationDestination(for: DownloadsRoute.self) { _ in
+                    DownloadsTabView(isRoot: false)
                 }
         }
         // On the stack, not on its root: pushed pages (the related titles of
@@ -296,10 +331,21 @@ extension View {
 // MARK: - Root toolbar
 
 /// The gear of the root screens: opens Settings (a sheet of `RootTabView`).
+/// Where the tab bar has no Downloads tab (an iPhone), Downloads beside it.
 struct RootToolbar: ToolbarContent {
     @Environment(AppRouter.self) private var router
 
     var body: some ToolbarContent {
+        if !router.hasDownloadsTab {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    router.showDownloads()
+                } label: {
+                    DownloadsToolbarIcon()
+                }
+                .accessibilityIdentifier("Root.Downloads")
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 router.showsSettings = true

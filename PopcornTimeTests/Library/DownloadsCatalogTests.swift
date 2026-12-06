@@ -2,9 +2,10 @@
 //  DownloadsCatalogTests.swift
 //  PopcornTimeTests
 //
-//  The Apple TV's Downloads page (DownloadsCatalog): each row's status line with only what is
-//  known, the percentage rounded down, the time left, the order of the rows, when a progress
-//  is saved, which folders of the download directory nothing owns. No PopcornTorrent, no disk.
+//  The Downloads pages of the Apple TV, the Mac and the iPhone (DownloadsCatalog): each row's
+//  status line with only what is known, the percentage rounded down, the time left, the order of
+//  the rows, when a progress is saved, which folders of the download directory nothing owns, each
+//  device's own wording, the badge, the actions, the Mac's folder. No PopcornTorrent, no disk.
 //
 
 import XCTest
@@ -30,9 +31,20 @@ final class DownloadsCatalogTests: CheckedTestCase {
         "Downloads.Failure.NoEpisode": "this episode is not in the release",
         "Downloads.Failure.Other": "the download stopped",
         "Downloads.NoSpace.Message": "This download needs %1$@, and %2$@ is free on this Apple TV.",
+        "Downloads.Delete.Finished": "This frees %@ on this Apple TV.",
+        "Downloads.Delete.Finished.Mac": "This frees %@ on this Mac.",
+        "Downloads.Delete.Active": "The download stops.",
+        "Downloads.Storage.Free.Mac": "%@ free on this Mac",
+        "Play": "Play", "Pause": "Pause", "Resume": "Resume", "Try Again": "Try Again", "Delete": "Delete",
+        "Downloads.Action.Show": "Show in Downloads",
     ]
 
-    private let text = DownloadsText(locale: Locale(identifier: "en_US"), localize: { DownloadsCatalogTests.english[$0] ?? $0 })
+    /// The Apple TV's wording (the tests run on a Mac, whose own is `.Mac`).
+    private let text: DownloadsText = {
+        var text = DownloadsText(locale: Locale(identifier: "en_US"), localize: { DownloadsCatalogTests.english[$0] ?? $0 })
+        text.deviceSuffix = nil
+        return text
+    }()
 
     private func movie(_ id: String = "tt1", _ title: String = "Halloween", phase: DownloadsEntry.Phase,
                        progress: Double = 0, speed: Int64 = 0, total: Int64? = nil) -> DownloadsEntry {
@@ -205,4 +217,145 @@ final class DownloadsCatalogTests: CheckedTestCase {
         XCTAssertFalse(DownloadsCatalog.isMetadataFile("Metadata-file-0.plist.tmp"))
         XCTAssertFalse(DownloadsCatalog.isMetadataFile("movie.mkv"))
     }
+
+    // MARK: Mac and iPhone
+
+    /// « on this Mac », « on this Apple TV »: each device's own words when
+    /// Localizable.strings has them, the Apple TV's otherwise.
+    func testEachDeviceSaysItsOwnName() {
+        let localize: (String) -> String = { DownloadsCatalogTests.english[$0] ?? $0 }
+        var mac = DownloadsText(locale: Locale(identifier: "en_US"), localize: localize)
+        mac.deviceSuffix = ".Mac"
+        var tv = mac
+        tv.deviceSuffix = nil
+        var phone = mac
+        phone.deviceSuffix = ".iOS"
+        XCTAssertEqual(mac.deviceString("Downloads.Storage.Free"), "%@ free on this Mac")
+        XCTAssertEqual(tv.deviceString("Downloads.Storage.Free"), "%@ free on this Apple TV")
+        // No iPhone wording in this table: the Apple TV's, never the key.
+        XCTAssertEqual(phone.deviceString("Downloads.Storage.Free"), "%@ free on this Apple TV")
+        XCTAssertEqual(mac.storageCaption(used: 0, free: 21_000_000_000),
+                       String(format: "%@ free on this Mac", mac.bytes(21_000_000_000)))
+    }
+
+    /// Delete says what it frees on this device, or that the download stops.
+    func testDeleteSaysWhatItDoes() {
+        var mac = text
+        mac.deviceSuffix = ".Mac"
+        let finished = movie(phase: .finished, progress: 1, total: 2_000_000_000)
+        XCTAssertEqual(mac.deleteMessage(of: finished), "This frees \(mac.bytes(2_000_000_000)) on this Mac.")
+        XCTAssertEqual(mac.deleteMessage(of: movie(phase: .downloading, progress: 0.3, total: 2_000_000_000)), "The download stops.")
+        // A finished file of unknown size: nothing to promise.
+        XCTAssertEqual(mac.deleteMessage(of: movie(phase: .finished, progress: 1)), "The download stops.")
+        XCTAssertEqual(DownloadsAction.allTitles.map(mac.title(of:)),
+                       ["Play", "Pause", "Resume", "Try Again", "Delete", "Show in Downloads"])
+    }
+
+    /// The badge counts what runs, waits or is paused.
+    func testTheBadge() {
+        let rows = [movie("a", phase: .downloading), movie("b", phase: .waiting), movie("c", phase: .paused),
+                    movie("d", phase: .failed("x")), movie("e", phase: .finished)]
+        XCTAssertEqual(DownloadsCatalog.activeCount(rows), 3)
+        XCTAssertEqual(DownloadsCatalog.activeCount([]), 0)
+    }
+
+    /// The Mac stays awake while a download moves, and for five minutes
+    /// after the last one moved: a download with no network or no seed
+    /// does not keep it awake all night.
+    func testTheMacStaysAwakeOnlyWhileADownloadMoves() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let grace = DownloadsCatalog.stallGrace
+        // One looks for its sources, one downloads, the others write nothing.
+        let rows = [movie("a", phase: .waiting), movie("b", phase: .downloading, progress: 0.2, speed: 1_000),
+                    movie("c", phase: .paused, progress: 0.5), movie("d", phase: .failed(nil)), movie("e", phase: .finished)]
+        var motion = DownloadsCatalog.motion(rows, previous: [:], now: start)
+        XCTAssertEqual(Set(motion.keys), ["a", "b"])
+        XCTAssertEqual(DownloadsCatalog.awakeUntil(motion, now: start), start.addingTimeInterval(grace))
+
+        // Nothing moves: the first motion's time stays, then the Mac may sleep.
+        let stalled = [movie("a", phase: .waiting), movie("b", phase: .downloading, progress: 0.2)]
+        let later = start.addingTimeInterval(grace - 1)
+        motion = DownloadsCatalog.motion(stalled, previous: motion, now: later)
+        XCTAssertEqual(motion["b"]?.since, start)
+        XCTAssertNotNil(DownloadsCatalog.awakeUntil(motion, now: later))
+        let past = start.addingTimeInterval(grace + 1)
+        motion = DownloadsCatalog.motion(stalled, previous: motion, now: past)
+        XCTAssertNil(DownloadsCatalog.awakeUntil(motion, now: past))
+
+        // Bytes flow again (or the progress goes on): awake again.
+        let moving = [movie("b", phase: .downloading, progress: 0.21)]
+        motion = DownloadsCatalog.motion(moving, previous: motion, now: past)
+        XCTAssertEqual(motion["b"], DownloadsCatalog.Motion(progress: 0.21, since: past))
+        XCTAssertEqual(DownloadsCatalog.awakeUntil(motion, now: past), past.addingTimeInterval(grace))
+        // A recheck that lowers the progress is no motion.
+        let rechecked = DownloadsCatalog.motion([movie("b", phase: .downloading, progress: 0.1)], previous: motion,
+                                                now: past.addingTimeInterval(60))
+        XCTAssertEqual(rechecked["b"]?.since, past)
+
+        // Paused, it is forgotten: resumed, it gets a new grace.
+        motion = DownloadsCatalog.motion([movie("b", phase: .paused, progress: 0.21)], previous: motion, now: past)
+        XCTAssertTrue(motion.isEmpty)
+        XCTAssertNil(DownloadsCatalog.awakeUntil(motion, now: past))
+        let resumed = past.addingTimeInterval(3600)
+        motion = DownloadsCatalog.motion([movie("b", phase: .waiting, progress: 0.21)], previous: motion, now: resumed)
+        XCTAssertEqual(DownloadsCatalog.awakeUntil(motion, now: resumed), resumed.addingTimeInterval(grace))
+    }
+
+    /// A title page's control follows whole percents, rounded down.
+    func testTheControlFollowsWholePercents() {
+        XCTAssertEqual(DownloadsCatalog.wholePercent(0.4209), 0.42)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(0.4299), 0.42)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(Double(Float(0.08))), 0.08)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(0.996), 0.99)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(1.4), 1)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(-0.2), 0)
+    }
+
+    /// A release picked for a title that failed: the same torrent is tried
+    /// again, another one replaces it; a title already downloading or
+    /// downloaded starts nothing.
+    func testPickingAReleaseForAFailedDownload() {
+        let pack = "magnet:?xt=urn:btih:ABCDEF0123&dn=Show.S01.1080p&tr=udp://a"
+        let samePack = "magnet:?xt=urn:btih:abcdef0123&dn=Show+S01&tr=udp://b"
+        let other = "magnet:?xt=urn:btih:9999&dn=Show.S01E03.1080p"
+        XCTAssertEqual(DownloadsCatalog.startDecision(.none, pickedLink: other), .start)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.listed, pickedLink: other), .alreadyListed)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: pack), pickedLink: samePack), .retry)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: pack), pickedLink: other), .replaceFailed)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: nil), pickedLink: other), .replaceFailed)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: "https://x/a.torrent"), pickedLink: "https://x/a.torrent"), .retry)
+    }
+
+    /// The downloads the user paused stay paused: at launch, and when the
+    /// iPhone app comes back (the manager resumes every download then).
+    func testUserPausedDownloadsStayPaused() {
+        XCTAssertEqual(DownloadsCatalog.resumedAtLaunch(paused: ["a", "b", "c"], userPaused: ["b"]), ["a", "c"])
+        XCTAssertEqual(DownloadsCatalog.resumedAtLaunch(paused: [], userPaused: ["b"]), [])
+        XCTAssertEqual(DownloadsCatalog.pausedAgain(running: ["a", "b"], userPaused: ["b", "z"]), ["b"])
+        XCTAssertEqual(DownloadsCatalog.pausedAgain(running: ["a"], userPaused: []), [])
+    }
+
+    /// What can be done with a download, Delete last.
+    func testTheActionsFollowThePhase() {
+        XCTAssertEqual(DownloadsCatalog.actions(for: movie(phase: .finished)), [.play, .delete])
+        XCTAssertEqual(DownloadsCatalog.actions(for: movie(phase: .downloading)), [.pause, .delete])
+        XCTAssertEqual(DownloadsCatalog.actions(for: movie(phase: .waiting)), [.delete])
+        XCTAssertEqual(DownloadsCatalog.actions(for: movie(phase: .paused)), [.resume, .delete])
+        XCTAssertEqual(DownloadsCatalog.actions(for: movie(phase: .failed(nil))), [.retry, .delete])
+    }
+
+    /// The Mac's downloads live in the app's own folder, never ~/Documents.
+    func testTheMacFolderIsTheAppsOwn() {
+        let support = "/Volumes/Disk/Library/Application Support"
+        XCTAssertEqual(DownloadsCatalog.appOwnedDownloadDirectory(applicationSupport: support, bundleID: "com.example.app"),
+                       support + "/com.example.app/Downloads")
+        XCTAssertEqual(DownloadsCatalog.appOwnedDownloadDirectory(applicationSupport: support, bundleID: nil),
+                       support + "/PopcornTime/Downloads")
+        XCTAssertEqual(DownloadsCatalog.appOwnedDownloadDirectory(applicationSupport: support, bundleID: ""),
+                       support + "/PopcornTime/Downloads")
+    }
+}
+
+private extension DownloadsAction {
+    static let allTitles: [DownloadsAction] = [.play, .pause, .resume, .retry, .delete, .showDownloads]
 }

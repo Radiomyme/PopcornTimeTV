@@ -41,8 +41,9 @@ struct MacRootView: View {
         // (a value read only inside their closures can be stale).
         let depth = navigator.path.count
         NavigationSplitView {
-            List(MacSection.allCases, selection: $navigator.section) { item in
+            List(MacSection.sidebar, selection: $navigator.section) { item in
                 Label { item.title } icon: { Image(systemName: item.symbol) }
+                    .modifier(MacDownloadsBadge(section: item))
                     .tag(item)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
@@ -295,6 +296,8 @@ struct MacRootView: View {
             EmptyView()
         case .watchlist:
             MacWatchlistView()
+        case .downloads:
+            MacDownloadsView()
         case .search:
             MacSearchView(model: navigator.search, focusRequest: navigator.searchFocusRequest)
         }

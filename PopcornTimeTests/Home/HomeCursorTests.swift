@@ -271,12 +271,12 @@ final class HomeCursorTests: CheckedTestCase {
     /// The Mac shows a link's tab as the section of the same name (`MacNavigator.open(url:)`
     /// builds its `MacSection` from the tab's raw value).
     func testLinksNameTheMacSections() {
-        let sections = ["home", "movies", "shows", "watchlist", "search"]
+        let sections = ["home", "movies", "shows", "watchlist", "downloads", "search"]
         eq(AppTab.allCases.map(\.rawValue), sections, "the iOS tabs are the Mac's sections, in sidebar order")
         eq(AppLinkAction(url: URL(string: "popcorntime://tab/home")!), .tab(.home), "tab/home")
         eq(AppLinkAction(url: URL(string: "popcorntime://tab/watchlist")!), .tab(.watchlist), "tab/watchlist")
         eq(AppLinkAction(url: URL(string: "popcorntime://tab/settings")!), .settings, "tab/settings: the Settings window")
-        eq(AppLinkAction(url: URL(string: "popcorntime://tab/downloads")!), nil, "no Downloads on the Mac either")
+        eq(AppLinkAction(url: URL(string: "popcorntime://tab/downloads")!), .tab(.downloads), "tab/downloads: the Downloads section")
         eq(AppLinkAction(url: URL(string: "popcorntime://search?q=dune")!), .search("dune"), "a search")
         eq(AppLinkAction(url: URL(string: "popcorntime://trakt?code=1&state=2")!), nil, "Trakt's redirect is not a link to a page")
         eq(AppLinkAction(url: URL(string: "popcorntime://play/show/tt0903747?season=2&episode=5")!),

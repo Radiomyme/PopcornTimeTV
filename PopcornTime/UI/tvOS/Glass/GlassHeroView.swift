@@ -386,7 +386,7 @@ struct GlassActionRow: View {
 
     static func downloadSymbol(_ state: GlassDownloadState) -> String {
         switch state {
-        case .idle, .pending, .downloading: return "arrow.down"
+        case .idle, .pending, .downloading, .failed: return "arrow.down"
         case .paused: return "pause.fill"
         case .downloaded: return "arrow.down.to.line"
         }
@@ -397,7 +397,7 @@ struct GlassActionRow: View {
 enum GlassDownloadText {
     static func caption(_ state: GlassDownloadState) -> Text {
         switch state {
-        case .idle: return Text("Download")
+        case .idle, .failed: return Text("Download")
         case .pending: return Text("Pending")
         case .downloading(let p): return Text("Downloading") + Text(verbatim: "  " + percent(p))
         case .paused(let p): return Text("Paused") + Text(verbatim: "  " + percent(p))
@@ -419,7 +419,7 @@ struct GlassDownloadMenu: View {
 
     var body: some View {
         switch state {
-        case .idle:
+        case .idle, .failed:
             SwiftUI.Button(action: primary) { Label("Download", systemImage: "arrow.down") }
         case .pending:
             SwiftUI.Button(role: .destructive, action: stop) { Label("Stop Download", systemImage: "xmark") }

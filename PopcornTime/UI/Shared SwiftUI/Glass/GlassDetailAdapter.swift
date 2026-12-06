@@ -1,5 +1,5 @@
 // GlassDetailAdapter.swift — turns PopcornKit's Movie / Show / Episode / Actor /
-// Crew, the watched / watchlist managers and (tvOS) the torrent downloads into
+// Crew, the watched / watchlist managers and the torrent downloads into
 // the plain values of GlassDetailModel (GlassDetailModel.swift). Pure mapping,
 // no UI: GlassDetailHostingController (tvOS) and MacGlassDetailScreen (macOS)
 // call these when the page opens and every time something changes.
@@ -254,22 +254,24 @@ enum GlassDetailAdapter {
 
     // MARK: - Downloads
 
-    /// The movie's download state; nil on macOS (no downloads there: the
-    /// Download button is hidden).
+    /// The movie's download state; nil where downloads are off (the Mac
+    /// without its own folder, `DownloadsStore.isAvailable`): the Download
+    /// button is hidden.
     static func downloadState(of movie: Movie) -> GlassDownloadState? {
         #if os(tvOS)
         return downloadState(of: movie.associatedDownload)
         #else
-        return nil
+        return DownloadsStore.shared.controlState(of: movie.id)
         #endif
     }
 
-    /// Download state by media id; nil on macOS.
+    /// Download state by media id; nil where downloads are off.
     static func downloadStates() -> [String: GlassDownloadState]? {
         #if os(tvOS)
         return downloadsByMediaID().mapValues { downloadState(of: $0) }
         #else
-        return nil
+        guard DownloadsStore.isAvailable else { return nil }
+        return DownloadsStore.shared.currentControlStates
         #endif
     }
 
@@ -313,7 +315,7 @@ enum GlassDetailAdapter {
     /// The inverse, for `AppDelegate.downloadControl(wasPressedIn:…)`.
     static func buttonState(_ state: GlassDownloadState) -> DownloadButton.State {
         switch state {
-        case .idle: return .normal
+        case .idle, .failed: return .normal
         case .pending: return .pending
         case .downloading: return .downloading
         case .paused: return .paused

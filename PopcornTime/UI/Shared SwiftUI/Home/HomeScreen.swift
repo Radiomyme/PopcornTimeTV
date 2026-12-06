@@ -386,7 +386,6 @@ struct HomeScreen: View {
                     HomeShelfRow(shelf: shelf, layout: layout, text: text, memory: memory, open: choose,
                                  seeAll: seeAllAction(for: shelf))
                         .equatable()
-                        .onAppear { prefetchShelf(after: shelf, layout: layout) }
                         .modifier(HomeRowNearness(viewport: layout.height) { prefetchShelf(after: shelf, layout: layout) })
                 }
                 if servicePage.showsRowOnly {

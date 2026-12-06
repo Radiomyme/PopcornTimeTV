@@ -1000,8 +1000,9 @@ final class MacPlayerController: ObservableObject {
     /// The player's rate changes (`playerRateDidChange`) and its current
     /// item's time jumps (`reportPlaybackPositions` at once).
     private var playerObservers: [NSObjectProtocol] = []
-    /// alextud's PopcornTorrent has no singleton — each stream owns an instance.
-    let streamer = PTTorrentStreamer()
+    /// alextud's PopcornTorrent has no singleton — each stream owns an
+    /// instance. A finished offline download plays from its own (`start`).
+    private(set) var streamer = PTTorrentStreamer()
     /// Follows the stream's preparation (phase line, stall rules).
     private var loadingTracker = LoadingPhaseTracker()
     /// The stream is ready (or failed): the loading phase no longer moves.
@@ -1148,6 +1149,14 @@ final class MacPlayerController: ObservableObject {
             purgeOrphanTorrentDownloads()
         }
         Self.liveControllers.add(self)
+        // A title downloaded for offline plays from its file, as on the
+        // Apple TV (`Media.play`): no torrent, no deficit watch, no bounded
+        // storage — its resume point and players are a stream's.
+        let download = DownloadsStore.shared.finishedDownload(of: playback.media.id)
+        if let download {
+            streamer = download
+            print("[Player] \(playback.media.id): the offline download plays (\(download.fileName ?? "?"))")
+        }
         // From the first second of loading until the player closes: no App
         // Nap (a stream buffering behind another app's window), no idle
         // sleep while it loads or plays; the Mac's sleep and the app's quit
@@ -1183,26 +1192,30 @@ final class MacPlayerController: ObservableObject {
         patience = playback.patience.map { ($0, playback.media.id, MagnetLink.sourceKey(of: playback.torrent.url)) }
         // The release, the title's other releases and how to switch: the
         // deficit watch (native and VLC) reads them from the stream.
-        let context = PlaybackStreamContext.attach(to: streamer, media: playback.media, sourceURL: magnet,
-                                                   torrent: playback.torrent,
-                                                   sources: playback.sources.isEmpty ? nil : playback.sources,
-                                                   decidedStart: decidedStart)
-        context.onSwitch = onSwitch
-        let monitor = context.deficit
-        monitor.attach(self) { [weak self] in
-            MainActor.assumeIsolated { self?.deficitPlaybackState() }
+        if download == nil {
+            let context = PlaybackStreamContext.attach(to: streamer, media: playback.media, sourceURL: magnet,
+                                                       torrent: playback.torrent,
+                                                       sources: playback.sources.isEmpty ? nil : playback.sources,
+                                                       decidedStart: decidedStart)
+            context.onSwitch = onSwitch
+            let monitor = context.deficit
+            monitor.attach(self) { [weak self] in
+                MainActor.assumeIsolated { self?.deficitPlaybackState() }
+            }
+            deficitSubscription = monitor.$offer.receive(on: DispatchQueue.main).sink { [weak self] offer in
+                MainActor.assumeIsolated { self?.deficitOfferID = offer?.id }
+            }
+            deficitMonitor = monitor
         }
-        deficitSubscription = monitor.$offer.receive(on: DispatchQueue.main).sink { [weak self] offer in
-            MainActor.assumeIsolated { self?.deficitOfferID = offer?.id }
-        }
-        deficitMonitor = monitor
         let isAtmos = playback.torrent.tags.contains(.atmos)
         let hintsHDR = !playback.torrent.tags.isDisjoint(with: [.hdr10, .hdr10Plus, .dolbyVision])
         // A film larger than the free space streams in bounded storage
         // (every route below drives the torrent's window).
-        BoundedStorageSession.prepare(streamer, durationSeconds: BoundedStorageSession.durationHint(for: playback.media))
+        if download == nil {
+            BoundedStorageSession.prepare(streamer, durationSeconds: BoundedStorageSession.durationHint(for: playback.media))
+        }
 
-        streamer.startStreaming(fromMultiTorrentFileOrMagnetLink: magnet, progress: { [weak self] _ in
+        streamer.startStreamingOrPlayingDownload(fromMultiTorrentFileOrMagnetLink: magnet, progress: { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self = self, self.player == nil, self.vlcURL == nil, !self.boundedPlaybackEnded,
                       !self.stopped, !self.loadingDone else { return }
@@ -3343,7 +3356,7 @@ final class MacPlayerController: ObservableObject {
         boundedNote = BoundedStorageUX.cannotContinueMessage
         // Nothing can play this stream any more: give its space back now
         // (`stop()` cancels again when the player closes — harmless).
-        streamer.cancelStreamingAndDeleteData(true)
+        streamer.cancelStreamingAndDeleteData(!(streamer is PTTorrentDownload))
     }
 
     /// Episode chaining: the finished episode's stream stops and its data is
@@ -3361,7 +3374,8 @@ final class MacPlayerController: ObservableObject {
     /// rig). At most `spaceWait` seconds.
     func stopForNextEpisode(then next: @escaping () -> Void = {}) {
         guard !stopped else { return next() }
-        let folder = streamer.savePath
+        // An offline download keeps its file: no space comes back.
+        let folder = streamer is PTTorrentDownload ? nil : streamer.savePath
         let volume = folder.map { ($0 as NSString).deletingLastPathComponent }
         let held = folder.map(Self.allocatedBytes) ?? 0
         let before = volume.flatMap(Self.freeBytes) ?? 0
@@ -3451,7 +3465,10 @@ final class MacPlayerController: ObservableObject {
         remux?.stop()
         remux = nil
         BoundedStorageSession.session(for: streamer)?.detachHTTPPlayer(self)
-        streamer.cancelStreamingAndDeleteData(deletingData)
+        // An offline download plays from its file, no torrent runs: nothing
+        // to cancel (a cancel would zero its progress for the next play),
+        // and its file stays until it is deleted in Downloads.
+        if !(streamer is PTTorrentDownload) { streamer.cancelStreamingAndDeleteData(deletingData) }
     }
 }
 

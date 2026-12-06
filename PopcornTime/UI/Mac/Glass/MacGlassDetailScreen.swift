@@ -6,10 +6,12 @@
 // setting or the picker sheet), subtitles then the player sheet
 // (MacPlayerView), episode sources (Time4Popcorn + EZTV + Torrentio),
 // watchlist and watched lists, the trailer in a sheet (`MacTrailerSheet`),
-// the theme song, related titles and cast & crew. The Mac counterpart of
-// GlassDetailHostingController (tvOS), without downloads or person pages.
+// the theme song, related titles and cast & crew, offline downloads (the
+// movie, each episode). The Mac counterpart of GlassDetailHostingController
+// (tvOS), without person pages.
 import SwiftUI
 import AppKit
+import Combine
 import PopcornKit
 
 struct MacGlassDetailScreen: View {
@@ -69,6 +71,8 @@ struct MacGlassDetailScreen: View {
         .task { controller.load() }
         .onAppear {
             if ownDepth == nil { ownDepth = stackDepth }
+            let window = navigator
+            controller.showDownloads = { [weak window] in window?.select(.downloads) }
             // « Vos langues »: the release lists sort for this title's type.
             PlaybackLanguagePreferences.focusTitle(controller.media)
             controller.isWindowActive = controlActiveState != .inactive
@@ -131,6 +135,13 @@ struct MacGlassDetailScreen: View {
         } message: {
             Text("Torrents could not be found for the specified media.")
         }
+        .alert(Text("Downloads.NoSpace.Title"),
+               isPresented: Binding(get: { controller.downloadNotice != nil },
+                                    set: { if !$0 { controller.downloadNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: controller.downloadNotice ?? "")
+        }
     }
 }
 
@@ -177,6 +188,14 @@ final class MacGlassDetailController {
     var trailer: MacTrailer?
     /// The movie / episode has no source at all.
     var isShowingNoSources = false
+    /// A download that does not fit: why (`DownloadsStore.start`).
+    var downloadNotice: String?
+    /// « Show in Downloads »: the window's Downloads section (set by the view).
+    @ObservationIgnored var showDownloads: () -> Void = {}
+    /// The quality sheet shown for a download, not to play (`startPicked`).
+    @ObservationIgnored private var downloadPickID: UUID?
+    /// The download states follow the store's rows (`applyDownloadStates`).
+    @ObservationIgnored private var downloadsSubscription: AnyCancellable?
 
     @ObservationIgnored private(set) var actions = GlassDetailActions()
     /// The page's load, and a click made before the sources are in.
@@ -259,6 +278,7 @@ final class MacGlassDetailController {
         page.imdbId = media.id
         page.chooseQuality = { [weak self] in self?.play(alwaysAsk: true) }
         page.chooseEpisodeQuality = { [weak self] id in self?.playEpisode(id, alwaysAsk: true) }
+        page.downloadAction = { [weak self] id, action in self?.performDownload(action, on: id) }
         applyContent()
     }
 
@@ -299,6 +319,11 @@ final class MacGlassDetailController {
         MacGlassDetailDebug.applyTamperingOnce()
         #endif
         session.onChange = { [weak self] change in self?.sessionChanged(change) }
+        // Only when a control changes (a phase, a whole percent), not at
+        // each report of the engine.
+        downloadsSubscription = DownloadsStore.shared.controlStates.receive(on: DispatchQueue.main).sink { [weak self] states in
+            self?.applyDownloadStates(states)
+        }
         ratingsObserver = ContentRatingsObserver { [weak self] in
             guard let self, self.didLoadExtras, !self.model.isLoadingRelated else { return }
             self.loadRelated(quietly: true)
@@ -695,6 +720,8 @@ final class MacGlassDetailController {
         actions.toggleWatchlist = { [weak self] in self?.toggleWatchlist() }
         actions.toggleWatched = { [weak self] in self?.toggleWatched() }
         actions.toggleEpisodeWatched = { [weak self] id in self?.toggleEpisodeWatched(id) }
+        actions.download = { [weak self] in if let id = self?.movie?.id { self?.download(id) } }
+        actions.downloadEpisode = { [weak self] id in self?.download(id) }
         return actions
     }
 
@@ -733,6 +760,8 @@ final class MacGlassDetailController {
     func play(alwaysAsk: Bool) {
         // Play reads "Cancel" while a click waits for the sources.
         if session.isPressPending { return session.cancelPress() }
+        // Downloaded: its file, at once — offline too (no sources asked).
+        if !alwaysAsk, playDownloaded(movie?.id ?? show.flatMap { playTarget(in: $0) }?.id, fromPlayButton: true) { return }
         // « Resume » (and a Home card that plays): the release remembered,
         // at once (decisions D2, D4).
         if !alwaysAsk, resumeRememberedRelease() { return }
@@ -798,6 +827,7 @@ final class MacGlassDetailController {
     /// are part of its choice), its own sources, then the automatic quality
     /// or the picker, then subtitles and the player.
     func playEpisode(_ id: String, alwaysAsk: Bool) {
+        if !alwaysAsk, playDownloaded(id, fromPlayButton: false) { return }
         whenSourcesAreIn(picksAlone: Self.waitsForEverySource(alwaysAsk)) { [weak self] in
             self?.resolveAndPlay(id, alwaysAsk: alwaysAsk, fromPlayButton: false)
         }
@@ -903,6 +933,10 @@ final class MacGlassDetailController {
     /// sheet's line says; the remembered one picked again is « Resume »
     /// itself (its patience, D5).
     func startPicked(_ torrent: Torrent, from sources: MacEpisodeSources) {
+        if sources.id == downloadPickID {
+            downloadPickID = nil
+            return startDownload(sources.media, torrent: torrent)
+        }
         guard sources.choosingSource || sources.remembered != nil else {
             return start(torrent, media: sources.media, title: sources.title)
         }
@@ -962,6 +996,113 @@ final class MacGlassDetailController {
             self.playback = MacPendingPlayback(torrent: torrent, media: target, title: title, sources: sources,
                                                startFraction: startFraction, patience: patience)
         }
+    }
+
+    // MARK: Downloads
+
+    /// The movie's and the episodes' Download controls, from the store's rows.
+    private func applyDownloadStates(_ states: [String: GlassDownloadState]? = nil) {
+        guard DownloadsStore.isAvailable else { return }
+        let states = states ?? DownloadsStore.shared.currentControlStates
+        if let movie {
+            let state = states[movie.id] ?? .idle
+            if model.download != state { model.download = state }
+        } else {
+            var episodes = model.episodes
+            for index in episodes.indices {
+                episodes[index].download = states[episodes[index].id] ?? .idle
+            }
+            if episodes != model.episodes { model.episodes = episodes }
+        }
+    }
+
+    /// A Download control pressed with nothing downloaded, or « Choose
+    /// Source » on a failed download: the releases to choose from (always: a
+    /// download's size is the user's call), then the download — the failed
+    /// one tried again or replaced (`DownloadsStore.start`).
+    private func download(_ id: String) {
+        if let phase = DownloadsStore.shared.entry(id)?.phase {
+            guard case .failed = phase else { return }
+        }
+        guard !isBusy else { return }
+        if let movie, movie.id == id {
+            whenSourcesAreIn(picksAlone: false) { [weak self] in
+                guard let self, let movie = self.movie else { return }
+                let torrents = movie.torrents.withMediaRuntime(of: movie).sorted(by: >)
+                guard !torrents.isEmpty else { self.isShowingNoSources = true; return }
+                self.presentDownloadChoices(MacEpisodeSources(title: movie.title, media: movie, torrents: torrents))
+            }
+            return
+        }
+        guard let show, let episode = show.episodes.first(where: { $0.id == id }) else { return }
+        whenSourcesAreIn(picksAlone: false) { [weak self] in
+            guard let self, !self.isBusy else { return }
+            self.flow += 1
+            let token = self.flow
+            self.page.busyEpisodeID = id
+            let title = "\(show.title) — S\(String(format: "%02d", episode.season))E\(String(format: "%02d", episode.episode))"
+            self.resolveSources(of: episode, in: show, picksAlone: false) { [weak self] torrents in
+                guard let self, self.isCurrent(token) else { return }
+                self.endBusy()
+                let sorted = torrents.withMediaRuntime(of: episode, show: show).sorted(by: >)
+                guard !sorted.isEmpty else { self.isShowingNoSources = true; return }
+                var target = episode
+                if target.show == nil { target.show = show }
+                self.presentDownloadChoices(MacEpisodeSources(title: title, media: target, torrents: sorted))
+            }
+        }
+    }
+
+    private func presentDownloadChoices(_ sources: MacEpisodeSources) {
+        var sources = sources
+        sources.hint = "Downloads.Choose.Hint".localized
+        downloadPickID = sources.id
+        qualityChoices = sources
+    }
+
+    /// The release picked for a download: started, or why it cannot be.
+    private func startDownload(_ media: Media, torrent: Torrent) {
+        switch DownloadsStore.shared.start(media, torrent: torrent) {
+        case .noSpace(let message): downloadNotice = message
+        case .started, .alreadyListed, .unavailable: break
+        }
+        applyDownloadStates()
+    }
+
+    /// A Download control's menu (`MacGlassPageState.downloadAction`).
+    private func performDownload(_ action: DownloadsAction, on id: String) {
+        let store = DownloadsStore.shared
+        switch action {
+        case .play: _ = playDownloaded(id, fromPlayButton: false)
+        case .pause: store.pause(id)
+        case .resume: store.resume(id)
+        case .retry: store.retry(id)
+        case .delete: store.delete(id)
+        case .showDownloads: showDownloads()
+        }
+        applyDownloadStates()
+    }
+
+    /// Plays the finished download of `id` (the movie, or one of the show's
+    /// episodes) in the player sheet; false when there is none.
+    private func playDownloaded(_ id: String?, fromPlayButton: Bool) -> Bool {
+        guard let id, !isBusy, DownloadsStore.shared.finishedDownload(of: id) != nil else { return false }
+        let media: Media
+        let title: String
+        if let movie, movie.id == id {
+            media = movie
+            title = movie.title
+        } else if let show, let episode = show.episodes.first(where: { $0.id == id }) {
+            media = episode
+            title = "\(show.title) — S\(String(format: "%02d", episode.season))E\(String(format: "%02d", episode.episode))"
+        } else {
+            return false
+        }
+        flow += 1
+        playFromPlayButton = fromPlayButton
+        // The player finds the download by the title's id (`MacPlayerController.start`).
+        start(DownloadsStore.shared.release(of: id), media: media, title: title)
+        return true
     }
 
     /// The YouTube trailer in a sheet over the page (`MacTrailerSheet`);

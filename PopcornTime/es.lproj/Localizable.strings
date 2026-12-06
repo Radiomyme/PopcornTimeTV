@@ -840,8 +840,6 @@
 "Refresh" = "Actualizar";
 "Skip Back 10 Seconds" = "Retroceder 10 segundos";
 "Skip Forward 10 Seconds" = "Avanzar 10 segundos";
-"Enter Full Screen" = "Entrar en pantalla completa";
-"Exit Full Screen" = "Salir de pantalla completa";
 "Stream on Cellular Data" = "Streaming con datos móviles";
 "Top 100 Movies" = "Top 100: películas";
 "Top Rated of the Year" = "Mejor valoradas del año";
@@ -1135,3 +1133,16 @@
 "Player.SkipRecap" = "Saltar resumen";
 "Player.SkipCredits" = "Saltar créditos";
 "Player.SkipPreview" = "Saltar avance";
+
+/* Downloads on the Mac and the iPhone / iPad: the release sheet's hint, the Mac's row menu, and each device's own wording of the Apple TV's texts (DownloadsText.deviceString). */
+"Downloads.Choose.Hint" = "Los archivos más grandes se ven mejor y ocupan más espacio.";
+"Downloads.Action.Finder" = "Mostrar en el Finder";
+"Downloads.Action.Page" = "Ir a la página";
+"Downloads.Footer.Mac" = "Las descargas se quedan en este Mac y siguen con la ventana cerrada.";
+"Downloads.Footer.iOS" = "Las descargas se pausan al salir de la app y se reanudan al volver.";
+"Downloads.Storage.Free.Mac" = "%@ libres en este Mac";
+"Downloads.Storage.Free.iOS" = "%@ libres en este dispositivo";
+"Downloads.NoSpace.Message.Mac" = "Esta descarga necesita %1$@ y solo hay %2$@ libres en este Mac.";
+"Downloads.NoSpace.Message.iOS" = "Esta descarga necesita %1$@ y solo hay %2$@ libres en este dispositivo.";
+"Downloads.Delete.Finished.Mac" = "Se liberarán %@ en este Mac.";
+"Downloads.Delete.Finished.iOS" = "Se liberarán %@ en este dispositivo.";

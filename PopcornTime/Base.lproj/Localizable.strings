@@ -462,8 +462,6 @@
 "Reset (%@)" = "Reset (%@)";
 
 /* The Mac VLC player: its full-screen button, and the audio delay of its audio menu — the sound one step earlier or later (%@ = the step, "−0.1 s"; "Reset (%@)" goes back to none). */
-"Enter Full Screen" = "Enter Full Screen";
-"Exit Full Screen" = "Exit Full Screen";
 "Sound Earlier (%@)" = "Sound Earlier (%@)";
 "Sound Later (%@)" = "Sound Later (%@)";
 
@@ -830,3 +828,16 @@
 "Player.SkipRecap" = "Skip Recap";
 "Player.SkipCredits" = "Skip Credits";
 "Player.SkipPreview" = "Skip Preview";
+
+/* Downloads on the Mac and the iPhone / iPad: the release sheet's hint, the Mac's row menu, and each device's own wording of the Apple TV's texts (DownloadsText.deviceString). */
+"Downloads.Choose.Hint" = "Bigger files look better and take more space.";
+"Downloads.Action.Finder" = "Show in Finder";
+"Downloads.Action.Page" = "Go to Page";
+"Downloads.Footer.Mac" = "Downloads stay on this Mac and keep going with the window closed.";
+"Downloads.Footer.iOS" = "Downloads pause when you leave the app and resume when you come back.";
+"Downloads.Storage.Free.Mac" = "%@ free on this Mac";
+"Downloads.Storage.Free.iOS" = "%@ free on this device";
+"Downloads.NoSpace.Message.Mac" = "This download needs %1$@, and only %2$@ is free on this Mac.";
+"Downloads.NoSpace.Message.iOS" = "This download needs %1$@, and only %2$@ is free on this device.";
+"Downloads.Delete.Finished.Mac" = "This frees %@ on this Mac.";
+"Downloads.Delete.Finished.iOS" = "This frees %@ on this device.";

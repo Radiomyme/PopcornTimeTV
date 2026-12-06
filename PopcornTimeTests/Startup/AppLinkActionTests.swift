@@ -26,7 +26,7 @@ final class AppLinkActionTests: CheckedTestCase {
         eq(action("popcorntime://tab/watchlist"), .tab(.watchlist), "the watchlist")
         eq(action("popcorntime://tab/search"), .search(""), "the Search tab, nothing typed")
         eq(action("popcorntime://tab/settings"), .settings, "Settings is a sheet on iOS")
-        eq(action("popcorntime://tab/downloads"), nil, "iOS has no Downloads screen")
+        eq(action("popcorntime://tab/downloads"), .tab(.downloads), "the Downloads tab")
         eq(action("popcorntime://search?q=dune%20part"), .search("dune part"), "a search")
         eq(action("popcorntime://movie/tt12042730?title=Project%20Hail%20Mary"),
            .page(kind: .movie, id: "tt12042730", title: "Project Hail Mary", request: MediaPageRequest(fromLink: true)), "a movie's page")

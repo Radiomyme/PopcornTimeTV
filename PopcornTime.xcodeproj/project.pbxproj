@@ -7,6 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5FBE11B682177AC2BCE77E29 /* DownloadsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC8856B5410235D6ED3CA5FD /* DownloadsTabView.swift */; };
+		2E27DCC3EE500A1E8AAD79FD /* MacDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6B8CB480FD8DB6E8D6BB3EF /* MacDownloadsView.swift */; };
+		47E0526DC52371281AACF9C4 /* UIAlertController+Show.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DCB39391E844D4500388374 /* UIAlertController+Show.swift */; };
+		914BC1FB2D3D07EDD50B6990 /* DownloadsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEFC655C75B0B17194961F6 /* DownloadsCatalog.swift */; };
+		1FCE1F8963B5A68EC10CC043 /* DownloadsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEFC655C75B0B17194961F6 /* DownloadsCatalog.swift */; };
+		592FC46E8CEA242C02A0E8BB /* DownloadsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2464A46F5144EEC990D42E0 /* DownloadsStore.swift */; };
+		770874AD311D8FED8F7D314D /* DownloadsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2464A46F5144EEC990D42E0 /* DownloadsStore.swift */; };
 		414D4FAD75C369167564ED58 /* LaunchIntroStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */; };
 		425CAF9ABD705F630C2F6A9B /* LaunchIntroStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */; };
 		444DFBED0ECCF6C718563171 /* LaunchIntroStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */; };
@@ -1117,6 +1124,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		FC8856B5410235D6ED3CA5FD /* DownloadsTabView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadsTabView.swift; path = PopcornTime/UI/iOS/DownloadsTabView.swift; sourceTree = SOURCE_ROOT; };
+		F6B8CB480FD8DB6E8D6BB3EF /* MacDownloadsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacDownloadsView.swift; path = PopcornTime/UI/Mac/MacDownloadsView.swift; sourceTree = SOURCE_ROOT; };
 		2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntroStage.swift; sourceTree = "<group>"; };
 		332DD64BFAC0ADDAD6BBD044 /* LaunchIntroOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntroOverlay.swift; sourceTree = "<group>"; };
 		002682111CD0B76200F51D31 /* TVServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = TVServices.framework; path = System/Library/Frameworks/TVServices.framework; sourceTree = SDKROOT; };
@@ -1580,7 +1589,7 @@
 		9FB14CFA7FB736D1431C02F1 /* BandwidthDeficit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BandwidthDeficit.swift; path = BandwidthDeficit.swift; sourceTree = "<group>"; };
 		A10F45D737346813E820B91F /* LibraryRemote.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LibraryRemote.swift; path = PopcornKit/Managers/Library/LibraryRemote.swift; sourceTree = SOURCE_ROOT; };
 		A1D548ED413774C8B36C1161 /* RemuxEvictionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RemuxEvictionTests.swift; path = PopcornTimeTests/Playback/RemuxEvictionTests.swift; sourceTree = SOURCE_ROOT; };
-		A2464A46F5144EEC990D42E0 /* DownloadsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadsStore.swift; path = PopcornTime/UI/tvOS/Glass/DownloadsStore.swift; sourceTree = SOURCE_ROOT; };
+		A2464A46F5144EEC990D42E0 /* DownloadsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadsStore.swift; path = PopcornTime/Resources/Downloads/DownloadsStore.swift; sourceTree = SOURCE_ROOT; };
 		A2DB4760845DED36CBAD57A4 /* TopShelfLoader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopShelfLoader.swift; path = TopShelf/TopShelfLoader.swift; sourceTree = SOURCE_ROOT; };
 		A3415FA64C1EEF64F3CA1ECE /* BoundedRewindFloorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoundedRewindFloorTests.swift; path = PopcornTimeTests/Playback/BoundedRewindFloorTests.swift; sourceTree = SOURCE_ROOT; };
 		A3ADADC9F10FDF6C0BDD6D1F /* TopShelfModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopShelfModel.swift; path = TopShelf/TopShelfModel.swift; sourceTree = SOURCE_ROOT; };
@@ -1957,6 +1966,7 @@
 				82CA9D09FACF730E0F166195 /* MacSearchView.swift */,
 				F3F0175A669901216BBDEC43 /* MacWatchlistView.swift */,
 				F0E4337FFF51477BA4FEFE70 /* MacTrailerSheet.swift */,
+				F6B8CB480FD8DB6E8D6BB3EF /* MacDownloadsView.swift */,
 				0BFDBCF9C73EA0A0EFD7F142 /* MacHomeView.swift */,
 				8D0E45B162974D81E0052F59 /* MacStreamingSettingsView.swift */,
 				8038B593395EA44B91306C95 /* MacLanguagesView.swift */,
@@ -1984,6 +1994,7 @@
 				FF2AF043940717D951E44537 /* AppNavigation.swift */,
 				70E165C1159CD4ADC17E23CD /* CatalogGrid.swift */,
 				224BD88708A37BB12A9D1EBB /* WatchlistView.swift */,
+				FC8856B5410235D6ED3CA5FD /* DownloadsTabView.swift */,
 				BBE0A61332D00A33B8CEA411 /* MediaDetailSections.swift */,
 				7E5F2CE59BFDFA5B3B26DC7C /* NetworkPathObserver.swift */,
 				7F4E3E36B21F145EE4A70D70 /* IOSDebugHooks.swift */,
@@ -2557,6 +2568,7 @@
 			isa = PBXGroup;
 			children = (
 				EBEFC655C75B0B17194961F6 /* DownloadsCatalog.swift */,
+				A2464A46F5144EEC990D42E0 /* DownloadsStore.swift */,
 			);
 			name = Downloads;
 			sourceTree = "<group>";
@@ -2692,7 +2704,6 @@
 				6F6D5475811A3E60423ADA08 /* GlassDetailHostingController.swift */,
 				3B121AAC35CB3A4B54868B80 /* GlassDetailWarmUp.swift */,
 				FCCF4434C33E6F0DA94830E9 /* ProfilesPresenter.swift */,
-				A2464A46F5144EEC990D42E0 /* DownloadsStore.swift */,
 				E3642F5F49056694F452C409 /* GlassDownloadsView.swift */,
 				CED3B8A5FAF8C07760E812E8 /* GlassLanguagesView.swift */,
 			);
@@ -4340,6 +4351,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2E27DCC3EE500A1E8AAD79FD /* MacDownloadsView.swift in Sources */,
+				1FCE1F8963B5A68EC10CC043 /* DownloadsCatalog.swift in Sources */,
+				770874AD311D8FED8F7D314D /* DownloadsStore.swift in Sources */,
 				4B85CC7AB6E7E7F338950233 /* LaunchIntroOverlay.swift in Sources */,
 				280E3DC7920D0BF621A39F4B /* LaunchIntroPolicy.swift in Sources */,
 				444DFBED0ECCF6C718563171 /* LaunchIntroStage.swift in Sources */,
@@ -4455,6 +4469,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5FBE11B682177AC2BCE77E29 /* DownloadsTabView.swift in Sources */,
+				47E0526DC52371281AACF9C4 /* UIAlertController+Show.swift in Sources */,
+				914BC1FB2D3D07EDD50B6990 /* DownloadsCatalog.swift in Sources */,
+				592FC46E8CEA242C02A0E8BB /* DownloadsStore.swift in Sources */,
 				7E1A39A230F0AC068F1B9268 /* LaunchIntroOverlay.swift in Sources */,
 				FC266B7C6510F2B300CE6058 /* LaunchIntroPolicy.swift in Sources */,
 				425CAF9ABD705F630C2F6A9B /* LaunchIntroStage.swift in Sources */,

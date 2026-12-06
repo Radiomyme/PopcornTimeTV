@@ -46,6 +46,8 @@ struct MacGlassEpisodesSection: View {
 
     private static let stillWidth = MacGlassMetrics.stillWidth
     private static let stillHeight = MacGlassMetrics.stillWidth * 9 / 16
+    /// An episode's download its menu asked to stop or delete (`MacDownloadDeleteAlert`).
+    @State private var deleteDownloadID: String?
 
     var body: some View {
         let episodes = model.episodesOfSelectedSeason
@@ -69,6 +71,7 @@ struct MacGlassEpisodesSection: View {
                                      onExpand: onExpand)
         }
         .padding(.top, MacGlassMetrics.sectionSpacing)
+        .modifier(MacDownloadDeleteAlert(id: $deleteDownloadID) { page.downloadAction($0, .delete) })
     }
 
     // MARK: Seasons
@@ -141,6 +144,9 @@ struct MacGlassEpisodesSection: View {
                 MacGlassEpisodeStill(episode: episode,
                                      width: Self.stillWidth,
                                      isBusy: page.busyEpisodeID == episode.id)
+                    .overlay(alignment: .topLeading) {
+                        if let download = episode.download { MacEpisodeDownloadMark(state: download) }
+                    }
                     .macGlassLift(RoundedRectangle(cornerRadius: MacGlassMetrics.stillCorner, style: .continuous))
                 MacGlassEpisodeCaption(episode: episode)
             }
@@ -172,6 +178,14 @@ struct MacGlassEpisodesSection: View {
                 Label("Mark as Unwatched", systemImage: "eye.slash")
             } else {
                 Label("Mark as Watched", systemImage: "eye")
+            }
+        }
+        // Downloads (`MacDownloadsView.swift`): a downloaded episode plays
+        // its file from Play above.
+        if let download = episode.download {
+            Divider()
+            MacDownloadMenuItems(state: download, start: { actions.downloadEpisode(episode.id) }) { action in
+                if action == .delete { deleteDownloadID = episode.id } else { page.downloadAction(episode.id, action) }
             }
         }
     }

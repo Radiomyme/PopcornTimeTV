@@ -1,6 +1,7 @@
 
 
 import SwiftUI
+import Combine
 import PopcornKit
 
 /// The root of the iOS app: the iOS 26 tab bar on an iPhone (it shrinks while
@@ -19,6 +20,18 @@ struct RootTabView: View {
     /// another sheet (`LanguagesLaunchQueue`).
     @State private var showLanguages = false
     @State private var languagesQueue = LanguagesLaunchQueue()
+    /// The Downloads tab's badge: the downloads running or waiting. Only the
+    /// count is followed, not each progress tick.
+    @State private var activeDownloads = DownloadsStore.shared.activeCount
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    /// A compact tab bar shows five entries, Search included, and moves the
+    /// rest behind « More »: there Downloads opens from the root screens'
+    /// toolbar (`RootToolbar`) instead. An iPad in a wide window (a sidebar
+    /// or a top bar) has room for its tab.
+    private var hasDownloadsTab: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
 
     var body: some View {
         TabView(selection: Bindable(router).selection) {
@@ -38,12 +51,28 @@ struct RootTabView: View {
                 MediaStack(tab: .watchlist) { WatchlistView() }
             }
 
+            if hasDownloadsTab {
+                Tab("Downloads", systemImage: "arrow.down.circle", value: AppTab.downloads) {
+                    MediaStack(tab: .downloads) { DownloadsTabView() }
+                }
+                .badge(activeDownloads)
+            }
+
             Tab(value: AppTab.search, role: .search) {
                 MediaStack(tab: .search) { SearchView() }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
+        .onReceive(DownloadsStore.shared.$entries.map(DownloadsCatalog.activeCount).removeDuplicates()) { activeDownloads = $0 }
+        .onChange(of: hasDownloadsTab, initial: true) { _, hasTab in
+            router.hasDownloadsTab = hasTab
+            // The window narrowed on Downloads: the same page, pushed on Home.
+            if !hasTab, router.selection == .downloads {
+                router.selection = AppRouter.initialTab
+                router.showDownloads()
+            }
+        }
         .environment(router)
         // popcorntime://movie/tt…, show/…, play/…, search?q=…, tab/<name>
         // (PopcornKit's `DeepLink`). Trakt's redirect has the same scheme:

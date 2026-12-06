@@ -1,7 +1,8 @@
-// DownloadsCatalog.swift — what the Apple TV's Downloads page says about each
-// download: its title, one status line, the order of the rows and the
-// folders of the download directory nothing owns. Pure values and functions
-// (no PopcornTorrent, no UIKit): the macOS unit tests check them.
+// DownloadsCatalog.swift — what the Downloads pages (Apple TV, iPhone / iPad,
+// Mac) say about each download: its title, one status line, the order of the
+// rows, what a Download button does, and the folders of the download
+// directory nothing owns. Pure values and functions (no PopcornTorrent, no
+// UIKit): the macOS unit tests check them.
 
 import Foundation
 import PopcornKit
@@ -56,6 +57,29 @@ struct DownloadsEntry: Identifiable, Equatable {
 struct DownloadsText {
     var locale: Locale = .current
     var localize: (String) -> String = { Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
+    /// The device's own wording of a few texts (`deviceString`): « .Mac »,
+    /// « .iOS »; nil for the Apple TV's (the plain keys).
+    var deviceSuffix: String? = DownloadsText.platformSuffix
+
+    static var platformSuffix: String? {
+        #if os(macOS)
+        return ".Mac"
+        #elseif os(iOS)
+        return ".iOS"
+        #else
+        return nil
+        #endif
+    }
+
+    /// `key` in this device's words (`key` + `deviceSuffix`) when
+    /// Localizable.strings has them, else the Apple TV's: « 21 GB free on
+    /// this Mac », not « on this Apple TV ».
+    func deviceString(_ key: String) -> String {
+        guard let suffix = deviceSuffix else { return localize(key) }
+        let specific = key + suffix
+        let value = localize(specific)
+        return value == specific ? localize(key) : value
+    }
 
     // MARK: Row
 
@@ -179,6 +203,27 @@ struct DownloadsText {
         return formatter.string(fromByteCount: count)
     }
 
+    /// An action's name in a menu or on a button.
+    func title(of action: DownloadsAction) -> String {
+        switch action {
+        case .play: return localize("Play")
+        case .pause: return localize("Pause")
+        case .resume: return localize("Resume")
+        case .retry: return localize("Try Again")
+        case .delete: return localize("Delete")
+        case .showDownloads: return localize("Downloads.Action.Show")
+        }
+    }
+
+    /// What Delete does, under its question: the space a finished download
+    /// frees on this device, or that a running one stops.
+    func deleteMessage(of entry: DownloadsEntry) -> String {
+        if entry.phase == .finished, let size = entry.totalBytes, size > 0 {
+            return String(format: deviceString("Downloads.Delete.Finished"), bytes(size))
+        }
+        return localize("Downloads.Delete.Active")
+    }
+
     // MARK: Page
 
     /// Beside the storage capsule: « Downloads take 3.4 GB · 21 GB free »,
@@ -186,7 +231,7 @@ struct DownloadsText {
     /// (never « 0 MB »).
     func storageCaption(used: Int64, free: Int64?) -> String {
         if used < 1_000_000, let free {
-            return String(format: localize("Downloads.Storage.Free"), bytes(free))
+            return String(format: deviceString("Downloads.Storage.Free"), bytes(free))
         }
         return storage(used: used, free: free)
     }
@@ -202,7 +247,7 @@ struct DownloadsText {
     /// (« This download needs 18.4 GB; 6.2 GB is free on this Apple TV. »).
     func spaceWarning(needed: Int64?, free: Int64?) -> String? {
         guard let needed, let free, needed > 0, !DownloadsCatalog.fits(needed: needed, free: free) else { return nil }
-        return String(format: localize("Downloads.NoSpace.Message"), bytes(needed), bytes(free))
+        return String(format: deviceString("Downloads.NoSpace.Message"), bytes(needed), bytes(free))
     }
 
     /// Why a download stopped, short, in the UI's language (the engine's
@@ -260,7 +305,136 @@ enum DownloadsFailure: Equatable {
     }
 }
 
+/// What can be done with a download: a row's menu, a title page's Download
+/// control (`DownloadsCatalog.actions`).
+enum DownloadsAction: String {
+    case play, pause, resume, retry, delete, showDownloads
+}
+
 enum DownloadsCatalog {
+
+    // MARK: Badge, Download buttons
+
+    /// Downloads downloading, waiting or paused: a Downloads tab's badge
+    /// (a failed one waits for the user, it is not counted).
+    static func activeCount(_ entries: [DownloadsEntry]) -> Int {
+        entries.filter { entry in
+            guard entry.isActive else { return false }
+            if case .failed = entry.phase { return false }
+            return true
+        }.count
+    }
+
+    /// A progress by whole percents, rounded down: a title page's Download
+    /// control is drawn again once a percent, not at every report.
+    static func wholePercent(_ progress: Double) -> Double {
+        // The epsilon: 0.08 stored as a Float reads 0.0799…, not 7 %.
+        (min(max(progress, 0), 1) * 100 + 0.001).rounded(.down) / 100
+    }
+
+    /// What a title already has when a release is picked to download it.
+    enum Existing: Equatable {
+        case none
+        /// Running, waiting, paused or downloaded.
+        case listed
+        /// Failed; the link it was downloading from, when known.
+        case failed(link: String?)
+    }
+
+    /// What picking a release to download does.
+    enum StartDecision: Equatable {
+        case start
+        /// The release that failed was picked again: tried again, on the
+        /// file it had and with what it had downloaded.
+        case retry
+        /// Another release than the one that failed: that one is deleted
+        /// and the picked one starts.
+        case replaceFailed
+        case alreadyListed
+    }
+
+    static func startDecision(_ existing: Existing, pickedLink: String) -> StartDecision {
+        switch existing {
+        case .none: return .start
+        case .listed: return .alreadyListed
+        case .failed(let link):
+            guard let link, !link.isEmpty else { return .replaceFailed }
+            // The same torrent whatever its magnet's trackers and name.
+            return MagnetLink.sourceKey(of: link) == MagnetLink.sourceKey(of: pickedLink) ? .retry : .replaceFailed
+        }
+    }
+
+    // MARK: Keeping the Mac awake
+
+    /// When a running download last moved, and how far it had got.
+    struct Motion: Equatable {
+        var progress: Double
+        var since: Date
+    }
+
+    /// How long the Mac stays awake for downloads that do not move (no
+    /// network, a torrent nobody seeds).
+    static let stallGrace: TimeInterval = 5 * 60
+
+    /// The running downloads' last motion: a download that starts, resumes,
+    /// gets bytes or progresses moves now; one that only waits keeps its
+    /// time. Paused, failed and finished ones are dropped (a resume starts
+    /// a new grace).
+    static func motion(_ entries: [DownloadsEntry], previous: [String: Motion], now: Date) -> [String: Motion] {
+        var result: [String: Motion] = [:]
+        for entry in entries where entry.phase == .downloading || entry.phase == .waiting {
+            if let last = previous[entry.id], entry.progress <= last.progress + 1e-9, entry.bytesPerSecond <= 0 {
+                result[entry.id] = last
+            } else {
+                result[entry.id] = Motion(progress: max(entry.progress, previous[entry.id]?.progress ?? 0), since: now)
+            }
+        }
+        return result
+    }
+
+    /// Until when the downloads keep the computer awake: `grace` after the
+    /// last motion; nil once every running download has stalled that long.
+    static func awakeUntil(_ motion: [String: Motion], now: Date, grace: TimeInterval = stallGrace) -> Date? {
+        guard let latest = motion.values.map(\.since).max() else { return nil }
+        let until = latest.addingTimeInterval(grace)
+        return until > now ? until : nil
+    }
+
+    // MARK: User-paused downloads
+
+    /// At launch, the downloads the manager reloaded paused that go on: all
+    /// but those the user paused.
+    static func resumedAtLaunch(paused: [String], userPaused: Set<String>) -> [String] {
+        paused.filter { !userPaused.contains($0) }
+    }
+
+    /// Back in front on the iPhone, the downloads the manager resumed that
+    /// the user had paused: paused again.
+    static func pausedAgain(running: [String], userPaused: Set<String>) -> [String] {
+        running.filter { userPaused.contains($0) }
+    }
+
+    /// What can be done with a download, in menu order (Delete last).
+    static func actions(for entry: DownloadsEntry) -> [DownloadsAction] {
+        switch entry.phase {
+        case .finished: return [.play, .delete]
+        case .downloading: return [.pause, .delete]
+        // Still looking for its sources: nothing to pause yet.
+        case .waiting: return [.delete]
+        case .paused: return [.resume, .delete]
+        case .failed: return [.retry, .delete]
+        }
+    }
+
+    // MARK: Folder
+
+    /// The Mac's downloads folder: the app's own in Application Support
+    /// (« <support>/<bundle id>/Downloads »), never the user's Documents,
+    /// which PopcornTorrent would pick for an app that is not sandboxed.
+    static func appOwnedDownloadDirectory(applicationSupport: String, bundleID: String?) -> String {
+        let owner = bundleID.flatMap { $0.isEmpty ? nil : $0 } ?? "PopcornTime"
+        return ((applicationSupport as NSString).appendingPathComponent(owner) as NSString).appendingPathComponent("Downloads")
+    }
 
     // MARK: Kids profiles
 
