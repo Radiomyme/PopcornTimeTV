@@ -293,14 +293,16 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     }
 
     /// The state a title page's Download control shows for `id`; nil where
-    /// the app has no downloads.
+    /// the app has no downloads. The progress by whole percents: a page
+    /// that shows it is drawn again once a percent, not at every report.
     func controlState(of id: String) -> GlassDownloadState? {
         guard Self.isAvailable else { return nil }
         guard let entry = entry(id) else { return .idle }
+        let percent = (min(max(entry.progress, 0), 1) * 100 + 0.001).rounded(.down) / 100
         switch entry.phase {
         case .waiting: return .pending
-        case .downloading: return .downloading(progress: entry.progress)
-        case .paused: return .paused(progress: entry.progress)
+        case .downloading: return .downloading(progress: percent)
+        case .paused: return .paused(progress: percent)
         case .finished: return .downloaded
         // The control offers the download again (`start` tries it again).
         case .failed: return .idle
