@@ -794,6 +794,7 @@
 		BD91B4801A424FFFBF36DB13 /* PosterCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC5083E89B9BD8028AC793EA /* PosterCard.swift */; };
 		BDAF62BEB932F879F985924D /* MacLanguagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8038B593395EA44B91306C95 /* MacLanguagesView.swift */; };
 		BE04E3F554ED32FB1D829D28 /* MacWatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F0175A669901216BBDEC43 /* MacWatchlistView.swift */; };
+		D3F255B5EDC143369CB8E270 /* MacTrailerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E4337FFF51477BA4FEFE70 /* MacTrailerSheet.swift */; };
 		BEA51359824267B95A6FA797 /* SubtitleHashLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53CD49410C70EF477A87D7FC /* SubtitleHashLookup.swift */; };
 		BEB2F7DFCE60A0D4522A1421 /* ContinueWatchingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7859851F83898B5C632CA716 /* ContinueWatchingStore.swift */; };
 		BEC77B676960EBAD7C6BEDE3 /* RemuxSteeringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF840FA832BFE06BD11B1D6 /* RemuxSteeringTests.swift */; };
@@ -1682,6 +1683,7 @@
 		F364D345C7C0DD1CF235B290 /* FMP4MuxerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FMP4MuxerTests.swift; path = PopcornTimeTests/Remux/FMP4MuxerTests.swift; sourceTree = SOURCE_ROOT; };
 		F3B087CB6C981412D676154C /* GlassEpisodesSection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GlassEpisodesSection.swift; sourceTree = "<group>"; };
 		F3F0175A669901216BBDEC43 /* MacWatchlistView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacWatchlistView.swift; path = PopcornTime/UI/Mac/MacWatchlistView.swift; sourceTree = SOURCE_ROOT; };
+		F0E4337FFF51477BA4FEFE70 /* MacTrailerSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacTrailerSheet.swift; path = PopcornTime/UI/Mac/MacTrailerSheet.swift; sourceTree = SOURCE_ROOT; };
 		F50BBCB3E80C6E0831546965 /* DownloadsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadsUITests.swift; path = PopcornTimetvOSUITests/DownloadsUITests.swift; sourceTree = SOURCE_ROOT; };
 		F528C2BB9DAF1D4CCB0DD567 /* PlaybackStartTrace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PlaybackStartTrace.swift; path = PopcornKit/Managers/Playback/PlaybackStartTrace.swift; sourceTree = SOURCE_ROOT; };
 		F70A8081EEC2C4CFC9BBA66F /* RememberedRelease.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RememberedRelease.swift; path = PopcornKit/Managers/Library/RememberedRelease.swift; sourceTree = SOURCE_ROOT; };
@@ -1928,6 +1930,7 @@
 				59E94AFCAFF820469FC265C4 /* MacPosterCard.swift */,
 				82CA9D09FACF730E0F166195 /* MacSearchView.swift */,
 				F3F0175A669901216BBDEC43 /* MacWatchlistView.swift */,
+				F0E4337FFF51477BA4FEFE70 /* MacTrailerSheet.swift */,
 				0BFDBCF9C73EA0A0EFD7F142 /* MacHomeView.swift */,
 				8D0E45B162974D81E0052F59 /* MacStreamingSettingsView.swift */,
 				8038B593395EA44B91306C95 /* MacLanguagesView.swift */,
@@ -4362,6 +4365,7 @@
 				99DCC5D970B92447C1747AE9 /* MacPosterCard.swift in Sources */,
 				D2B466A2B32DD15B72717EE1 /* MacSearchView.swift in Sources */,
 				BE04E3F554ED32FB1D829D28 /* MacWatchlistView.swift in Sources */,
+				D3F255B5EDC143369CB8E270 /* MacTrailerSheet.swift in Sources */,
 				21EB42889FC4907249FA98ED /* GlassSourcesViews.swift in Sources */,
 				8BC35C63B0A46B56B1E7EF85 /* HomeCardText.swift in Sources */,
 				07AD0D5CF025B8DE7A0DE30C /* HomeHeroPager.swift in Sources */,

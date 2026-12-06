@@ -44,6 +44,37 @@ public struct Movie: Media, Equatable {
     public var trailerCode: String? {
         return trailer?.slice(from: "?v=", to: "")
     }
+
+    /// The YouTube video of the trailer, from whatever form the source gave
+    /// it ("https://www.youtube.com/watch?v=…&t=1", "youtu.be/…",
+    /// "/embed/…", the bare code); nil when it names none.
+    public var trailerVideoID: String? {
+        return trailer.flatMap(Movie.youTubeVideoID(in:))
+    }
+
+    /// A YouTube video id (11 letters, digits, "-" and "_") in a link or alone.
+    static func youTubeVideoID(in text: String) -> String? {
+        func valid(_ id: String?) -> String? {
+            guard let id, id.count == 11,
+                  id.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }) else { return nil }
+            return id
+        }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = valid(text) { return id }
+        guard let components = URLComponents(string: text.contains("://") ? text : "https://" + text),
+              let host = components.host?.lowercased() else { return nil }
+        if host == "youtu.be" || host.hasSuffix(".youtu.be") {
+            return valid(components.path.split(separator: "/").first.map(String.init))
+        }
+        guard host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtube-nocookie.com"
+                || host.hasSuffix(".youtube-nocookie.com") else { return nil }
+        if let id = valid(components.queryItems?.first(where: { $0.name == "v" })?.value) { return id }
+        let parts = components.path.split(separator: "/").map(String.init)
+        if let index = parts.firstIndex(where: { ["embed", "v", "shorts", "live"].contains($0) }), index + 1 < parts.count {
+            return valid(parts[index + 1])
+        }
+        return nil
+    }
     
     /// The certification type according to the Motion picture rating system.
     public let certification: String

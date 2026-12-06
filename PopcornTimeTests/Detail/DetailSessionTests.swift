@@ -499,4 +499,28 @@ final class DetailSessionTests: CheckedTestCase {
            "[Detail] tt15239678 Dune: Part Two: first paint 40 ms · metadata 200 ms · first source 400 ms · all sources 1200 ms",
            "the summary line")
     }
+
+    /// The Mac's trailer sheet plays a YouTube video by its id: read from every form a source
+    /// gives the trailer in, and nothing from a link that names no video.
+    func testTheTrailersYouTubeVideo() {
+        func id(_ trailer: String?) -> String? {
+            var movie = Movie(title: "Dune", id: "tt1160419")
+            movie.trailer = trailer
+            return movie.trailerVideoID
+        }
+        eq(id("https://www.youtube.com/watch?v=n9xhJrPXop4"), "n9xhJrPXop4", "a watch link")
+        eq(id("http://youtube.com/watch?v=n9xhJrPXop4&t=12s"), "n9xhJrPXop4", "with a time after it")
+        eq(id("https://m.youtube.com/watch?feature=share&v=n9xhJrPXop4"), "n9xhJrPXop4", "v= not first")
+        eq(id("https://youtu.be/n9xhJrPXop4?si=abc"), "n9xhJrPXop4", "a short link")
+        eq(id("https://www.youtube.com/embed/n9xhJrPXop4"), "n9xhJrPXop4", "an embed link")
+        eq(id("www.youtube-nocookie.com/embed/n9xhJrPXop4"), "n9xhJrPXop4", "no scheme, no cookie")
+        eq(id("n9xhJrPXop4"), "n9xhJrPXop4", "the bare code")
+        eq(id(" n9xhJ-PXo_4 "), "n9xhJ-PXo_4", "- and _ are a code's, spaces are not")
+        eq(id(nil), nil, "no trailer")
+        eq(id(""), nil, "an empty one")
+        eq(id("https://vimeo.com/123456789"), nil, "another site")
+        eq(id("https://www.youtube.com/watch?v=short"), nil, "not an id")
+        eq(id("https://www.youtube.com/watch?v=n9xhJrPXop4'%3Cscript"), nil, "nothing a page could run")
+        eq(id("https://evil.example/watch?v=n9xhJrPXop4"), nil, "only YouTube's hosts")
+    }
 }

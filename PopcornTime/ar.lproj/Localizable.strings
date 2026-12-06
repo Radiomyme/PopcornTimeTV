@@ -544,6 +544,9 @@
 
 /* (No Commment) */
 "Trailer" = "إعلان تشويقي";
+"Trailer.OpenOnYouTube" = "شاهد على YouTube";
+"Trailer.Unavailable" = "لا يمكن تشغيل هذا الإعلان هنا";
+"Trailer.Unavailable.Detail" = "يحتفظ به YouTube لموقعه، أو أن الاتصال مقطوع.";
 
 /* (No Commment) */
 "Watched" = "تمت مشاهدته";

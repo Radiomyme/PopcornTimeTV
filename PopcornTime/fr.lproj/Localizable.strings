@@ -148,6 +148,9 @@
 
 /* Play the movie's trailer */
 "Trailer" = "Bande-annonce";
+"Trailer.OpenOnYouTube" = "Voir sur YouTube";
+"Trailer.Unavailable" = "Cette bande-annonce ne peut pas être lue ici";
+"Trailer.Unavailable.Detail" = "YouTube la réserve à son site, ou la connexion est coupée.";
 /* Play the media */
 "Play" = "Lire";
 /* Show other available seasons for the selected show */
