@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5FBE11B682177AC2BCE77E29 /* DownloadsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC8856B5410235D6ED3CA5FD /* DownloadsTabView.swift */; };
 		2E27DCC3EE500A1E8AAD79FD /* MacDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6B8CB480FD8DB6E8D6BB3EF /* MacDownloadsView.swift */; };
 		47E0526DC52371281AACF9C4 /* UIAlertController+Show.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DCB39391E844D4500388374 /* UIAlertController+Show.swift */; };
 		914BC1FB2D3D07EDD50B6990 /* DownloadsCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEFC655C75B0B17194961F6 /* DownloadsCatalog.swift */; };
@@ -1108,6 +1109,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		FC8856B5410235D6ED3CA5FD /* DownloadsTabView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadsTabView.swift; path = PopcornTime/UI/iOS/DownloadsTabView.swift; sourceTree = SOURCE_ROOT; };
 		F6B8CB480FD8DB6E8D6BB3EF /* MacDownloadsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacDownloadsView.swift; path = PopcornTime/UI/Mac/MacDownloadsView.swift; sourceTree = SOURCE_ROOT; };
 		2E30806567FBAB26E29EEA6E /* LaunchIntroStage.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntroStage.swift; sourceTree = "<group>"; };
 		332DD64BFAC0ADDAD6BBD044 /* LaunchIntroOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LaunchIntroOverlay.swift; sourceTree = "<group>"; };
@@ -1963,6 +1965,7 @@
 				FF2AF043940717D951E44537 /* AppNavigation.swift */,
 				70E165C1159CD4ADC17E23CD /* CatalogGrid.swift */,
 				224BD88708A37BB12A9D1EBB /* WatchlistView.swift */,
+				FC8856B5410235D6ED3CA5FD /* DownloadsTabView.swift */,
 				BBE0A61332D00A33B8CEA411 /* MediaDetailSections.swift */,
 				7E5F2CE59BFDFA5B3B26DC7C /* NetworkPathObserver.swift */,
 				7F4E3E36B21F145EE4A70D70 /* IOSDebugHooks.swift */,
@@ -4421,6 +4424,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5FBE11B682177AC2BCE77E29 /* DownloadsTabView.swift in Sources */,
 				47E0526DC52371281AACF9C4 /* UIAlertController+Show.swift in Sources */,
 				914BC1FB2D3D07EDD50B6990 /* DownloadsCatalog.swift in Sources */,
 				592FC46E8CEA242C02A0E8BB /* DownloadsStore.swift in Sources */,

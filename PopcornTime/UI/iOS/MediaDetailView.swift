@@ -24,6 +24,8 @@ struct EpisodeSources: Identifiable {
     /// « Choose Source »'s sheet: a pick starts from the saved position,
     /// decided, whether or not a release is remembered (as on the Apple TV).
     var choosingSource = false
+    /// The release picked is downloaded, not played (a Download button).
+    var isDownload = false
 }
 
 @MainActor
@@ -68,7 +70,8 @@ final class MediaDetailViewModel: ObservableObject {
 
     /// Fetch a specific episode's torrents, **T4P first** then falling back to
     /// EZTV + Torrentio, and publish them for the quality picker.
-    func loadEpisodeSources(_ episode: Episode, showId: String) {
+    /// `forDownload`: the sheet chooses the release to download.
+    func loadEpisodeSources(_ episode: Episode, showId: String, forDownload: Bool = false) {
         guard showId.hasPrefix("tt") else { return }
         loadingSourcesFor = episode.id
         noSourcesMessage = nil
@@ -99,7 +102,9 @@ final class MediaDetailViewModel: ObservableObject {
                 self.noSourcesMessage = title + "\n" + "Torrents could not be found for the specified media.".localized
             } else {
                 self.episodeSources = EpisodeSources(title: title, torrents: merged,
-                                                     episode: self.playable(episode))
+                                                     episode: self.playable(episode),
+                                                     hint: forDownload ? "Downloads.Choose.Hint".localized : nil,
+                                                     isDownload: forDownload)
             }
         }
     }
@@ -533,6 +538,70 @@ private struct PendingPlayback: Identifiable {
     var startPosition: Float
 }
 
+extension PendingPlayback {
+    /// The finished offline download of `media`, from its file at its saved
+    /// position: no stream, so no streamer (a player's close never touches
+    /// the file) and no next-episode card. Nil when there is none.
+    static func offline(_ media: Media, title: String) -> PendingPlayback? {
+        let store = DownloadsStore.shared
+        guard let download = store.finishedDownload(of: media.id),
+              let folder = download.savePath, let name = download.fileName else { return nil }
+        let file = URL(fileURLWithPath: folder).appendingPathComponent(name)
+        let release = store.release(of: media.id)
+        let saved: Float
+        if let movie = media as? Movie {
+            saved = WatchedlistManager<Movie>.movie.currentProgress(movie.id)
+        } else if let episode = media as? Episode {
+            saved = WatchedlistManager<Episode>.episode.currentProgress(episode.id)
+        } else {
+            saved = 0
+        }
+        print("[iOS Detail] \(media.id): the offline download plays (\(name))")
+        return PendingPlayback(url: file, localFile: file, engine: PlaybackRouting.route(forFileName: name),
+                               title: title, streamer: nil, media: media,
+                               isAtmos: release.tags.contains(.atmos),
+                               releaseHintsHDR: !release.tags.isDisjoint(with: [.hdr10, .hdr10Plus, .dolbyVision]),
+                               startPosition: ResumePolicy.startPosition(forSavedProgress: saved))
+    }
+}
+
+/// A finished download played from outside a title's page (the Downloads
+/// tab): the page's player, with its fallback to VLC.
+struct OfflinePlayer: Identifiable {
+    let id = UUID()
+    let media: Media
+    let title: String
+}
+
+struct OfflinePlayerCover: View {
+    let request: OfflinePlayer
+    let onClose: () -> Void
+    @State private var playback: PendingPlayback?
+
+    init(request: OfflinePlayer, onClose: @escaping () -> Void) {
+        self.request = request
+        self.onClose = onClose
+        _playback = State(initialValue: PendingPlayback.offline(request.media, title: request.title))
+    }
+
+    var body: some View {
+        if let playback {
+            PlaybackScreen(playback: playback,
+                           onFallback: { reason, resumeFraction, _ in
+                               guard var current = self.playback, current.engine != .vlc else { return }
+                               print("[iOS Downloads] native player → VLC fallback (\(reason))")
+                               current.engine = .vlc
+                               current.startPosition = resumeFraction
+                               self.playback = current
+                           },
+                           onClose: onClose)
+        } else {
+            // The file went away meanwhile: nothing to play.
+            Color.black.ignoresSafeArea().onAppear(perform: onClose)
+        }
+    }
+}
+
 /// The full-screen player for one `PendingPlayback`.
 private struct PlaybackScreen: View {
     let playback: PendingPlayback
@@ -816,6 +885,10 @@ struct MediaDetailView: View {
     @Environment(\.mediaStackTab) private var stackTab
     @StateObject private var viewModel = MediaDetailViewModel()
     @State private var pendingPlayback: PendingPlayback?
+    /// A download that does not fit: why (`DownloadsStore.start`).
+    @State private var downloadNotice: String?
+    /// A download whose Stop / Delete asks first (`IOSDownloadDeleteAlert`).
+    @State private var downloadToDelete: String?
     @State private var startingStream = false
     /// The player's cover is on screen, until its dismissal is over
     /// (`onDismiss`): `pendingPlayback` is cleared as it starts to go.
@@ -1041,6 +1114,9 @@ struct MediaDetailView: View {
             QualityPickerSheet(title: sources.title, torrents: sources.torrents, remembered: sources.remembered,
                                hint: sources.hint) { torrent in
                 viewModel.episodeSources = nil
+                if sources.isDownload {
+                    return startDownload(torrent, media: sources.episode ?? sources.playMedia ?? media)
+                }
                 playPicked(torrent, media: sources.episode ?? sources.playMedia ?? media, sources: sources.torrents,
                            remembered: sources.remembered, choosingSource: sources.choosingSource)
             }
@@ -1052,6 +1128,13 @@ struct MediaDetailView: View {
         } message: {
             Text(verbatim: viewModel.noSourcesMessage ?? "")
         }
+        .alert("Downloads.NoSpace.Title",
+               isPresented: Binding(get: { downloadNotice != nil }, set: { if !$0 { downloadNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: downloadNotice ?? "")
+        }
+        .modifier(IOSDownloadDeleteAlert(id: $downloadToDelete))
         .alert("Cellular Data is turned off for streaming",
                isPresented: Binding(get: { cellularRequest != nil },
                                     set: { if !$0 { cellularRequest = nil } })) {
@@ -1222,12 +1305,15 @@ struct MediaDetailView: View {
             ForEach(episodes, id: \.id) { episode in
                 let mark = viewModel.episodeMarks[episode.id]
                 Button {
+                    // Downloaded: its file, at once — offline too.
+                    if playDownloaded(viewModel.playable(episode)) { return }
                     viewModel.loadEpisodeSources(episode, showId: show.id)
                 } label: {
                     EpisodeRow(episode: episode,
                                mark: mark,
                                isLoading: viewModel.loadingSourcesFor == episode.id,
                                isNext: viewModel.nextEpisode?.id == episode.id)
+                        .overlay(alignment: .topTrailing) { IOSDownloadMark(mediaID: episode.id).padding(6) }
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.loadingSourcesFor != nil || !episode.isAvailableToPlay)
@@ -1241,6 +1327,9 @@ struct MediaDetailView: View {
                             Label("Mark as Watched", systemImage: "eye")
                         }
                     }
+                    IOSDownloadMenuItems(mediaID: episode.id,
+                                         start: { viewModel.loadEpisodeSources(episode, showId: show.id, forDownload: true) },
+                                         perform: { performDownload($0, on: episode.id) })
                 }
             }
         }
@@ -1402,6 +1491,8 @@ struct MediaDetailView: View {
     private var actionRow: some View {
         HStack(spacing: 12) {
             Button {
+                // Downloaded: its file, at once — offline too.
+                if let target = downloadedPlayTarget, playDownloaded(target) { return }
                 // Before the sources are in, the press is kept and starts
                 // when they are; a second press cancels it.
                 viewModel.pressPlay(picksAlone: !autoQuality.isEmpty) { playFirstAvailable() }
@@ -1444,7 +1535,7 @@ struct MediaDetailView: View {
                 .frame(maxWidth: horizontalSizeClass == .compact ? .infinity : 300, minHeight: 36)
             }
             .glassActionStyle(prominent: true)
-            .disabled(!viewModel.canPressPlay)
+            .disabled(!viewModel.canPressPlay && downloadedPlayTarget == nil)
             // Touch and hold: « Choose Source », the sheet whatever
             // « Resume » or the automatic quality would play.
             .contextMenu {
@@ -1506,9 +1597,69 @@ struct MediaDetailView: View {
                 }
                 .glassActionStyle()
                 .accessibilityLabel(viewModel.isMovieWatched ? Text("Mark as Unwatched") : Text("Mark as Watched"))
+
+                IOSDownloadButton(mediaID: media.id,
+                                  title: viewModel.enrichedMovie?.title ?? media.title,
+                                  canStart: !viewModel.torrents.isEmpty,
+                                  start: downloadMovie,
+                                  perform: { performDownload($0, on: media.id) })
             }
 
             if horizontalSizeClass != .compact { Spacer(minLength: 0) }
+        }
+    }
+
+    // MARK: Downloads
+
+    /// What Play starts when it is downloaded: the movie, or the episode
+    /// Play starts — nil when it is not.
+    private var downloadedPlayTarget: Media? {
+        guard let target = viewModel.defaultPlaybackMedia ?? (media as? Movie),
+              DownloadsStore.shared.finishedDownload(of: target.id) != nil else { return nil }
+        return target
+    }
+
+    /// Plays the finished download of `playMedia` in the page's player;
+    /// false when there is none.
+    private func playDownloaded(_ playMedia: Media) -> Bool {
+        let title = (playMedia as? Episode).map { "S\($0.season)E\($0.episode)" + ($0.title.isEmpty ? "" : " · \($0.title)") }
+            ?? playMedia.title
+        guard pendingPlayback == nil, !startingStream,
+              let playback = PendingPlayback.offline(playMedia, title: title) else { return false }
+        viewModel.cancelPendingPlay()
+        pendingPlayback = playback
+        return true
+    }
+
+    /// The movie's releases, to choose the one to download.
+    private func downloadMovie() {
+        guard let movie = viewModel.enrichedMovie else { return }
+        let torrents = viewModel.torrents
+        guard !torrents.isEmpty else { return }
+        viewModel.episodeSources = EpisodeSources(title: movie.title, torrents: torrents, playMedia: movie,
+                                                  hint: "Downloads.Choose.Hint".localized, isDownload: true)
+    }
+
+    /// The release picked for a download: started, or why it cannot be.
+    private func startDownload(_ torrent: Torrent, media downloadMedia: Media) {
+        if case .noSpace(let message) = DownloadsStore.shared.start(downloadMedia, torrent: torrent) {
+            downloadNotice = message
+        }
+    }
+
+    /// A download's menu (the movie's button, an episode's).
+    private func performDownload(_ action: DownloadsAction, on id: String) {
+        let store = DownloadsStore.shared
+        switch action {
+        case .play:
+            if let target = store.media(of: id) ?? viewModel.defaultPlaybackMedia, target.id == id {
+                _ = playDownloaded(target)
+            }
+        case .pause: store.pause(id)
+        case .resume: store.resume(id)
+        case .retry: store.retry(id)
+        case .delete: downloadToDelete = id
+        case .showDownloads: router?.selection = .downloads
         }
     }
 

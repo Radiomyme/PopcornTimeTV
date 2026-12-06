@@ -1,6 +1,7 @@
 
 
 import SwiftUI
+import Combine
 import PopcornKit
 
 /// The root of the iOS app: the iOS 26 tab bar on an iPhone (it shrinks while
@@ -19,6 +20,9 @@ struct RootTabView: View {
     /// another sheet (`LanguagesLaunchQueue`).
     @State private var showLanguages = false
     @State private var languagesQueue = LanguagesLaunchQueue()
+    /// The Downloads tab's badge: the downloads running or waiting. Only the
+    /// count is followed, not each progress tick.
+    @State private var activeDownloads = DownloadsStore.shared.activeCount
 
     var body: some View {
         TabView(selection: Bindable(router).selection) {
@@ -38,12 +42,18 @@ struct RootTabView: View {
                 MediaStack(tab: .watchlist) { WatchlistView() }
             }
 
+            Tab("Downloads", systemImage: "arrow.down.circle", value: AppTab.downloads) {
+                MediaStack(tab: .downloads) { DownloadsTabView() }
+            }
+            .badge(activeDownloads)
+
             Tab(value: AppTab.search, role: .search) {
                 MediaStack(tab: .search) { SearchView() }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
+        .onReceive(DownloadsStore.shared.$entries.map(DownloadsCatalog.activeCount).removeDuplicates()) { activeDownloads = $0 }
         .environment(router)
         // popcorntime://movie/tt…, show/…, play/…, search?q=…, tab/<name>
         // (PopcornKit's `DeepLink`). Trakt's redirect has the same scheme:

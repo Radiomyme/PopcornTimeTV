@@ -58,6 +58,16 @@ struct PopcornTimeApp: App {
         // strand ~2× the movie size on disk.
         purgeOrphanTorrentDownloads()
 
+        // Offline downloads (Documents/Downloads, kept out of the iCloud
+        // backup): the progress saved as they go, the ones running at the
+        // last quit resumed. iOS suspends the app soon after it leaves the
+        // screen: they pause then, and go on when it comes back.
+        #if DEBUG
+        // `-PTDebugDownloadFixtures`: made-up downloads, before the manager loads.
+        DownloadsDebug.prepareAtLaunch()
+        #endif
+        DownloadsStore.shared.start()
+
         // Known before the first Play: is the connection cellular data or a
         // personal hotspot (`CellularStreamingPolicy`)?
         NetworkPathObserver.shared.start()
