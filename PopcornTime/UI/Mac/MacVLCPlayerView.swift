@@ -1305,6 +1305,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
     /// « Show Earlier / Later » of the subtitle menu (all of VLC's subtitles).
     func stepSubtitleDelay(by seconds: Double) {
+        chrome.noteActivity() // a menu's pick: the controls stay a moment
         subtitleDelay = MacVLCDelay.stepped(subtitleDelay, by: seconds)
         player.currentVideoSubTitleDelay = MacVLCDelay.microseconds(subtitleDelay)
     }
@@ -1316,6 +1317,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
     /// « Sound Earlier / Later » of the audio menu.
     func stepAudioDelay(by seconds: Double) {
+        chrome.noteActivity()
         audioDelay = MacVLCDelay.stepped(audioDelay, by: seconds)
         player.currentAudioPlaybackDelay = MacVLCDelay.microseconds(audioDelay)
     }
@@ -1410,6 +1412,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// The user's pick (menu, sheet): the automatic one sets the track
     /// itself. The profile's taste learns it.
     func selectAudioTrack(id: String) {
+        chrome.noteActivity()
         didAutoSelectAudio = true // the user's choice wins from now on
         if let track = player.audioTracks.first(where: { $0.trackId == id }) {
             track.isSelectedExclusively = true
@@ -1421,6 +1424,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
     /// The user's pick, as `selectAudioTrack(id:)`.
     func selectSubtitle(_ choice: SubtitleChoice) {
+        chrome.noteActivity()
         userChoseSubtitle = true
         switch choice {
         case .off:
