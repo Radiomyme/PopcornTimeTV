@@ -182,11 +182,33 @@ struct HomeLayout: Equatable {
 
     /// Longest side a backdrop is decoded at, in pixels, on a screen of
     /// `scale`: the hero's drawn size, capped at the sources' (1920 wide; a
-    /// Retina Mac window draws them larger and gets 2560, as its detail
-    /// pages do).
+    /// wide iPad draws them larger and gets 2560; a Mac window up to the
+    /// largest backdrops, 3840, as its title pages do).
     func heroPixelSize(scale: CGFloat) -> CGFloat {
-        // The 16:9 backdrop fills the hero: as tall as it, or as wide.
-        let drawnWidth = max(width, heroHeight * 16 / 9)
-        return min((drawnWidth * max(scale, 1)).rounded(.up), sizeClass == .wide ? 2560 : 1920)
+        let cap: CGFloat
+        switch sizeClass {
+        case .wide: cap = HomeLayout.widestBackdrop
+        case .compact, .regular: cap = 1920
+        }
+        return HomeLayout.backdropPixels(filling: CGSize(width: width, height: heroHeight), scale: scale, cap: cap)
+    }
+
+    /// The widest backdrop a wide layout decodes: on the Mac the sources'
+    /// largest (metahub's and TMDB's 3840), for a full-screen Retina or 5K
+    /// window; 2560 on an iPad.
+    static var widestBackdrop: CGFloat {
+        #if os(macOS)
+        return 3840
+        #else
+        return 2560
+        #endif
+    }
+
+    /// Longest side, in pixels, of a 16:9 backdrop that fills `size`
+    /// (points) on a screen of `scale`: as tall as the box, or as wide —
+    /// never more than `cap`.
+    static func backdropPixels(filling size: CGSize, scale: CGFloat, cap: CGFloat) -> CGFloat {
+        let drawnWidth = max(size.width, size.height * 16 / 9)
+        return min((drawnWidth * max(scale, 1)).rounded(.up), cap)
     }
 }

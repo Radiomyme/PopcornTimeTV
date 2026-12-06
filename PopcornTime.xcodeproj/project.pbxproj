@@ -45,6 +45,8 @@
 		08F2C36F1936E91B26788F5B /* NetworkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0F9CFC1E6F296400860852 /* NetworkManager.swift */; };
 		08F8A350078EA8A0E690AC50 /* HomeCardMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22F85F2B92BDB15700534691 /* HomeCardMenu.swift */; };
 		093095C5E3B3AE3A1345867B /* HomeCollage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD496D346ADD1AB9B388BE8 /* HomeCollage.swift */; };
+		0CC87775BE9FFBF551B5CE43 /* HomeCollage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD496D346ADD1AB9B388BE8 /* HomeCollage.swift */; };
+		CC6B8F2D4D692A3188171B9B /* HomeCollage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD496D346ADD1AB9B388BE8 /* HomeCollage.swift */; };
 		0930D5907F3CA9AEEC97BCC5 /* OAuthCredential.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0F9D651E6F2CEB00860852 /* OAuthCredential.swift */; };
 		09358FC069E1A94A273160AC /* PopcornKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 383706534E1BC6C3E1A47C8A /* PopcornKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		0948BED322374A13668E72F9 /* LoadingPhase.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD48D854255C13ED3B2D36E7 /* LoadingPhase.swift */; };
@@ -4371,6 +4373,7 @@
 				B4C3A2C81A0C8AF83FE31E81 /* HomeSettingsModel.swift in Sources */,
 				A866110302B167753A91CDF7 /* HomeStyle.swift in Sources */,
 				BF7B31DC904356866807CB71 /* HomeArtwork.swift in Sources */,
+				CC6B8F2D4D692A3188171B9B /* HomeCollage.swift in Sources */,
 				EB0EEC94B32723345C4305DD /* HomeCards.swift in Sources */,
 				08F8A350078EA8A0E690AC50 /* HomeCardMenu.swift in Sources */,
 				7997264A5A5C6136D6FE0C98 /* HomeShelfRow.swift in Sources */,
@@ -4479,6 +4482,7 @@
 				B9BB0A54F1EDE51B3DE10575 /* HomeSettingsModel.swift in Sources */,
 				3480B337DD59EBCB0C10ECD2 /* HomeStyle.swift in Sources */,
 				C7E31EA51F403FA988C15DC8 /* HomeArtwork.swift in Sources */,
+				0CC87775BE9FFBF551B5CE43 /* HomeCollage.swift in Sources */,
 				33B33D555FA1B3F824F9A49F /* HomeCards.swift in Sources */,
 				961D6F7A166FB96E7D400A4D /* HomeCardMenu.swift in Sources */,
 				04A2208063AC6E8D9CA81969 /* HomeShelfRow.swift in Sources */,
