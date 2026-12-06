@@ -149,12 +149,8 @@ struct HomeArtwork<Placeholder: View>: View {
     private func picture(_ url: URL, need: ArtworkNeed) async -> GlassPlatformImage? {
         let priority: ArtworkPriority = deferred ? .prefetch : .visible
         guard let image = await GlassImageCache.shared.image(for: url, need: need, priority: priority) else { return nil }
-        guard rejectsMontages else { return image }
-        if let isMontage = HomeMontages.shared.verdict(url) { return isMontage ? nil : image }
-        guard let cgImage = image.glassCGImage else { return image }
-        let isMontage = await Task.detached(priority: .utility) { HomeCollage.isCollage(cgImage) }.value
-        HomeMontages.shared.note(url, isMontage: isMontage)
-        return isMontage ? nil : image
+        guard rejectsMontages, let cgImage = image.glassCGImage else { return image }
+        return await HomeMontages.shared.isMontage(cgImage, of: url) ? nil : image
     }
 
     /// The picture in memory for `url` at this size; for a view that turns
@@ -178,10 +174,26 @@ final class HomeMontages: @unchecked Sendable {
         lock.withLock { verdicts[url] }
     }
 
-    func note(_ url: URL, isMontage: Bool) {
+    /// Whether `image`, the picture of `url`, is a montage: measured once,
+    /// off the main thread.
+    func isMontage(_ image: CGImage, of url: URL) async -> Bool {
+        if let verdict = verdict(url) { return verdict }
+        let isMontage = await Task.detached(priority: .utility) { HomeCollage.isCollage(image) }.value
         lock.withLock {
             if verdicts.count >= 2000 { verdicts.removeAll() }
             verdicts[url] = isMontage
+        }
+        return isMontage
+    }
+
+    /// Loads `url` for `need` behind every picture a screen waits for, and
+    /// measures it: the carousel's next page is then shown at once.
+    func prefetch(_ url: URL, need: ArtworkNeed) {
+        guard verdict(url) == nil else { return }
+        Task.detached(priority: .utility) { [self] in
+            guard let image = await GlassImageCache.shared.image(for: url, need: need, priority: .prefetch),
+                  let cgImage = image.glassCGImage else { return }
+            _ = await isMontage(cgImage, of: url)
         }
     }
 }

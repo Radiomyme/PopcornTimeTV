@@ -220,7 +220,10 @@ extension HomeHeroPage {
     /// backdrop decoded at twice its side would be a 3840-pixel file whole.
     static func prefetch(_ item: HomeItem, layout: HomeLayout, scale: CGFloat) {
         if let backdrop = backdropURLs(of: item).first {
-            ArtworkPrefetcher.shared.prefetch(urls: [backdrop], need: ArtworkNeed(longestSide: layout.heroPixelSize(scale: scale)))
+            let need = ArtworkNeed(longestSide: layout.heroPixelSize(scale: scale))
+            ArtworkPrefetcher.shared.prefetch(urls: [backdrop], need: need)
+            // Measured ahead too (`HomeCollage`), on the same load.
+            HomeMontages.shared.prefetch(backdrop, need: need)
         }
         if let logo = item.logoURL {
             ArtworkPrefetcher.shared.prefetch(urls: [logo], need: ArtworkNeed(longestSide: HomeHeroLogo.pixelSize(layout: layout, scale: scale)))
