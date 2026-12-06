@@ -150,7 +150,10 @@ struct MacPlayerView: View {
                         current = next
                     }
                 }
+                // Back to full screen afterwards, as `startNext` does: the
+                // next session (the download, the pick) consumes the flag.
                 if let controller = upNext.controller {
+                    upNext.reentersFullScreen = controller.isInFullScreen
                     controller.leaveVideoFullScreen { controller.stopForNextEpisode(then: lookUp) }
                 } else {
                     lookUp()

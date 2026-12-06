@@ -881,6 +881,9 @@ struct MediaDetailView: View {
     @State private var handedRequest: MediaPageRequest?
     /// Names this page to the router (`AppRouter.pageAppeared`).
     @State private var pageToken = UUID()
+    /// Its tab's stack depth when the page appeared: shorter when it
+    /// leaves, the page was popped (not covered, nor a tab switch).
+    @State private var stackDepth = 0
     @Environment(AppRouter.self) private var router: AppRouter?
     @Environment(\.mediaStackTab) private var stackTab
     @StateObject private var viewModel = MediaDetailViewModel()
@@ -1050,7 +1053,10 @@ struct MediaDetailView: View {
         }
         .onAppear {
             viewModel.refreshWatchState(of: media)
-            if let stackTab { router?.pageAppeared(pageToken, media: media, in: stackTab) { reopen($0) } }
+            if let stackTab, let router {
+                router.pageAppeared(pageToken, media: media, in: stackTab) { reopen($0) }
+                stackDepth = router.path(for: stackTab).wrappedValue.count
+            }
             isShown = true
             playTheme()
         }
@@ -1061,6 +1067,13 @@ struct MediaDetailView: View {
             stopTheme()
             viewModel.cancelPendingPlay()
             if let stackTab { router?.pageDisappeared(pageToken, in: stackTab) }
+            // Popped (Back, a swipe) while its stream was being prepared: no
+            // player will show it, so it stops — and the page, gone, holds
+            // no link or theme back for the rest of the session.
+            if startingStream, pendingPlayback == nil, !isCoverUp, let stackTab, let router,
+               router.path(for: stackTab).wrappedValue.count < stackDepth {
+                cancelStream()
+            }
             // A page that leaves with no player up holds no link back.
             if !isPlayerUp { router?.playerChanged(pageToken, isUp: false) }
         }
