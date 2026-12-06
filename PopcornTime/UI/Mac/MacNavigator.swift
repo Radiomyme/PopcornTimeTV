@@ -116,6 +116,9 @@ final class MacNavigator: ObservableObject {
     /// « Who's Watching? » as a sheet on this window (Popcorn Time ›
     /// Switch Profile…).
     @Published var showsProfilePicker = false
+    /// The window this navigator shows (`MacNavigatorWindowReader`): a
+    /// context menu's Play brings it forward.
+    weak var window: NSWindow?
 
     /// The Home has been shown in this window: its page then stays alive
     /// under the other sections (`MacRootView`), so that coming back finds

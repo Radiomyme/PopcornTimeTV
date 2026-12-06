@@ -427,7 +427,7 @@ struct MacGlassRelatedShelf: View {
     /// then its Play).
     private func playMenuItem(_ media: Media) -> some View {
         Button {
-            MacPlayTitle.play(media, in: navigator ?? MacFrontNavigator.shared.navigator)
+            MacPlayTitle.playFromMenu(media, in: navigator ?? MacFrontNavigator.shared.navigator)
         } label: {
             Label { Text("Play") } icon: { Image(systemName: "play.fill") }
         }

@@ -74,6 +74,7 @@ struct MacRootView: View {
         .environmentObject(navigator)
         .environment(\.macWindowNavigator, navigator)
         .environmentObject(navigator.library)
+        .background(MacNavigatorWindowReader(navigator: navigator))
         // The Go menu acts on the window in front (MacCommands): the last
         // window that had the keyboard (`MacFrontNavigator`, below).
         .onAppear {
@@ -431,6 +432,31 @@ private final class MacKeptSize {
 /// The AppKit window the main scene's content is drawn in, as soon as it has
 /// one (put by `MacMainWindowScene`, around « Who's Watching? » and the root
 /// view alike).
+/// Tells a window's navigator its window (`MacNavigator.window`).
+private struct MacNavigatorWindowReader: NSViewRepresentable {
+    let navigator: MacNavigator
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.navigator = navigator
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) {}
+
+    final class ReaderView: NSView {
+        weak var navigator: MacNavigator?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { navigator?.window = window }
+        }
+
+        /// Never a click's target.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 struct MacWindowReader: NSViewRepresentable {
     func makeNSView(context: Context) -> ReaderView { ReaderView() }
     func updateNSView(_ view: ReaderView, context: Context) {}

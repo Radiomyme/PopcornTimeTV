@@ -231,7 +231,7 @@ private struct MacPosterLinkBody<Item: MacCatalogItem>: View {
         }
         .contextMenu {
             Button {
-                MacPlayTitle.play(item, in: navigator ?? MacFrontNavigator.shared.navigator)
+                MacPlayTitle.playFromMenu(item, in: navigator ?? MacFrontNavigator.shared.navigator)
             } label: {
                 Label { Text("Play") } icon: { Image(systemName: "play.fill") }
             }
@@ -320,6 +320,18 @@ enum MacPlayTitle: Hashable {
         // A double click on Play: its second click must not land on the
         // page's own buttons.
         MacDoubleClick.swallowSecondClick()
+    }
+
+    /// A context menu's Play: the window clicked (a right click leaves it
+    /// behind, not key) comes forward first, so its page and its player
+    /// are seen and get the keyboard.
+    @MainActor
+    static func playFromMenu(_ media: Media, in navigator: MacNavigator?) {
+        if let window = navigator?.window, !window.isKeyWindow {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+        play(media, in: navigator)
     }
 }
 
