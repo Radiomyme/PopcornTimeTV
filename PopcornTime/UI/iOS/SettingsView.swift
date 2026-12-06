@@ -2,6 +2,7 @@
 
 import SwiftUI
 import PopcornKit
+import PopcornTorrent
 
 /// Settings, opened by the gear of the root screens (a sheet of
 /// `RootTabView`). Same UserDefaults keys as the tvOS and macOS settings, so
@@ -42,6 +43,11 @@ struct SettingsView: View {
     /// A screen of the streaming section pushed by a DEBUG launch
     /// (`-PTDebugSettingsScreen`).
     @State private var pushedScreen: StreamingSettingsScreen?
+    /// « Clear Cache », as on the Apple TV and the Mac. A stream may still
+    /// be loading behind another tab (the player is not up yet): its folder
+    /// is kept while it runs (`timeSinceStart` is 0 once it is cancelled).
+    @StateObject private var cache = AppCacheModel(streamsInUse: { (PTTorrentStreamer.current?.timeSinceStart ?? 0) > 0 })
+    @State private var confirmsClear = false
 
     /// The stored card time, one of the choices (anything else reads as 60 s).
     private var upNextCardLead: Binding<Int> {
@@ -173,6 +179,24 @@ struct SettingsView: View {
                 }
             }
 
+            Section {
+                Button {
+                    confirmsClear = true
+                } label: {
+                    LabeledContent {
+                        if cache.isClearing { ProgressView() } else { Text(verbatim: cache.sizeText) }
+                    } label: {
+                        Text("Clear Cache")
+                    }
+                }
+                .disabled(cache.isClearing || cache.bytes == nil)
+                .accessibilityIdentifier("Settings.ClearCache")
+            } header: {
+                Text("Storage")
+            } footer: {
+                Text("Temporary video files, posters and network caches.")
+            }
+
             Section("Sources") {
                 LabeledContent("Movies", value: "YTS · Time4Popcorn")
                 LabeledContent("Shows", value: "EZTV · TVMaze · Time4Popcorn")
@@ -195,12 +219,30 @@ struct SettingsView: View {
         .sheet(isPresented: $showWhatsNew) {
             WhatsNewView { showWhatsNew = false }
         }
+        .alert("Clear Cache", isPresented: $confirmsClear) {
+            Button("Clear Cache", role: .destructive) {
+                cache.clear()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(String(format: "About %@ will be freed.".localized, cache.sizeText))
+        }
+        .alert("Cache Cleared", isPresented: Binding(get: { cache.reclaimed != nil }, set: { if !$0 { cache.reclaimed = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            if let reclaimed = cache.reclaimed, reclaimed > 0 {
+                Text(String(format: "%@ reclaimed.".localized, AppCacheModel.format(reclaimed)))
+            } else {
+                Text("Cache was already empty, no disk space was reclaimed.")
+            }
+        }
         .navigationDestination(item: $pushedScreen) { screen in
             StreamingSettingsDestination(screen: screen, store: streaming)
         }
         .onAppear {
             reloadHomeSettings()
             streaming.reload()
+            cache.measure()
             #if DEBUG
             if pushedScreen == nil, let screen = IOSDebugHooks.takeSettingsScreen() { pushedScreen = screen }
             #endif

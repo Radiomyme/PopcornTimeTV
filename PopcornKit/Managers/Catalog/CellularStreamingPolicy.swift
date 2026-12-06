@@ -26,3 +26,23 @@ public enum CellularStreamingPolicy {
         defaults.set(true, forKey: defaultsKey)
     }
 }
+
+/// Why a connection is worth a question before a stream on the Mac
+/// (`NWPath`): the Mac's « Stream on Hotspot or Low Data Mode » setting is
+/// `CellularStreamingPolicy`'s, and its question says which of the two.
+public enum MeteredConnection: Equatable {
+    /// Cellular data or a personal hotspot (`isExpensive`).
+    case hotspot
+    /// Low Data Mode, on a network that is not expensive (`isConstrained`).
+    case lowData
+
+    public init?(isExpensive: Bool, isConstrained: Bool) {
+        if isExpensive {
+            self = .hotspot
+        } else if isConstrained {
+            self = .lowData
+        } else {
+            return nil
+        }
+    }
+}

@@ -756,6 +756,21 @@
 "The automatic choice stays at or below it. Higher sources stay in the list." = "The automatic choice stays at or below it. Higher sources stay in the list.";
 "If the picture flickers, try HDR10." = "If the picture flickers, try HDR10.";
 "Your TV: %@." = "Your TV: %@.";
+/* iPhone, iPad and Mac: the « Dolby Vision 8.1 » setting's line (%@ = the HDR formats the display takes). */
+"Your display: %@." = "Your display: %@.";
+/* Mac: the question before a stream on a metered connection (an iPhone's hotspot, or Low Data Mode), and its setting. */
+"Hotspot.Title" = "Stream on a personal hotspot?";
+"Hotspot.Message" = "A film can use several gigabytes of mobile data.";
+"Hotspot.LowData.Title" = "Stream in Low Data Mode?";
+"Hotspot.LowData.Message" = "Low Data Mode is on for this network. A film can use several gigabytes.";
+"Hotspot.AlwaysAllow" = "Always Allow";
+"Settings.StreamOnHotspot" = "Stream on Hotspot or Low Data Mode";
+"Settings.StreamOnHotspot.Footer" = "When this is off, Popcorn Time asks before streaming on a personal hotspot or in Low Data Mode.";
+/* Mac: a stream that does not fit the disk; the button opens System Settings › Storage. */
+"DiskFull.Mac.Title" = "Not enough space on this Mac";
+"DiskFull.Mac.Message" = "Free some space on this Mac, then try again.";
+"DiskFull.Freeing" = "Making room…";
+"DiskFull.ManageStorage" = "Manage Storage…";
 "The automatic choice stays at or below the maximum resolution." = "The automatic choice stays at or below the maximum resolution.";
 "Prefer Your Language" = "Prefer Your Language";
 "A release in your audio language comes before a higher resolution in another language." = "A release in your audio language comes before a higher resolution in another language.";

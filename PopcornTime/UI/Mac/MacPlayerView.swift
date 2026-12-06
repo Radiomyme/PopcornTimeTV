@@ -59,16 +59,20 @@ struct MacPlayerView: View {
                                      choosing = alternatives(to: active)
                                  },
                                  onSwitch: { torrent, fraction in
-                                     let lighter = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
-                                                                      sources: active.knownSources, startFraction: fraction)
+                                     let next = MacPendingPlayback(torrent: torrent, media: active.media, title: active.title,
+                                                                   sources: active.knownSources, startFraction: fraction)
                                      // Accepted over a video in AVKit's full screen: its
                                      // view leaves it first (not torn down inside it), and
-                                     // the lighter release's view goes back to it.
+                                     // the lighter release's view goes back to it. The
+                                     // stream playing stops, its data deleted and its
+                                     // space back, before the next one measures the disk.
                                      if let controller = upNext.controller {
                                          upNext.reentersFullScreen = controller.isVideoFullScreen
-                                         controller.leaveVideoFullScreen { current = lighter }
+                                         controller.leaveVideoFullScreen {
+                                             controller.stopForNextEpisode { current = next }
+                                         }
                                      } else {
-                                         current = lighter
+                                         current = next
                                      }
                                  },
                                  upNext: upNext,
@@ -83,6 +87,8 @@ struct MacPlayerView: View {
         // session's: `MacPlayerChrome`, in the sheet or over a full-screen video.)
         // The sheet closes: nothing starts.
         .onDisappear { upNext.playerClosed() }
+        // On a hotspot or in Low Data Mode: asked first (`CellularStreamingPolicy`).
+        .meteredNetworkQuestion()
         #if DEBUG
         .onChange(of: upNext.card?.kind) { _, kind in
             guard let kind, let card = upNext.card else { return }
@@ -468,7 +474,10 @@ private struct MacPlayerSession: View {
         }
         .onDisappear {
             MacPlaybackCommandCenter.shared.setKeyboard(false, session: controller)
-            controller.stop()
+            // Its data goes, as on the Apple TV: the next stream never reuses
+            // it. (A stream joined to a download is only a guest of its file:
+            // PopcornTorrent never deletes that.)
+            controller.stop(deletingData: true)
         }
         .onChange(of: controlActiveState, initial: true) { _, state in
             MacPlaybackCommandCenter.shared.setKeyboard(state == .key, session: controller)
@@ -571,6 +580,10 @@ private struct MacPlayerSession: View {
             }
             if controller.resumeQuestion != nil {
                 // The question's own buttons are the only ones.
+            } else if let failure = controller.startFailure {
+                MacStartFailureActions(failure: failure, hasAlternatives: !alternatives.isEmpty,
+                                       retry: { controller.retryStream(with: $0) },
+                                       chooseAnotherSource: { onChooseAnotherSource(playback.torrent) })
             } else if controller.episodeNotInTorrent {
                 // A season pack without the episode: the title's other releases.
                 if !alternatives.isEmpty {
@@ -855,6 +868,8 @@ final class MacPlayerController: ObservableObject {
     /// The stream failed because the torrent lacks the episode (a season
     /// pack, PopcornTorrent -9): the loading screen offers another source.
     @Published private(set) var episodeNotInTorrent = false
+    /// The stream did not start: what the loading screen offers (`MacStreamRecovery`).
+    @Published var startFailure: MacStartFailure?
     /// The download against the release's bitrate (`BandwidthDeficitBanner`).
     @Published private(set) var deficitMonitor: BandwidthDeficitMonitor?
     /// The offer shown now (DEBUG snapshots).
@@ -911,10 +926,14 @@ final class MacPlayerController: ObservableObject {
     private var statsTimer: Timer?
     /// The `[Start]` trace's first-frame mark (`attachPlayer`).
     private var firstFrameWatch: FirstFrameWatch?
-    private var stopped = false
+    private(set) var stopped = false
     /// The controllers that started a stream (weak): one still playing in
     /// another window keeps the purge before a new stream away (`start`).
     private static let liveControllers = NSHashTable<MacPlayerController>.weakObjects()
+    /// A stream other than `controller`'s runs (« Clear Cache » keeps its folder).
+    static func hasLiveStream(besides controller: MacPlayerController? = nil) -> Bool {
+        liveControllers.allObjects.contains { $0 !== controller && !$0.stopped }
+    }
     private var loggedAtmosVerdict = false
     private var engineLine = "…"
     /// What AVPlayer plays (master playlist / torrent HTTP endpoint): the
@@ -994,7 +1013,7 @@ final class MacPlayerController: ObservableObject {
     private var startFraction: Float = 0
     /// Where the user already chose to start (a switch to a lighter
     /// release): wins over the saved position, never asked about.
-    private var decidedStart: Float?
+    private(set) var decidedStart: Float?
     /// The start seek waits for the item to be ready.
     private var startSeekObservation: NSKeyValueObservation?
     /// A start seek is to come: its item is not ready yet.
@@ -1288,6 +1307,7 @@ final class MacPlayerController: ObservableObject {
                 // Nothing loads or plays any more: the Mac may sleep while
                 // the message waits for the user.
                 MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
+                self.handleStartFailure(failure, message: message)
             }
         }, selectFileToStream: streamer.measuringSelection(PTTorrentStreamer.fileSelection(for: magnet, media: playback.media,
                                                                                       torrent: playback.torrent, log: "[Player]")))

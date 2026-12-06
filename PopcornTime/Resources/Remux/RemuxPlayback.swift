@@ -1403,8 +1403,9 @@ final class RemuxPlayback {
         self.streamer = streamer
         self.lockedHadStreamer = streamer != nil
         self.isAtmos = isAtmos
-        // The "remux-" prefix is what purgeOrphanTorrentDownloads() sweeps.
-        self.outputDir = (Self.outputParentOverride ?? FileManager.default.temporaryDirectory)
+        // The "remux-" prefix is what purgeOrphanTorrentDownloads() sweeps, in
+        // the app's streams folder (the Mac's is not the shared $TMPDIR).
+        self.outputDir = (Self.outputParentOverride ?? StreamStorageLocation.current)
             .appendingPathComponent("remux-\(UUID().uuidString.prefix(8))")
         self.boundedSession = BoundedStorageSession.session(for: streamer)
         var schedule = Self.subtitleSyncScheduleOverride ?? .standard
@@ -2862,12 +2863,17 @@ final class RemuxPlayback {
         options.releaseTaggedAtmos = isAtmos
         options.releaseHintsHDR = releaseHintsHDR
         let storedMode = DolbyVisionPlaybackMode.stored()
-        let displayDV = PlaybackCapabilities.current.dolbyVision
+        let displayDV = DolbyVisionPlaybackMode.automaticKeepsDolbyVision(
+            displayTakesDolbyVision: PlaybackCapabilities.current.dolbyVision,
+            decodesDolbyVision: PlaybackCapabilities.decodesDolbyVision,
+            rendersOnDevice: DolbyVisionPlaybackMode.rendersOnDevice)
         options.dolbyVisionMode = storedMode.resolved(displaySupportsDolbyVision: displayDV)
-        #if os(tvOS)
+        #if os(tvOS) || os(macOS)
         // HDR10+ made from the Dolby Vision 8.1 RPUs: the Apple TV 4K (3rd
-        // generation and later) sends it to an HDR10+ TV. iOS and the Mac keep
-        // a file's own HDR10+ only.
+        // generation and later) sends it to an HDR10+ TV; on the Mac it is
+        // the same stream a file carrying its own HDR10+ gives (cdm4), which
+        // the Mac's own tone mapping can use. iOS keeps a file's own HDR10+
+        // only.
         options.hdr10PlusFromDolbyVision = true
         #endif
         if storedMode == .automatic {

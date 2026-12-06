@@ -94,4 +94,77 @@ final class TorrentCachePurgeTests: CheckedTestCase {
         eq(entries(), ["Downloads"], "both are deleted; Downloads/ stays, empty")
         eq(entries("Downloads"), [], "")
     }
+
+    // MARK: The streams folder (StreamStorageLocation)
+
+    func testTheMacStreamsIntoItsOwnFolder() {
+        let temporary = URL(fileURLWithPath: "/var/folders/xy/T", isDirectory: true)
+        let caches = URL(fileURLWithPath: "/Users/someone/Library/Caches", isDirectory: true)
+        eq(StreamStorageLocation.root(temporaryDirectory: temporary, caches: caches, bundleIdentifier: "com.popcorntime.mac",
+                                      sharesTemporaryDirectory: true).path,
+           "/Users/someone/Library/Caches/com.popcorntime.mac/Streams", "the Mac: its own folder in Caches")
+        eq(StreamStorageLocation.root(temporaryDirectory: temporary, caches: caches, bundleIdentifier: "com.popcorntime.mac.test",
+                                      sharesTemporaryDirectory: true).path,
+           "/Users/someone/Library/Caches/com.popcorntime.mac.test/Streams", "another build: another folder")
+        eq(StreamStorageLocation.root(temporaryDirectory: temporary, caches: caches, bundleIdentifier: "tv.popcorn",
+                                      sharesTemporaryDirectory: false), temporary, "a sandboxed app: its temporary folder")
+        eq(StreamStorageLocation.root(temporaryDirectory: temporary, caches: caches, bundleIdentifier: nil,
+                                      sharesTemporaryDirectory: true), temporary, "no bundle identifier: the temporary folder")
+        eq(StreamStorageLocation.root(temporaryDirectory: temporary, caches: nil, bundleIdentifier: "com.popcorntime.mac",
+                                      sharesTemporaryDirectory: true), temporary, "no Caches folder: the temporary folder")
+    }
+
+    func testOnlyTheOldVersionsExactNamesAreTheirs() {
+        check(StreamStorageLocation.isLegacyEntry("0123456789abcdef", inDownloads: true), "a torrent's folder")
+        check(!StreamStorageLocation.isLegacyEntry("0123456789ABCDEF", inDownloads: true), "upper case: not PopcornTorrent's")
+        check(!StreamStorageLocation.isLegacyEntry("0123456789abcde", inDownloads: true), "15 characters")
+        check(!StreamStorageLocation.isLegacyEntry("Some Film (2020)", inDownloads: true), "another app's download")
+        check(StreamStorageLocation.isLegacyEntry("remux-4F2A9C01", inDownloads: false), "a remux folder")
+        check(!StreamStorageLocation.isLegacyEntry("remux-4f2a9c01", inDownloads: false), "lower case: not the app's")
+        check(!StreamStorageLocation.isLegacyEntry("remux-cache", inDownloads: false), "another app's remux- folder")
+        check(!StreamStorageLocation.isLegacyEntry("remux-4F2A", inDownloads: false), "too short")
+        check(StreamStorageLocation.isLegacyEntry("purged-" + UUID().uuidString, inDownloads: false), "a purge's folder")
+        check(!StreamStorageLocation.isLegacyEntry("purged-old", inDownloads: false), "not a UUID")
+        check(!StreamStorageLocation.isLegacyEntry("Downloads", inDownloads: false), "never the Downloads folder itself")
+    }
+
+    func testTheOldLocationsLeftoversSpareRecentWrites() {
+        write("Downloads/0123456789abcdef/Film.mkv")
+        write("Downloads/fedcba9876543210/Show.mkv")
+        write("Downloads/My Download/file.zip")         // another app's
+        write("remux-4F2A9C01/vseg0.m4s")
+        write("remux-ABCDEF12/vseg0.m4s")
+        write("remux-cache/x")                          // another app's
+        write("purged-" + UUID().uuidString + "/Downloads-aaaa/film.mkv")
+        let old = Date(timeIntervalSinceNow: -3600)
+        for path in ["Downloads/0123456789abcdef", "Downloads/0123456789abcdef/Film.mkv", "remux-4F2A9C01",
+                     "remux-4F2A9C01/vseg0.m4s"] {
+            try? fm.setAttributes([.modificationDate: old], ofItemAtPath: tmp.appendingPathComponent(path).path)
+        }
+        for entry in entries() where entry.hasPrefix("purged-") {
+            for path in [entry, entry + "/Downloads-aaaa", entry + "/Downloads-aaaa/film.mkv"] {
+                try? fm.setAttributes([.modificationDate: old], ofItemAtPath: tmp.appendingPathComponent(path).path)
+            }
+        }
+        let found = StreamStorageLocation.legacyLeftovers(in: tmp, writtenBefore: Date(timeIntervalSinceNow: -1800))
+        eq(found.stale.map(\.lastPathComponent).map { $0.hasPrefix("purged-") ? "purged-*" : $0 }.sorted(),
+           ["0123456789abcdef", "purged-*", "remux-4F2A9C01"], "the old version's folders not written for half an hour")
+        eq(found.recent, 2, "a stream of an older copy writing now keeps its folders")
+        eq(StreamStorageLocation.legacyLeftovers(in: tmp.appendingPathComponent("missing"), writtenBefore: Date()).stale.count, 0,
+           "a missing folder is not an error")
+    }
+
+    // MARK: « Clear Cache »'s figures (AppCacheUsage)
+
+    func testClearCacheLeavesARunningStreamOutOfItsFigures() {
+        let usage = AppCacheUsage(streams: 12_000, other: 250)
+        eq(usage.total(includingStreams: true), 12_250, "no stream runs: everything is offered")
+        eq(usage.total(includingStreams: false), 250, "a film plays: its folder is not counted")
+        let cleared = AppCacheUsage.reclaimed(before: usage, after: AppCacheUsage(streams: 0, other: 10), streamsCleared: true)
+        eq(cleared, 12_240, "streams set aside: both parts reclaimed")
+        let kept = AppCacheUsage.reclaimed(before: usage, after: AppCacheUsage(streams: 14_000, other: 10), streamsCleared: false)
+        eq(kept, 240, "a film plays: only the caches, its growing folder left out")
+        let started = AppCacheUsage.reclaimed(before: usage, after: AppCacheUsage(streams: 20_000, other: 0), streamsCleared: true)
+        eq(started, 250, "a stream started right after the clear: never a negative part")
+    }
 }

@@ -85,3 +85,136 @@ enum TorrentCachePurge {
         return total
     }
 }
+
+/// Where streams write: the folder that holds `Downloads/<hash>/` (the
+/// torrent partials), `remux-XXXX/` (the remux output) and `purged-*`
+/// (the purge's), and the only one the purge ever empties.
+///
+/// iOS and tvOS: the app's temporary folder, which the sandbox makes the
+/// app's own. The Mac app is not sandboxed: its temporary folder is the
+/// user's `$TMPDIR`, shared by every process of the user, where a purge of
+/// `Downloads/` or `remux-*` could delete another app's files (or another
+/// copy's stream). There streams go to the app's own folder in Caches,
+/// next to its artwork cache: `~/Library/Caches/<bundle id>/Streams`.
+enum StreamStorageLocation {
+
+    /// The folder's name under the app's Caches folder (Mac).
+    static let folderName = "Streams"
+
+    /// The folder for these facts. `sharesTemporaryDirectory`: the
+    /// temporary folder is not the app's own (an unsandboxed Mac app).
+    static func root(temporaryDirectory: URL, caches: URL?, bundleIdentifier: String?,
+                     sharesTemporaryDirectory: Bool) -> URL {
+        guard sharesTemporaryDirectory, let caches, let bundleIdentifier, !bundleIdentifier.isEmpty else {
+            return temporaryDirectory
+        }
+        return caches.appendingPathComponent(bundleIdentifier, isDirectory: true)
+            .appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    /// This process's folder, created when needed (the temporary folder if
+    /// it cannot be).
+    static let current: URL = {
+        let fm = FileManager.default
+        let temporary = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        #if os(macOS)
+        // The app, not a test bundle (xctest keeps its files in the
+        // temporary folder, as before).
+        let shares = Bundle.main.bundleURL.pathExtension == "app"
+        #else
+        let shares = false
+        #endif
+        let root = Self.root(temporaryDirectory: temporary,
+                             caches: fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+                             bundleIdentifier: Bundle.main.bundleIdentifier, sharesTemporaryDirectory: shares)
+        guard root != temporary else { return temporary }
+        do {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            return root
+        } catch {
+            print("[Cache] cannot create \(root.path) (\(error.localizedDescription)) — streams use the temporary folder")
+            return temporary
+        }
+    }()
+
+    /// The torrent partials' folder (PopcornTorrent's `Downloads`).
+    static var downloads: URL { current.appendingPathComponent("Downloads", isDirectory: true) }
+
+    // MARK: The Mac's old location
+
+    /// Up to 5.6.4 the Mac app streamed into the shared `$TMPDIR`. What it
+    /// left there is recognised by its exact names, never by a prefix
+    /// alone: `Downloads/<16 hex>` (PopcornTorrent's folder: the first 16
+    /// characters of an MD5), `remux-<8 hex>`, `purged-<UUID>`.
+    static func isLegacyEntry(_ name: String, inDownloads: Bool) -> Bool {
+        func hex(_ text: Substring, count: Int, uppercase: Bool) -> Bool {
+            text.count == count && text.allSatisfy {
+                $0.isASCII && $0.isHexDigit && (uppercase ? !$0.isLowercase : !$0.isUppercase)
+            }
+        }
+        if inDownloads { return hex(Substring(name), count: 16, uppercase: false) }
+        if name.hasPrefix("remux-") { return hex(name.dropFirst(6), count: 8, uppercase: true) }
+        if name.hasPrefix(TorrentCachePurge.trashPrefix) {
+            return UUID(uuidString: String(name.dropFirst(TorrentCachePurge.trashPrefix.count))) != nil
+        }
+        return false
+    }
+
+    /// The old location's leftovers in `temporaryDirectory`: those whose
+    /// last write (the entry's or one of its files') is older than
+    /// `before` — a copy of an older version streaming there now keeps its
+    /// files — and how many recent ones were left.
+    static func legacyLeftovers(in temporaryDirectory: URL, writtenBefore before: Date,
+                                fileManager fm: FileManager = .default) -> (stale: [URL], recent: Int) {
+        var candidates: [URL] = []
+        let downloads = temporaryDirectory.appendingPathComponent("Downloads", isDirectory: true)
+        for entry in (try? fm.contentsOfDirectory(atPath: downloads.path)) ?? [] where isLegacyEntry(entry, inDownloads: true) {
+            candidates.append(downloads.appendingPathComponent(entry, isDirectory: true))
+        }
+        for entry in (try? fm.contentsOfDirectory(atPath: temporaryDirectory.path)) ?? [] where isLegacyEntry(entry, inDownloads: false) {
+            candidates.append(temporaryDirectory.appendingPathComponent(entry, isDirectory: true))
+        }
+        var stale: [URL] = []
+        var recent = 0
+        for folder in candidates {
+            if lastWrite(of: folder, fileManager: fm) < before { stale.append(folder) } else { recent += 1 }
+        }
+        return (stale, recent)
+    }
+
+    /// The latest modification date of `folder` and of everything in it.
+    private static func lastWrite(of folder: URL, fileManager fm: FileManager) -> Date {
+        let key = URLResourceKey.contentModificationDateKey
+        var latest = (try? folder.resourceValues(forKeys: [key]).contentModificationDate) ?? .distantPast
+        if let items = fm.enumerator(at: folder, includingPropertiesForKeys: [key]) {
+            for case let item as URL in items {
+                if let date = try? item.resourceValues(forKeys: [key]).contentModificationDate, date > latest { latest = date }
+            }
+        }
+        return latest
+    }
+}
+
+/// What the app's caches hold on disk, in two parts (« Clear Cache »:
+/// `AppCacheCleaner.measure`).
+struct AppCacheUsage: Equatable, Sendable {
+    /// Torrent partials (`Downloads/`) and remux copies (`remux-*`):
+    /// a stream running now writes there.
+    var streams: Int64 = 0
+    /// The network and artwork caches, and what earlier purges set
+    /// aside (`purged-*`): never a running stream's.
+    var other: Int64 = 0
+
+    /// The figure the Settings show: a running stream's folder is not
+    /// cleared, so it is not counted.
+    func total(includingStreams: Bool) -> Int64 {
+        other + (includingStreams ? streams : 0)
+    }
+
+    /// Bytes a clear reclaimed. The streams' part only when they were set
+    /// aside: kept, a stream's folder grows; and one that starts after
+    /// the clear only lowers the figure, never below zero.
+    static func reclaimed(before: AppCacheUsage, after: AppCacheUsage, streamsCleared: Bool) -> Int64 {
+        max(0, before.other - after.other) + (streamsCleared ? max(0, before.streams - after.streams) : 0)
+    }
+}

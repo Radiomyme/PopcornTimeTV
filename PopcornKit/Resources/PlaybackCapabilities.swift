@@ -29,6 +29,12 @@ public enum PlaybackCapabilities {
         return decoders.hevc
     }
 
+    /// The device has a Dolby Vision decoder, whatever the display (every
+    /// Apple silicon Mac; no Intel Mac).
+    public static var decodesDolbyVision: Bool {
+        return decoders.dolbyVision
+    }
+
     /// The device can render Dolby Vision (decoder + display path).
     public static var supportsDolbyVision: Bool {
         return dolbyVisionSupport(hdrEligible: AVPlayer.eligibleForHDRPlayback)
