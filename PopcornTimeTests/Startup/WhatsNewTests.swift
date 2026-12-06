@@ -208,9 +208,10 @@ final class WhatsNewTests: CheckedTestCase {
 
     // MARK: The notes
 
-    func testTheCurrentNotesAre562AndTheEarlierOnesAreKept() {
-        eq(WhatsNewRelease.current.version, "5.6.2", "current")
-        eq(WhatsNewRelease.current.shortVersion, "5.6.2", "the title's number")
+    func testTheLatestNotesAre563AndTheEarlierOnesAreKept() {
+        eq(WhatsNewRelease.latest.version, "5.6.3", "latest")
+        eq(WhatsNewRelease.latest.shortVersion, "5.6.3", "the title's number")
+        eq(WhatsNewRelease.v5_6_2.version, "5.6.2", "5.6.2 kept")
         eq(WhatsNewRelease.v5_6_1.version, "5.6.1", "5.6.1 kept")
         eq(WhatsNewRelease.v5_6_0.version, "5.6.0", "5.6.0 kept")
         eq(WhatsNewRelease.v5_5_1.version, "5.5.1", "5.5.1 kept")
@@ -223,7 +224,7 @@ final class WhatsNewTests: CheckedTestCase {
     }
 
     func testEveryItemHasItsFourTextsAndASymbol() {
-        for release in [WhatsNewRelease.current, .v5_6_1, .v5_6_0, .v5_5_1, .v5_5_0, .v5_4_1, .v5_4_0, .v5_3_0, .v5_2_0, .v5_1_0] {
+        for release in WhatsNewRelease.all {
             for item in release.items {
                 let texts = [item.titleFR, item.bodyFR, item.titleEN, item.bodyEN, item.symbol]
                 check(texts.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
@@ -236,7 +237,7 @@ final class WhatsNewTests: CheckedTestCase {
     }
 
     func testIdsAreUniqueInARelease() {
-        for release in [WhatsNewRelease.current, .v5_6_1, .v5_6_0, .v5_5_1, .v5_5_0, .v5_4_1, .v5_4_0, .v5_3_0, .v5_2_0, .v5_1_0] {
+        for release in WhatsNewRelease.all {
             let ids = release.items.map(\.id)
             eq(Set(ids).count, ids.count, "\(release.version): unique ids (\(ids))")
         }
@@ -244,14 +245,26 @@ final class WhatsNewTests: CheckedTestCase {
 
     func testEachPlatformGetsOneToEightItems() {
         for platform in [WhatsNewPlatform.tvOS, .iOS, .macOS] {
-            let count = WhatsNewRelease.current.items(for: platform).count
+            let count = WhatsNewRelease.newest(for: platform).items(for: platform).count
             check((1...8).contains(count), "\(platform): 1 to 8 items", "\(count)")
         }
     }
 
+    /// 5.6.3 is for the Mac only: the Apple TV, the iPhone and the iPad keep 5.6.2's notes
+    /// (already seen after 5.6.2: nothing shows) instead of an empty screen.
+    func testAReleaseForOnePlatformLeavesTheOthersOnTheirNewestNotes() {
+        eq(WhatsNewRelease.newest(for: .macOS).version, "5.6.3", "the Mac")
+        eq(WhatsNewRelease.newest(for: .tvOS).version, "5.6.2", "the Apple TV")
+        eq(WhatsNewRelease.newest(for: .iOS).version, "5.6.2", "the iPhone and the iPad")
+        eq(decide(app: "5.6.3", notes: WhatsNewRelease.newest(for: .tvOS).version, seen: "5.6.2"), .skip,
+           "5.6.2 seen, app updated to 5.6.3: nothing on the Apple TV")
+        eq(WhatsNewRelease.all.map(\.version), WhatsNewRelease.all.map(\.version).sorted { $0.compare($1, options: .numeric) == .orderedDescending },
+           "all: newest first")
+    }
+
     /// The product's rule: native first. The notes never offer VLC as the way to play.
     func testTheCurrentNotesNeverOfferVLC() {
-        for item in WhatsNewRelease.current.items {
+        for item in WhatsNewRelease.latest.items {
             for text in [item.titleFR, item.bodyFR, item.titleEN, item.bodyEN] {
                 check(!text.localizedCaseInsensitiveContains("VLC"), "\(item.id): no VLC in the notes", text)
             }
@@ -269,9 +282,9 @@ final class WhatsNewTests: CheckedTestCase {
             Range($0.range(at: 1), in: text).map { String(text[$0]).trimmingCharacters(in: CharacterSet(charactersIn: "\" ")) }
         }
         check(versions.count >= 10, "every target's MARKETING_VERSION is read", "\(versions.count)")
-        eq(Set(versions), [WhatsNewRelease.current.version], "every target is numbered as the notes")
+        eq(Set(versions), [WhatsNewRelease.latest.version], "every target is numbered as the notes")
         // And the app shows them: the rule lets notes of its own version through.
-        eq(decide(app: versions.first ?? "", notes: WhatsNewRelease.current.version, seen: "5.2.0"), .present,
+        eq(decide(app: versions.first ?? "", notes: WhatsNewRelease.latest.version, seen: "5.2.0"), .present,
            "an app updated from 5.2.0 shows the notes")
     }
 }

@@ -57,9 +57,33 @@ struct WhatsNewRelease {
         items.filter { $0.platforms.contains(platform) }
     }
 
-    /// The notes shown at launch and from Settings: the latest release's
+    /// The latest release's notes: the version the app is numbered with
     /// (keep CHANGELOG.md's section of that version in step).
-    static let current = v5_6_2
+    static let latest = v5_6_3
+
+    /// Every release's notes, newest first.
+    static let all = [v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
+
+    /// The notes shown at launch and from Settings: the newest release
+    /// with something for this platform. A release made for one platform
+    /// only (5.6.3, the Mac) then shows nothing new elsewhere, instead of
+    /// an empty screen.
+    static var current: WhatsNewRelease { newest(for: .current) }
+
+    /// The newest release with at least one item for `platform`.
+    static func newest(for platform: WhatsNewPlatform) -> WhatsNewRelease {
+        all.first { !$0.items(for: platform).isEmpty } ?? latest
+    }
+
+    /// What is new since 5.6.2 (CHANGELOG.md's "5.6.3"): the Mac only.
+    static let v5_6_3 = WhatsNewRelease(version: "5.6.3", items: [
+        WhatsNewItem(id: "mac-speed", symbol: "hare",
+                     titleFR: "Un Mac plus fluide",
+                     bodyFR: "Les sections s'ouvrent deux fois plus vite et l'Accueil défile sans à-coups.",
+                     titleEN: "A smoother Mac app",
+                     bodyEN: "Sections open twice as fast and the Home scrolls without stutter.",
+                     platforms: [.macOS]),
+    ])
 
     /// What is new since 5.6.1 (CHANGELOG.md's "5.6.2").
     static let v5_6_2 = WhatsNewRelease(version: "5.6.2", items: [
@@ -69,12 +93,6 @@ struct WhatsNewRelease {
                      titleEN: "A new opening",
                      bodyEN: "The mascot pops out of its cup, winks and opens the app for you.",
                      platforms: [.tvOS, .iOS, .macOS]),
-        WhatsNewItem(id: "mac-speed", symbol: "hare",
-                     titleFR: "Un Mac plus fluide",
-                     bodyFR: "Passer d'une section à l'autre va environ deux fois plus vite.",
-                     titleEN: "A smoother Mac app",
-                     bodyEN: "Moving between sections is about twice as fast.",
-                     platforms: [.macOS]),
         WhatsNewItem(id: "pin-lock", symbol: "lock.shield",
                      titleFR: "Codes PIN mieux protégés",
                      bodyFR: "Après plusieurs codes faux, le clavier fait patienter un moment.",

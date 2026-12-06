@@ -5,18 +5,12 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
-## 5.6.2
+## 5.6.3
 
-Its short form is shown once after the update (`WhatsNewRelease.v5_6_2`). Built on the pull
-request of [RougeCiel](https://github.com/RougeCiel),
-[#20](https://github.com/Radiomyme/PopcornTimeTV/pull/20), reviewed and completed. Checked with
-the unit tests and the builds of the three platforms; not yet seen on a real device.
-
-**Opening (Apple TV, iPhone / iPad, Mac)**
-- A new opening, drawn by the app from two pictures of the glass mascot (2048 px, sharp on a 4K
-  screen, about 0.5 MB): the cup rises, the mascot pops out of it among gold sparks, winks, its
-  ▶ lights up, then the picture dives into the ▶ and the app opens through it. About 2.7 s, any
-  button skips it; with Reduce Motion, the mascot winking, faded in and out.
+The Mac only: its short form is shown once after the update on the Mac
+(`WhatsNewRelease.v5_6_3`); the Apple TV, the iPhone and the iPad keep 5.6.2's notes. Checked
+with the unit tests, the builds of the three platforms and a scroll bench; not yet seen on a
+real device.
 
 **Speed (Mac)**
 - Switching sections is about twice as fast: the Movies and Shows grids stay alive once shown,
@@ -30,6 +24,19 @@ the unit tests and the builds of the three platforms; not yet seen on a real dev
   built again each time they come back on screen, and the hidden Home's cards stop following
   the pointer. Measured on the same swipes, before and after: the frames late for a 120 Hz screen
   went from 7.5 % to under 1 %, those late for 60 Hz from 44 to 8.
+
+## 5.6.2
+
+Its short form is shown once after the update (`WhatsNewRelease.v5_6_2`). Built on the pull
+request of [RougeCiel](https://github.com/RougeCiel),
+[#20](https://github.com/Radiomyme/PopcornTimeTV/pull/20), reviewed and completed. Checked with
+the unit tests and the builds of the three platforms; not yet seen on a real device.
+
+**Opening (Apple TV, iPhone / iPad, Mac)**
+- A new opening, drawn by the app from two pictures of the glass mascot (2048 px, sharp on a 4K
+  screen, about 0.5 MB): the cup rises, the mascot pops out of it among gold sparks, winks, its
+  ▶ lights up, then the picture dives into the ▶ and the app opens through it. About 2.7 s, any
+  button skips it; with Reduce Motion, the mascot winking, faded in and out.
 
 **Profile PINs (Apple TV, iPhone / iPad, Mac)**
 - After 4 wrong PINs the keypad waits 30 s, then twice as long at each mistake, up to 15 min.
