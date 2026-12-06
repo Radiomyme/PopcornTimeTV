@@ -191,6 +191,21 @@ extension EnvironmentValues {
     }
 }
 
+/// Whether the Home's shelf cards follow the pointer
+/// (`HomeCardButtonStyle.pausesWhenHidden`). Off while the Mac keeps the
+/// Home hidden under another section: the page nobody sees then costs
+/// nothing at each frame of the page being scrolled.
+private struct HomeTracksPointerKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var homeTracksPointer: Bool {
+        get { self[HomeTracksPointerKey.self] }
+        set { self[HomeTracksPointerKey.self] = newValue }
+    }
+}
+
 // MARK: - Press and hover
 
 /// A card under a finger or a pointer. Short and eased; no motion at all
@@ -208,31 +223,56 @@ struct HomeCardButtonStyle: ButtonStyle {
     var isHoverForced = false
     /// The pointer came over the card, or left it.
     var onHover: (Bool) -> Void = { _ in }
+    /// The card stops following the pointer while `homeTracksPointer` is
+    /// off (the Home's shelves, macOS). The pointer is then followed from a
+    /// clear layer over the card, which can come and go without the card
+    /// being drawn anew; the other cards (the grids' posters, with their
+    /// title's tooltip) follow it from the card itself.
+    var pausesWhenHidden = false
 
     func makeBody(configuration: Configuration) -> some View {
-        CardBody(configuration: configuration, isSelected: isSelected, isHoverForced: isHoverForced, onHover: onHover)
+        CardBody(configuration: configuration, isSelected: isSelected, isHoverForced: isHoverForced,
+                 pausesWhenHidden: pausesWhenHidden, onHover: onHover)
     }
 
     private struct CardBody: View {
         let configuration: ButtonStyleConfiguration
         let isSelected: Bool
         let isHoverForced: Bool
+        let pausesWhenHidden: Bool
         let onHover: (Bool) -> Void
         @State private var isHovered = false
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        #if os(macOS)
+        @Environment(\.homeTracksPointer) private var tracksPointer
+        #endif
 
         var body: some View {
             #if os(macOS)
-            configuration.label
+            let card = configuration.label
                 .environment(\.homeCardLift, HomeCardLift(isHovered: isHovered || isHoverForced,
                                                           isPressed: configuration.isPressed, isSelected: isSelected))
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-                .onHover { inside in
-                    isHovered = inside
-                    onHover(inside)
-                }
-                .contentShape(Rectangle())
+            if pausesWhenHidden {
+                card
+                    .contentShape(Rectangle())
+                    // A click on the layer is still the card's.
+                    .overlay {
+                        if tracksPointer {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onHover(perform: hover)
+                        }
+                    }
+                    .onChange(of: tracksPointer) { _, tracks in
+                        if !tracks, isHovered { hover(false) }
+                    }
+            } else {
+                card
+                    .onHover(perform: hover)
+                    .contentShape(Rectangle())
+            }
             #else
             configuration.label
                 .opacity(configuration.isPressed ? 0.8 : 1)
@@ -243,6 +283,13 @@ struct HomeCardButtonStyle: ButtonStyle {
                 .contentShape(Rectangle())
             #endif
         }
+
+        #if os(macOS)
+        private func hover(_ inside: Bool) {
+            isHovered = inside
+            onHover(inside)
+        }
+        #endif
     }
 }
 

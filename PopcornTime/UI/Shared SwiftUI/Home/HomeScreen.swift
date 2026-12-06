@@ -340,7 +340,7 @@ struct HomeScreen: View {
         } else {
             // One rating and one set of badges per title, on every shelf.
             let harmony = pageHarmony()
-            LazyVStack(alignment: .leading, spacing: layout.shelfSpacing) {
+            HomePageStack(spacing: layout.shelfSpacing) {
                 if state.heroItems.isEmpty {
                     // No carousel (hidden, or no title to feature): the
                     // first shelf starts under the top bar.
@@ -388,6 +388,24 @@ struct HomeScreen: View {
             .animation(.easeInOut(duration: 0.3), value: state.shelves.map(\.id))
             .animation(.easeInOut(duration: 0.3), value: state.isOffline)
         }
+    }
+}
+
+/// The page's column of carousel and shelves. On the Mac every row is built
+/// once and kept: a lazy stack destroys the rows scrolled past and builds
+/// them again on the way back, each in one frame — the page's hitches. Its
+/// dozen rows hold few cards each (their own stacks stay lazy). Lazy on the
+/// other platforms.
+struct HomePageStack<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: spacing) { content }
+        #else
+        LazyVStack(alignment: .leading, spacing: spacing) { content }
+        #endif
     }
 }
 

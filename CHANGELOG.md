@@ -26,6 +26,10 @@ the unit tests and the builds of the three platforms; not yet seen on a real dev
   shelves, the language list, the HDR line, the episode dates). The Trakt keychain read leaves
   the main thread. Measured with Instruments on the same tour, before and after: coming back to
   Movies or Shows went from about 250 ms of main-thread work to about 100 ms.
+- Scrolling the Home no longer stutters: its shelves are built once and kept, instead of being
+  built again each time they come back on screen, and the hidden Home's cards stop following
+  the pointer. Measured on the same swipes, before and after: the frames late for a 120 Hz screen
+  went from 7.5 % to under 1 %, those late for 60 Hz from 44 to 8.
 
 **Profile PINs (Apple TV, iPhone / iPad, Mac)**
 - After 4 wrong PINs the keypad waits 30 s, then twice as long at each mistake, up to 15 min.

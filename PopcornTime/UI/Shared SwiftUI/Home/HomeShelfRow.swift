@@ -67,7 +67,8 @@ struct HomeShelfRow: View {
                                                              } else if let media = item.media {
                                                                  DetailStore.shared.stopPrewarm(of: media)
                                                              }
-                                                         }))
+                                                         },
+                                                         pausesWhenHidden: true))
                         // A service card is not a title: no menu.
                         .modifier(HomeTitleMenu(item: item, shelfID: shelf.id, isOn: !isServices, open: open))
                         .accessibilityLabel(Text(verbatim: isServices ? item.title : text.accessibilityLabel(of: item)))

@@ -65,6 +65,8 @@ import PopcornKit
 ///   `lift:<n>` draws the n-th poster as under the pointer (an app that is
 ///   not in front gets no pointer events: the synthetic pointer then does
 ///   nothing);
+///   `wheel:<x>:<y>:<dx>:<dy>:<n>[:<ms>]` scrolls there as a
+///   two-finger swipe of n events (`swipe`);
 ///   `rightclick:<x>:<y>` opens the context menu there, logs its items and
 ///   cancels it a second later; `click:<x>:<y>[:2]` clicks there (`:2`: a
 ///   double click); `type:<text>` sets the search field;
@@ -529,6 +531,14 @@ enum MacDebugHooks {
                         }
                     }
                 }
+            case "wheel":
+                // `wheel:<x>:<y>:<dx>:<dy>:<events>[:<ms>]`: a trackpad swipe there.
+                if let window = mainWindow, parts.count > 5, let x = Double(parts[1]), let y = Double(parts[2]),
+                   let dx = Double(parts[3]), let dy = Double(parts[4]), let count = Int(parts[5]) {
+                    let interval = (parts.count > 6 ? Double(parts[6]) : nil).map { $0 / 1000 } ?? 1.0 / 120
+                    await swipe(at: NSPoint(x: x, y: Double(window.frame.height) - y), dx: dx, dy: dy,
+                                events: count, interval: interval, in: window)
+                }
             case "rightclick":
                 if let window = mainWindow, parts.count > 2, let x = Double(argument), let y = Double(parts[2]) {
                     rightClick(at: NSPoint(x: x, y: Double(window.frame.height) - y), in: window)
@@ -883,6 +893,101 @@ enum MacDebugHooks {
 
     @MainActor
     private static var contextMenuObserver: NSObjectProtocol?
+
+    /// `-PTDebugTour wheel`: a trackpad swipe at `point` (window coordinates):
+    /// a began event, `events` continuous scroll events of (`dx`, `dy`) points
+    /// `interval` apart, an ended event — what a two-finger scroll sends,
+    /// without momentum.
+    @MainActor
+    private static func swipe(at point: NSPoint, dx: Double, dy: Double, events: Int, interval: Double,
+                              in window: NSWindow) async {
+        let screen = window.convertPoint(toScreen: point)
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let location = CGPoint(x: screen.x, y: top - screen.y)
+        let start = Date()
+        var target: NSView?
+        // `-PTDebugWheelDrive YES`: the scroll view under the point moved
+        // directly, one step per tick, instead of fed events.
+        if UserDefaults.standard.bool(forKey: "PTDebugWheelDrive") {
+            var scroll = window.contentView?.superview?.hitTest(point)?.enclosingScrollView
+            // A shelf that cannot move that way: its page (the outer scroll view).
+            while let current = scroll, (dx == 0 && current.documentView.map { $0.frame.height <= current.contentSize.height + 1 } ?? true)
+                    || (dy == 0 && current.documentView.map { $0.frame.width <= current.contentSize.width + 1 } ?? true) {
+                scroll = current.superview?.enclosingScrollView
+            }
+            guard let scroll else { print("[MacDebug] wheel: no scroll view there"); return }
+            let before = scroll.contentView.bounds.origin
+            // Each step's own time: its wall time less the sleep asked for
+            // (the scroll, then the run loop's layout and commit).
+            var costs: [Double] = []
+            var last = Date()
+            for _ in 0..<events {
+                var origin = scroll.contentView.bounds.origin
+                origin.x -= dx
+                origin.y += scroll.contentView.isFlipped ? -dy : dy
+                scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(NSRect(origin: origin, size: scroll.contentView.bounds.size)).origin)
+                scroll.reflectScrolledClipView(scroll.contentView)
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                let now = Date()
+                costs.append(max(0, now.timeIntervalSince(last) - interval) * 1000)
+                last = now
+            }
+            let sorted = costs.sorted()
+            func pct(_ p: Double) -> Double { sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * p))] }
+            print(String(format: "[MacDebug] wheel steps: mean %.1f ms, p50 %.1f, p90 %.1f, p99 %.1f, max %.1f; over 8.3 ms %d, over 16.7 ms %d of %d",
+                         costs.reduce(0, +) / Double(max(1, costs.count)), pct(0.5), pct(0.9), pct(0.99), sorted.last ?? 0,
+                         costs.filter { $0 > 8.3 }.count, costs.filter { $0 > 16.7 }.count, costs.count))
+            let use = ArtworkPipeline.shared.memoryUse, stats = ArtworkPipeline.shared.stats
+            func count(_ layer: CALayer) -> (all: Int, shown: Int) {
+                var all = 1, shown = (layer.isHidden || layer.opacity == 0) ? 0 : 1
+                for sub in layer.sublayers ?? [] {
+                    let c = count(sub); all += c.all; if shown > 0 { shown += c.shown }
+                }
+                return (all, shown)
+            }
+            func views(_ view: NSView) -> Int { 1 + view.subviews.reduce(0) { $0 + views($1) } }
+            let layers = window.contentView?.superview?.layer.map(count) ?? (all: 0, shown: 0)
+            print("[MacDebug] window: \(layers.all) layers (\(layers.shown) visible), \(window.contentView?.superview.map(views) ?? 0) views")
+            print("[MacDebug] wheel drove \(type(of: scroll)) \(before) → \(scroll.contentView.bounds.origin) in "
+                  + String(format: "%.2f s", Date().timeIntervalSince(start))
+                  + " · artwork \(use.pictures) pictures \(use.pixels / 1_000_000)/\(use.limit / 1_000_000) Mpx,"
+                  + " hits \(stats.memoryHits) decoded \(stats.decoded) disk \(stats.diskResponses) network \(stats.networkResponses)")
+            return
+        }
+        for index in 0...(events + 1) {
+            // CGScrollPhase: 1 began, 2 changed, 4 ended.
+            let phase: Int64 = index == 0 ? 1 : index == events + 1 ? 4 : 2
+            let moves = phase == 2
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                   wheel1: moves ? Int32(dy.rounded()) : 0, wheel2: moves ? Int32(dx.rounded()) : 0,
+                                   wheel3: 0) else { continue }
+            cg.location = location
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            if UserDefaults.standard.bool(forKey: "PTDebugWheelPhases") {
+                cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            } else if !moves {
+                continue
+            }
+            cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: moves ? dy : 0)
+            cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: moves ? dx : 0)
+            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: moves ? dy : 0)
+            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: moves ? dx : 0)
+            // `NSEvent(cgEvent:)` leaves it outside any window: handed to the
+            // view under the point, as `NSWindow.sendEvent` does with a real
+            // one (it climbs the responder chain to its scroll view).
+            if let event = NSEvent(cgEvent: cg) {
+                if target == nil {
+                    target = window.contentView?.superview?.hitTest(point)
+                    print("[MacDebug] wheel at \(point) → \(target.map { String(describing: type(of: $0)) } ?? "nothing")"
+                          + " in \(target?.enclosingScrollView.map { String(describing: type(of: $0)) } ?? "no scroll view")")
+                }
+                target?.scrollWheel(with: event)
+            }
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        }
+        print(String(format: "[MacDebug] wheel %.0f,%.0f ×%d in %.2f s", dx, dy, events, Date().timeIntervalSince(start))
+              + " · scroll view at \(target?.enclosingScrollView?.contentView.bounds.origin ?? .zero)")
+    }
 
     /// The app in front before `-PTDebugTour activate`.
     @MainActor

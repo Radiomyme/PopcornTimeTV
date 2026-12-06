@@ -243,6 +243,9 @@ struct MacRootView: View {
         return ZStack {
             if navigator.keepsHome {
                 MacHomeView(isShown: showsHome, isFront: showsHome && depth == 0, navigator: navigator)
+                    // Hidden, its cards stop following the pointer: they
+                    // would cost at each frame of the page scrolled over it.
+                    .environment(\.homeTracksPointer, showsHome)
                     .opacity(showsHome ? 1 : 0)
                     .allowsHitTesting(showsHome)
                     .disabled(!showsHome)
