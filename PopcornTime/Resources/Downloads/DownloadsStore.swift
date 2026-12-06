@@ -87,6 +87,10 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     /// The file size, kept in the download's plist (`mediaMetadata`): a
     /// download reloaded paused knows it before the torrent's metadata.
     static let fileSizeKey = "downloadFileSize"
+    /// The release's quality and tags (HDR, Atmos…), kept in the plist too:
+    /// the players read them from a download as from a stream (`release`).
+    static let qualityKey = "downloadQuality"
+    static let tagsKey = "downloadTags"
 
     private override init() {
         super.init()
@@ -310,6 +314,15 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         return Movie(metadata) ?? Episode(metadata)
     }
 
+    /// The release a download was made from, as far as the players care
+    /// (its quality and tags: Atmos, HDR…), without a link: what they are
+    /// given for a download played from its file.
+    func release(of id: String) -> Torrent {
+        let metadata = download(id)?.mediaMetadata ?? [:]
+        let tags = (metadata[Self.tagsKey] as? NSNumber).map { VideoTags(rawValue: $0.intValue) } ?? []
+        return Torrent(quality: metadata[Self.qualityKey] as? String ?? "", tags: tags)
+    }
+
     /// The downloaded file (finished or not), for the Mac's « Show in Finder ».
     func fileURL(of id: String) -> URL? {
         guard let download = download(id), let folder = download.savePath ?? failed[id]?.folder else { return nil }
@@ -343,7 +356,10 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         // Too big for the space left: said now, not as a failure later.
         if let warning = spaceWarning(for: torrent) { return .noSpace(warning) }
         markUserPaused(media.id, false)
-        manager.startDownloading(fromFileOrMagnetLink: torrent.url, mediaMetadata: media.mediaItemDictionary,
+        var metadata = media.mediaItemDictionary
+        if let quality = torrent.quality, !quality.isEmpty { metadata[Self.qualityKey] = quality }
+        metadata[Self.tagsKey] = NSNumber(value: torrent.tags.rawValue)
+        manager.startDownloading(fromFileOrMagnetLink: torrent.url, mediaMetadata: metadata,
                                  selectFileTDownload: PTTorrentStreamer.fileSelection(for: torrent.url, media: media, torrent: torrent))
         print("[Downloads] started \(media.id) (\(torrent.quality ?? "?"))")
         refreshNow()

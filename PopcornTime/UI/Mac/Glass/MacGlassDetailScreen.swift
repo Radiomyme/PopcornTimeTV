@@ -997,7 +997,7 @@ final class MacGlassDetailController {
         flow += 1
         playFromPlayButton = fromPlayButton
         // The player finds the download by the title's id (`MacPlayerController.start`).
-        start(Torrent(), media: media, title: title)
+        start(DownloadsStore.shared.release(of: id), media: media, title: title)
         return true
     }
 

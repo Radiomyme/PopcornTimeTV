@@ -212,7 +212,7 @@ struct MacDownloadsView: View {
         guard entry.phase == .finished, store.finishedDownload(of: entry.id) != nil,
               let media = store.media(of: entry.id) else { return }
         let title = [text.title(of: entry), text.episodeCode(of: entry)].compactMap { $0 }.joined(separator: " — ")
-        playback = MacPendingPlayback(torrent: Torrent(), media: media, title: title)
+        playback = MacPendingPlayback(torrent: store.release(of: entry.id), media: media, title: title)
     }
 
     /// The movie's page, or the show's an episode belongs to.
