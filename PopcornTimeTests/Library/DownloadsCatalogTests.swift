@@ -251,16 +251,88 @@ final class DownloadsCatalogTests: CheckedTestCase {
                        ["Play", "Pause", "Resume", "Try Again", "Delete", "Show in Downloads"])
     }
 
-    /// The badge counts what runs, waits or is paused; the Mac stays awake
-    /// only while one downloads or looks for its sources.
-    func testTheBadgeAndTheAwakeMac() {
+    /// The badge counts what runs, waits or is paused.
+    func testTheBadge() {
         let rows = [movie("a", phase: .downloading), movie("b", phase: .waiting), movie("c", phase: .paused),
                     movie("d", phase: .failed("x")), movie("e", phase: .finished)]
         XCTAssertEqual(DownloadsCatalog.activeCount(rows), 3)
-        XCTAssertTrue(DownloadsCatalog.keepsAwake(rows))
-        XCTAssertTrue(DownloadsCatalog.keepsAwake([movie("b", phase: .waiting)]))
-        XCTAssertFalse(DownloadsCatalog.keepsAwake(rows.filter { $0.phase != .downloading && $0.phase != .waiting }))
         XCTAssertEqual(DownloadsCatalog.activeCount([]), 0)
+    }
+
+    /// The Mac stays awake while a download moves, and for five minutes
+    /// after the last one moved: a download with no network or no seed
+    /// does not keep it awake all night.
+    func testTheMacStaysAwakeOnlyWhileADownloadMoves() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let grace = DownloadsCatalog.stallGrace
+        // One looks for its sources, one downloads, the others write nothing.
+        let rows = [movie("a", phase: .waiting), movie("b", phase: .downloading, progress: 0.2, speed: 1_000),
+                    movie("c", phase: .paused, progress: 0.5), movie("d", phase: .failed(nil)), movie("e", phase: .finished)]
+        var motion = DownloadsCatalog.motion(rows, previous: [:], now: start)
+        XCTAssertEqual(Set(motion.keys), ["a", "b"])
+        XCTAssertEqual(DownloadsCatalog.awakeUntil(motion, now: start), start.addingTimeInterval(grace))
+
+        // Nothing moves: the first motion's time stays, then the Mac may sleep.
+        let stalled = [movie("a", phase: .waiting), movie("b", phase: .downloading, progress: 0.2)]
+        let later = start.addingTimeInterval(grace - 1)
+        motion = DownloadsCatalog.motion(stalled, previous: motion, now: later)
+        XCTAssertEqual(motion["b"]?.since, start)
+        XCTAssertNotNil(DownloadsCatalog.awakeUntil(motion, now: later))
+        let past = start.addingTimeInterval(grace + 1)
+        motion = DownloadsCatalog.motion(stalled, previous: motion, now: past)
+        XCTAssertNil(DownloadsCatalog.awakeUntil(motion, now: past))
+
+        // Bytes flow again (or the progress goes on): awake again.
+        let moving = [movie("b", phase: .downloading, progress: 0.21)]
+        motion = DownloadsCatalog.motion(moving, previous: motion, now: past)
+        XCTAssertEqual(motion["b"], DownloadsCatalog.Motion(progress: 0.21, since: past))
+        XCTAssertEqual(DownloadsCatalog.awakeUntil(motion, now: past), past.addingTimeInterval(grace))
+        // A recheck that lowers the progress is no motion.
+        let rechecked = DownloadsCatalog.motion([movie("b", phase: .downloading, progress: 0.1)], previous: motion,
+                                                now: past.addingTimeInterval(60))
+        XCTAssertEqual(rechecked["b"]?.since, past)
+
+        // Paused, it is forgotten: resumed, it gets a new grace.
+        motion = DownloadsCatalog.motion([movie("b", phase: .paused, progress: 0.21)], previous: motion, now: past)
+        XCTAssertTrue(motion.isEmpty)
+        XCTAssertNil(DownloadsCatalog.awakeUntil(motion, now: past))
+        let resumed = past.addingTimeInterval(3600)
+        motion = DownloadsCatalog.motion([movie("b", phase: .waiting, progress: 0.21)], previous: motion, now: resumed)
+        XCTAssertEqual(DownloadsCatalog.awakeUntil(motion, now: resumed), resumed.addingTimeInterval(grace))
+    }
+
+    /// A title page's control follows whole percents, rounded down.
+    func testTheControlFollowsWholePercents() {
+        XCTAssertEqual(DownloadsCatalog.wholePercent(0.4209), 0.42)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(0.4299), 0.42)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(Double(Float(0.08))), 0.08)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(0.996), 0.99)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(1.4), 1)
+        XCTAssertEqual(DownloadsCatalog.wholePercent(-0.2), 0)
+    }
+
+    /// A release picked for a title that failed: the same torrent is tried
+    /// again, another one replaces it; a title already downloading or
+    /// downloaded starts nothing.
+    func testPickingAReleaseForAFailedDownload() {
+        let pack = "magnet:?xt=urn:btih:ABCDEF0123&dn=Show.S01.1080p&tr=udp://a"
+        let samePack = "magnet:?xt=urn:btih:abcdef0123&dn=Show+S01&tr=udp://b"
+        let other = "magnet:?xt=urn:btih:9999&dn=Show.S01E03.1080p"
+        XCTAssertEqual(DownloadsCatalog.startDecision(.none, pickedLink: other), .start)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.listed, pickedLink: other), .alreadyListed)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: pack), pickedLink: samePack), .retry)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: pack), pickedLink: other), .replaceFailed)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: nil), pickedLink: other), .replaceFailed)
+        XCTAssertEqual(DownloadsCatalog.startDecision(.failed(link: "https://x/a.torrent"), pickedLink: "https://x/a.torrent"), .retry)
+    }
+
+    /// The downloads the user paused stay paused: at launch, and when the
+    /// iPhone app comes back (the manager resumes every download then).
+    func testUserPausedDownloadsStayPaused() {
+        XCTAssertEqual(DownloadsCatalog.resumedAtLaunch(paused: ["a", "b", "c"], userPaused: ["b"]), ["a", "c"])
+        XCTAssertEqual(DownloadsCatalog.resumedAtLaunch(paused: [], userPaused: ["b"]), [])
+        XCTAssertEqual(DownloadsCatalog.pausedAgain(running: ["a", "b"], userPaused: ["b", "z"]), ["b"])
+        XCTAssertEqual(DownloadsCatalog.pausedAgain(running: ["a"], userPaused: []), [])
     }
 
     /// What can be done with a download, Delete last.

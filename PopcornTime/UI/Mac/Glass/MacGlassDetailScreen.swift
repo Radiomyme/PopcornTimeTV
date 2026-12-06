@@ -914,13 +914,15 @@ final class MacGlassDetailController {
         }
     }
 
-    /// A Download control pressed with nothing downloaded: the releases to
-    /// choose from (always: a download's size is the user's call), then the
-    /// download. A failed one is tried again on the file it had.
+    /// A Download control pressed with nothing downloaded, or « Choose
+    /// Source » on a failed download: the releases to choose from (always: a
+    /// download's size is the user's call), then the download — the failed
+    /// one tried again or replaced (`DownloadsStore.start`).
     private func download(_ id: String) {
-        let store = DownloadsStore.shared
-        if case .failed? = store.entry(id)?.phase { return store.retry(id) }
-        guard store.entry(id) == nil, !isBusy else { return }
+        if let phase = DownloadsStore.shared.entry(id)?.phase {
+            guard case .failed = phase else { return }
+        }
+        guard !isBusy else { return }
         if let movie, movie.id == id {
             whenSourcesAreIn(picksAlone: false) { [weak self] in
                 guard let self, let movie = self.movie else { return }

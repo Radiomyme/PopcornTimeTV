@@ -19,10 +19,27 @@ import PopcornKit
 // MARK: - Page
 
 struct MacDownloadsView: View {
+    /// A downloaded title playing from its file. Presented from here, a view
+    /// that does not follow the store: the player is not drawn again at each
+    /// report of another download.
+    @State private var playback: MacPendingPlayback?
+
+    var body: some View {
+        MacDownloadsPage(play: { playback = $0 })
+            .sheet(item: $playback, onDismiss: { DownloadsStore.shared.refreshNow() }) { item in
+                MacPlayerView(playback: item)
+                    .frame(minWidth: 1024, minHeight: 576)
+            }
+    }
+}
+
+/// The page itself: it follows the store (two refreshes a second at most
+/// while something downloads).
+private struct MacDownloadsPage: View {
     @ObservedObject private var store = DownloadsStore.shared
     @EnvironmentObject private var navigator: MacNavigator
-    /// A downloaded title playing from its file.
-    @State private var playback: MacPendingPlayback?
+    /// Plays a downloaded title (`MacDownloadsView` presents the player).
+    let play: (MacPendingPlayback) -> Void
     /// Delete asks first (`MacDownloadDeleteAlert`).
     @State private var deleteID: String?
     /// Ratings learned since the page opened (a kids profile's rows).
@@ -83,10 +100,6 @@ struct MacDownloadsView: View {
             if ContentRestriction.current != nil { ratingsLearned += 1 }
         }
         .modifier(MacDownloadDeleteAlert(id: $deleteID) { store.delete($0) })
-        .sheet(item: $playback, onDismiss: { store.refreshNow() }) { item in
-            MacPlayerView(playback: item)
-                .frame(minWidth: 1024, minHeight: 576)
-        }
         .accessibilityIdentifier("Downloads.Page")
     }
 
@@ -160,7 +173,7 @@ struct MacDownloadsView: View {
                                          alignment: .top)],
                       alignment: .leading, spacing: 26) {
                 ForEach(entries) { entry in
-                    MacDownloadedPoster(entry: entry, text: text) { play(entry) }
+                    MacDownloadedPoster(entry: entry, text: text) { playDownload(entry) }
                         .contextMenu { contextMenu(for: entry) }
                         .accessibilityIdentifier("Downloads.Row.\(entry.id)")
                 }
@@ -197,7 +210,7 @@ struct MacDownloadsView: View {
 
     private func perform(_ action: DownloadsAction, on entry: DownloadsEntry) {
         switch action {
-        case .play: play(entry)
+        case .play: playDownload(entry)
         case .pause: store.pause(entry.id)
         case .resume: store.resume(entry.id)
         case .retry: store.retry(entry.id)
@@ -208,11 +221,11 @@ struct MacDownloadsView: View {
 
     /// A downloaded title from its file, in the player (`MacPlayerController`
     /// finds the download by the title's id: no torrent, no network).
-    private func play(_ entry: DownloadsEntry) {
+    private func playDownload(_ entry: DownloadsEntry) {
         guard entry.phase == .finished, store.finishedDownload(of: entry.id) != nil,
               let media = store.media(of: entry.id) else { return }
         let title = [text.title(of: entry), text.episodeCode(of: entry)].compactMap { $0 }.joined(separator: " — ")
-        playback = MacPendingPlayback(torrent: store.release(of: entry.id), media: media, title: title)
+        play(MacPendingPlayback(torrent: store.release(of: entry.id), media: media, title: title))
     }
 
     /// The movie's page, or the show's an episode belongs to.
@@ -489,10 +502,12 @@ struct MacDownloadDeleteAlert: ViewModifier {
 }
 
 /// The items of a download's menu (an episode's context menu, the movie's
-/// button's): Download, Pause / Resume, Stop or Delete, Show in Downloads.
-/// Stop and Delete go through `perform(.delete)`, which asks first.
+/// button's): Download, Pause / Resume, Try Again or another release, Stop
+/// or Delete, Show in Downloads. Stop and Delete go through
+/// `perform(.delete)`, which asks first.
 struct MacDownloadMenuItems: View {
     let state: GlassDownloadState
+    /// The releases to choose from, then the download (`DownloadsStore.start`).
     let start: () -> Void
     let perform: (DownloadsAction) -> Void
 
@@ -500,6 +515,10 @@ struct MacDownloadMenuItems: View {
         switch state {
         case .idle:
             Button(action: start) { Label("Download", systemImage: "arrow.down.circle") }
+        case .failed:
+            Button { perform(.retry) } label: { Label("Try Again", systemImage: "arrow.clockwise") }
+            Button(action: start) { Label("Sources.Choose", systemImage: "list.bullet") }
+            Button(role: .destructive) { perform(.delete) } label: { Label("Delete Download", systemImage: "trash") }
         case .pending:
             Button(role: .destructive) { perform(.delete) } label: { Label("Stop Download", systemImage: "xmark") }
         case .downloading:
@@ -539,6 +558,7 @@ struct MacGlassDownloadControl: View {
         let text = DownloadsText()
         switch state {
         case .idle: return Text("Download")
+        case .failed: return Text("Download Failed")
         case .pending: return Text("Pending")
         case .downloading(let p): return Text("Downloading") + Text(verbatim: "  " + text.percent(p))
         case .paused(let p): return Text("Paused") + Text(verbatim: "  " + text.percent(p))
@@ -551,6 +571,7 @@ struct MacGlassDownloadControl: View {
         case .idle, .pending, .downloading: return "arrow.down"
         case .paused: return "pause.fill"
         case .downloaded: return "arrow.down.to.line"
+        case .failed: return "exclamationmark.arrow.circlepath"
         }
     }
 
@@ -562,7 +583,8 @@ struct MacGlassDownloadControl: View {
         } label: {
             Image(systemName: Self.symbol(state))
                 .font(.system(size: ringed ? 13 : 17, weight: .bold))
-                .foregroundStyle(state == .downloaded ? AnyShapeStyle(GlassPalette.accent) : AnyShapeStyle(.primary))
+                .foregroundStyle(state == .downloaded || state == .failed ? AnyShapeStyle(GlassPalette.accent)
+                                                                          : AnyShapeStyle(.primary))
                 .frame(width: 24, height: 24)
                 .overlay {
                     GlassDownloadRing(state: state, lineWidth: 2.5)
@@ -589,7 +611,10 @@ struct MacGlassDownloadControl: View {
                 .accessibilityHidden(true)
         }
         .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
-            MacDownloadPopover(mediaID: mediaID, title: title) { action in
+            MacDownloadPopover(mediaID: mediaID, title: title, chooseRelease: {
+                showsPopover = false
+                start()
+            }) { action in
                 showsPopover = false
                 menu(mediaID, action)
             }
@@ -611,6 +636,8 @@ private struct MacDownloadPopover: View {
     @ObservedObject private var store = DownloadsStore.shared
     let mediaID: String
     let title: String
+    /// A failed download: another release (`DownloadsStore.start` replaces it).
+    let chooseRelease: () -> Void
     let perform: (DownloadsAction) -> Void
 
     @State private var confirmsDelete = false
@@ -641,21 +668,41 @@ private struct MacDownloadPopover: View {
                         Button(text.title(of: .delete), role: .destructive) { perform(.delete) }
                     }
                 } else {
-                    HStack(spacing: 8) {
-                        ForEach(DownloadsCatalog.actions(for: entry), id: \.self) { action in
-                            Button(text.title(of: action), role: action == .delete ? .destructive : nil) {
-                                if action == .delete { confirmsDelete = true } else { perform(action) }
-                            }
+                    // The link beside the buttons, or under them when the
+                    // language makes them too wide.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            buttons(for: entry)
+                            Spacer(minLength: 12)
+                            showDownloads
                         }
-                        Spacer(minLength: 12)
-                        Button(text.title(of: .showDownloads)) { perform(.showDownloads) }
-                            .buttonStyle(.link)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) { buttons(for: entry) }
+                            showDownloads
+                        }
                     }
                 }
             }
         }
         .padding(16)
         .frame(width: 330, alignment: .leading)
+    }
+
+    @ViewBuilder private func buttons(for entry: DownloadsEntry) -> some View {
+        ForEach(DownloadsCatalog.actions(for: entry), id: \.self) { action in
+            Button(text.title(of: action), role: action == .delete ? .destructive : nil) {
+                if action == .delete { confirmsDelete = true } else { perform(action) }
+            }
+            // A failed download: another release, beside Try Again.
+            if action == .retry {
+                Button("Sources.Choose", action: chooseRelease)
+            }
+        }
+    }
+
+    private var showDownloads: some View {
+        Button(text.title(of: .showDownloads)) { perform(.showDownloads) }
+            .buttonStyle(.link)
     }
 }
 
@@ -670,8 +717,8 @@ struct MacEpisodeDownloadMark: View {
                 .font(.system(size: 10, weight: .heavy))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(state == .downloaded ? AnyShapeStyle(GlassPalette.accent)
-                                                                : AnyShapeStyle(Color.black.opacity(0.55))))
+                .background(Circle().fill(state == .downloaded || state == .failed ? AnyShapeStyle(GlassPalette.accent)
+                                                                                    : AnyShapeStyle(Color.black.opacity(0.55))))
                 .overlay { GlassDownloadRing(state: state, lineWidth: 2).padding(1) }
                 .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
                 .padding(8)

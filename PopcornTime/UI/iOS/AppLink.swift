@@ -9,9 +9,11 @@ import PopcornKit
 
 /// The root tabs of the iOS app, in bar order (`RootTabView`).
 ///
-/// Settings is not one of them: on an iPhone the bar holds five entries
-/// beside Search, and they are Home, Movies, Shows, Watchlist and Downloads.
-/// Settings opens from the gear of every root screen (`RootToolbar`).
+/// Settings is not one of them: on an iPhone the bar holds five entries, and
+/// they are Home, Movies, Shows, Watchlist and Search. Settings opens from
+/// the gear of every root screen (`RootToolbar`). Downloads is a tab only on
+/// an iPad in a wide window; elsewhere it opens beside that gear and is
+/// pushed on the tab in front (`AppRouter.showDownloads`).
 enum AppTab: String, Hashable, CaseIterable {
     case home
     case movies

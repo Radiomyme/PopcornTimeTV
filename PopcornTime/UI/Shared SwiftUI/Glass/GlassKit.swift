@@ -464,7 +464,7 @@ struct GlassDownloadRing: View {
                     .trim(from: 0, to: min(max(p, 0.02), 1))
                     .stroke(GlassPalette.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-            case .idle, .downloaded:
+            case .idle, .downloaded, .failed:
                 EmptyView()
             }
         }

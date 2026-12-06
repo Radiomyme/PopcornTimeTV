@@ -325,10 +325,93 @@ enum DownloadsCatalog {
         }.count
     }
 
-    /// Whether the downloads need the computer awake: one downloads or looks
-    /// for its sources (paused, failed and finished ones write nothing).
-    static func keepsAwake(_ entries: [DownloadsEntry]) -> Bool {
-        entries.contains { $0.phase == .downloading || $0.phase == .waiting }
+    /// A progress by whole percents, rounded down: a title page's Download
+    /// control is drawn again once a percent, not at every report.
+    static func wholePercent(_ progress: Double) -> Double {
+        // The epsilon: 0.08 stored as a Float reads 0.0799…, not 7 %.
+        (min(max(progress, 0), 1) * 100 + 0.001).rounded(.down) / 100
+    }
+
+    /// What a title already has when a release is picked to download it.
+    enum Existing: Equatable {
+        case none
+        /// Running, waiting, paused or downloaded.
+        case listed
+        /// Failed; the link it was downloading from, when known.
+        case failed(link: String?)
+    }
+
+    /// What picking a release to download does.
+    enum StartDecision: Equatable {
+        case start
+        /// The release that failed was picked again: tried again, on the
+        /// file it had and with what it had downloaded.
+        case retry
+        /// Another release than the one that failed: that one is deleted
+        /// and the picked one starts.
+        case replaceFailed
+        case alreadyListed
+    }
+
+    static func startDecision(_ existing: Existing, pickedLink: String) -> StartDecision {
+        switch existing {
+        case .none: return .start
+        case .listed: return .alreadyListed
+        case .failed(let link):
+            guard let link, !link.isEmpty else { return .replaceFailed }
+            // The same torrent whatever its magnet's trackers and name.
+            return MagnetLink.sourceKey(of: link) == MagnetLink.sourceKey(of: pickedLink) ? .retry : .replaceFailed
+        }
+    }
+
+    // MARK: Keeping the Mac awake
+
+    /// When a running download last moved, and how far it had got.
+    struct Motion: Equatable {
+        var progress: Double
+        var since: Date
+    }
+
+    /// How long the Mac stays awake for downloads that do not move (no
+    /// network, a torrent nobody seeds).
+    static let stallGrace: TimeInterval = 5 * 60
+
+    /// The running downloads' last motion: a download that starts, resumes,
+    /// gets bytes or progresses moves now; one that only waits keeps its
+    /// time. Paused, failed and finished ones are dropped (a resume starts
+    /// a new grace).
+    static func motion(_ entries: [DownloadsEntry], previous: [String: Motion], now: Date) -> [String: Motion] {
+        var result: [String: Motion] = [:]
+        for entry in entries where entry.phase == .downloading || entry.phase == .waiting {
+            if let last = previous[entry.id], entry.progress <= last.progress + 1e-9, entry.bytesPerSecond <= 0 {
+                result[entry.id] = last
+            } else {
+                result[entry.id] = Motion(progress: max(entry.progress, previous[entry.id]?.progress ?? 0), since: now)
+            }
+        }
+        return result
+    }
+
+    /// Until when the downloads keep the computer awake: `grace` after the
+    /// last motion; nil once every running download has stalled that long.
+    static func awakeUntil(_ motion: [String: Motion], now: Date, grace: TimeInterval = stallGrace) -> Date? {
+        guard let latest = motion.values.map(\.since).max() else { return nil }
+        let until = latest.addingTimeInterval(grace)
+        return until > now ? until : nil
+    }
+
+    // MARK: User-paused downloads
+
+    /// At launch, the downloads the manager reloaded paused that go on: all
+    /// but those the user paused.
+    static func resumedAtLaunch(paused: [String], userPaused: Set<String>) -> [String] {
+        paused.filter { !userPaused.contains($0) }
+    }
+
+    /// Back in front on the iPhone, the downloads the manager resumed that
+    /// the user had paused: paused again.
+    static func pausedAgain(running: [String], userPaused: Set<String>) -> [String] {
+        running.filter { userPaused.contains($0) }
     }
 
     /// What can be done with a download, in menu order (Delete last).

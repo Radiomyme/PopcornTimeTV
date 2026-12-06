@@ -270,10 +270,8 @@ enum GlassDetailAdapter {
         #if os(tvOS)
         return downloadsByMediaID().mapValues { downloadState(of: $0) }
         #else
-        let store = DownloadsStore.shared
         guard DownloadsStore.isAvailable else { return nil }
-        return Dictionary(store.entries.compactMap { entry in store.controlState(of: entry.id).map { (entry.id, $0) } },
-                          uniquingKeysWith: { first, _ in first })
+        return DownloadsStore.shared.currentControlStates
         #endif
     }
 
@@ -317,7 +315,7 @@ enum GlassDetailAdapter {
     /// The inverse, for `AppDelegate.downloadControl(wasPressedIn:…)`.
     static func buttonState(_ state: GlassDownloadState) -> DownloadButton.State {
         switch state {
-        case .idle: return .normal
+        case .idle, .failed: return .normal
         case .pending: return .pending
         case .downloading: return .downloading
         case .paused: return .paused

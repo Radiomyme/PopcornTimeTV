@@ -28,6 +28,9 @@ enum GlassDownloadState: Equatable {
     /// 0…1.
     case paused(progress: Double)
     case downloaded
+    /// Stopped by an error (the Mac and the iPhone: Try Again or another
+    /// release). The Apple TV shows a failed download as idle.
+    case failed
 
     var progress: Double? {
         switch self {

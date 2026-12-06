@@ -889,6 +889,10 @@ struct MediaDetailView: View {
     @State private var downloadNotice: String?
     /// A download whose Stop / Delete asks first (`IOSDownloadDeleteAlert`).
     @State private var downloadToDelete: String?
+    /// The Download controls' states by media id (`DownloadsStore.controlStates`):
+    /// the page is drawn again once a percent, not at each report — and not
+    /// while its player is up (read again when it closes).
+    @State private var downloadStates = DownloadsStore.shared.currentControlStates
     @State private var startingStream = false
     /// The player's cover is on screen, until its dismissal is over
     /// (`onDismiss`): `pendingPlayback` is cleared as it starts to go.
@@ -1064,6 +1068,10 @@ struct MediaDetailView: View {
             guard ids.isEmpty || ids.contains(media.id) else { return }
             viewModel.refreshWatchState(of: media)
         }
+        .onReceive(DownloadsStore.shared.controlStates) { states in
+            guard pendingPlayback == nil, states != downloadStates else { return }
+            downloadStates = states
+        }
         .fullScreenCover(item: $pendingPlayback, onDismiss: {
             // The user left the player (nothing starts); nothing at all when
             // the session already started the next episode or fell back.
@@ -1075,6 +1083,7 @@ struct MediaDetailView: View {
             // After `endPlayback`: a « Lighter version » it starts keeps
             // the page busy.
             isCoverUp = false
+            downloadStates = DownloadsStore.shared.currentControlStates
             // The player saved how far it got: the marks, the progress and
             // the episode Play starts next — and the list follows it.
             viewModel.refreshWatchState(of: media)
@@ -1313,7 +1322,7 @@ struct MediaDetailView: View {
                                mark: mark,
                                isLoading: viewModel.loadingSourcesFor == episode.id,
                                isNext: viewModel.nextEpisode?.id == episode.id)
-                        .overlay(alignment: .topTrailing) { IOSDownloadMark(mediaID: episode.id).padding(6) }
+                        .overlay(alignment: .topTrailing) { IOSDownloadMark(state: downloadState(of: episode.id)).padding(6) }
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.loadingSourcesFor != nil || !episode.isAvailableToPlay)
@@ -1327,7 +1336,7 @@ struct MediaDetailView: View {
                             Label("Mark as Watched", systemImage: "eye")
                         }
                     }
-                    IOSDownloadMenuItems(mediaID: episode.id,
+                    IOSDownloadMenuItems(state: downloadState(of: episode.id),
                                          start: { viewModel.loadEpisodeSources(episode, showId: show.id, forDownload: true) },
                                          perform: { performDownload($0, on: episode.id) })
                 }
@@ -1598,7 +1607,8 @@ struct MediaDetailView: View {
                 .glassActionStyle()
                 .accessibilityLabel(viewModel.isMovieWatched ? Text("Mark as Unwatched") : Text("Mark as Watched"))
 
-                IOSDownloadButton(mediaID: media.id,
+                IOSDownloadButton(state: downloadState(of: media.id),
+                                  mediaID: media.id,
                                   title: viewModel.enrichedMovie?.title ?? media.title,
                                   canStart: !viewModel.torrents.isEmpty,
                                   start: downloadMovie,
@@ -1614,9 +1624,14 @@ struct MediaDetailView: View {
     /// What Play starts when it is downloaded: the movie, or the episode
     /// Play starts — nil when it is not.
     private var downloadedPlayTarget: Media? {
-        guard let target = viewModel.defaultPlaybackMedia ?? (media as? Movie),
+        guard let target = viewModel.defaultPlaybackMedia ?? (media as? Movie), downloadStates[target.id] == .downloaded,
               DownloadsStore.shared.finishedDownload(of: target.id) != nil else { return nil }
         return target
+    }
+
+    /// The Download control of `id`; nil where the app has no downloads.
+    private func downloadState(of id: String) -> GlassDownloadState? {
+        DownloadsStore.isAvailable ? downloadStates[id] ?? .idle : nil
     }
 
     /// Plays the finished download of `playMedia` in the page's player;
@@ -1659,7 +1674,7 @@ struct MediaDetailView: View {
         case .resume: store.resume(id)
         case .retry: store.retry(id)
         case .delete: downloadToDelete = id
-        case .showDownloads: router?.selection = .downloads
+        case .showDownloads: router?.showDownloads()
         }
     }
 
