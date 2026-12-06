@@ -101,10 +101,11 @@ struct MacRootView: View {
         .onChange(of: controlActiveState, initial: true) { _, state in
             if state == .key { MacFrontNavigator.shared.windowBecameKey(navigator) }
         }
-        // Back on the section's page: Trakt's lists are asked again (the
-        // local changes already came through `.libraryDidChange`).
+        // Back on the section's page: Trakt's lists are asked again, once a
+        // minute at most (the local changes already came through
+        // `.libraryDidChange`).
         .onChange(of: depth) { _, depth in
-            if depth == 0 { navigator.library.reload() }
+            if depth == 0 { navigator.library.reloadIfDue() }
         }
         .task {
             // A link that came while « Who's Watching? » asked: this window
@@ -246,6 +247,7 @@ struct MacRootView: View {
                     // Hidden, its cards stop following the pointer: they
                     // would cost at each frame of the page scrolled over it.
                     .environment(\.homeTracksPointer, showsHome)
+                    .modifier(MacKeptPageSize(isShown: showsHome))
                     .opacity(showsHome ? 1 : 0)
                     .allowsHitTesting(showsHome)
                     .disabled(!showsHome)
@@ -256,6 +258,7 @@ struct MacRootView: View {
                 if navigator.keptGrids.contains(grid) || navigator.section == grid {
                     let shown = navigator.section == grid
                     catalogGrid(grid, isShown: shown)
+                        .modifier(MacKeptPageSize(isShown: shown))
                         .opacity(shown ? 1 : 0)
                         .allowsHitTesting(shown)
                         .disabled(!shown)
@@ -287,7 +290,7 @@ struct MacRootView: View {
         case .watchlist:
             MacWatchlistView()
         case .search:
-            MacSearchView(model: navigator.search)
+            MacSearchView(model: navigator.search, focusRequest: navigator.searchFocusRequest)
         }
     }
 
@@ -312,7 +315,7 @@ struct MacRootView: View {
         case .show(let id, let title, let request):
             MacGlassDetailScreen(media: Show(title: title.isEmpty ? id : title, id: id), request: request)
         case .shelf(let id):
-            MacShelfGridView(shelfID: id)
+            MacShelfGridView(shelfID: id, navigator: navigator)
         case .person(let name, let imdbId, let tmdbId):
             MacPersonGridView(person: Actor(name: name, imdbId: imdbId, tmdbId: tmdbId))
         }
@@ -379,6 +382,37 @@ struct MacRootView: View {
         MacDebugHooks.scheduleSnapshot()
     }
     #endif
+}
+
+// MARK: - Kept pages
+
+/// A page kept alive under the section on screen (the Home, the Movies and
+/// Shows grids): hidden, it keeps the size it was last shown at. A window
+/// resized meanwhile — dragged, tiled, put in full screen — lays out the
+/// page on screen only, not every hidden page under it at each frame. Shown
+/// again, the page takes the window's size (once).
+private struct MacKeptPageSize: ViewModifier {
+    let isShown: Bool
+    @State private var shownSize = MacKeptSize()
+
+    func body(content: Content) -> some View {
+        let frozen = isShown ? nil : shownSize.value
+        content
+            // The page's own size: it follows the window only while shown.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { [shownSize] size in
+                if isShown { shownSize.value = size }
+            }
+            .frame(width: frozen?.width, height: frozen?.height)
+            // Hidden in a smaller window, it overflows to the bottom right,
+            // where nothing shows it: the window's page is not moved.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// The size a kept page was last shown at. Not observed: written while the
+/// window is resized, read when the page is hidden.
+private final class MacKeptSize {
+    var value: CGSize?
 }
 
 // MARK: - The window

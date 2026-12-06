@@ -94,10 +94,11 @@ struct MacHomeView: View {
     /// again mid-scroll — a 35 ms stall in each trackpad flick.
     @State private var barShadeState = MacHomeBarShadeState()
 
+    /// When the Home was last brought up to date on the app's return
+    /// (`comeBack`). Not observed.
+    @State private var returns = MacHomeReturns()
+
     var body: some View {
-        // Read here: a value read only inside the toolbar's closure would
-        // not redraw it.
-        let isRefreshing = navigator.home.isRefreshing
         HomeScreen(state: navigator.home,
                    isActive: isFront,
                    // The carousel turns by itself in the window in front
@@ -130,19 +131,9 @@ struct MacHomeView: View {
                         ToolbarItem { Spacer() }
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        if isRefreshing {
-                            // In the button's place while the lists load.
-                            ProgressView()
-                                .controlSize(.small)
-                                .frame(width: 28)
-                        } else {
-                            Button {
-                                navigator.refresh()
-                            } label: {
-                                Label("Refresh", systemImage: "arrow.clockwise")
-                            }
-                            .help(Text("Refresh"))
-                        }
+                        // A view of its own: a refresh starting or ending
+                        // redraws the button, not the whole Home.
+                        MacHomeRefreshItem(home: navigator.home) { navigator.refresh() }
                     }
                 }
             }
@@ -162,12 +153,44 @@ struct MacHomeView: View {
                 // Back on the Home — from a title's page, the player, another
                 // section: the resume cards and the watchlist as they are now
                 // (no request), and the lists that are not fresh any more.
-                navigator.home.refreshLocal()
+                // `start()` reads the local shelves itself.
                 navigator.home.start()
+                returns.cameBack = Date()
                 // The page takes the keyboard back, unless the section was
                 // reached with the arrow keys in the sidebar: they stay there.
                 if !MacHomeView.cameByPlainKey { navigator.homeControls.requestKeyboard() }
             }
+            // The app back in front, the Mac or its screen awake again: the
+            // lists whose freshness lapsed meanwhile are asked, as the Apple
+            // TV does back in the foreground (`start()` asks no other: the
+            // page stays as it is when everything is still fresh).
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                comeBack(after: 0)
+            }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+                returns.wokeAt = Date()
+                comeBack(after: 0)
+            }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification)) { _ in
+                comeBack(after: 0)
+            }
+    }
+
+    /// The Home brought up to date after `delay` seconds, if it is still in
+    /// front then — read from the navigator, not from this view's values,
+    /// which may be stale by then — and was not in the last minute. Right
+    /// after the Mac wakes the network takes a moment to come back: asked
+    /// at once, every host would fail and the page say it is offline.
+    private func comeBack(after delay: TimeInterval) {
+        let navigator = navigator, returns = returns
+        let sinceWake = Date().timeIntervalSince(returns.wokeAt)
+        let wait = max(delay, sinceWake >= 0 ? MacHomeReturns.wakeDelay - sinceWake : 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard navigator.section == .home, navigator.path.isEmpty, NSApp.isActive,
+                  Date().timeIntervalSince(returns.cameBack) >= MacHomeReturns.minimumInterval else { return }
+            returns.cameBack = Date()
+            navigator.home.start()
+        }
     }
 
     /// The shade under the window's bar, from the window's top: solid over
@@ -272,8 +295,10 @@ private struct MacClickWatcher: NSViewRepresentable {
 /// pages, without the titles already listed. Pushed on the Home's stack.
 struct MacShelfGridView: View {
     let shelfID: String
-
-    @EnvironmentObject private var navigator: MacNavigator
+    /// Held, not observed: a push over this page, or Back to it, does not
+    /// draw its posters again. What it shows of the navigator is the hub's
+    /// shelves (`navigator.home`, observed by itself).
+    let navigator: MacNavigator
     @StateObject private var more = MacShelfMore()
     @State private var width = MacPosterGrid.defaultWidth
     /// The shelf as last harmonised, and the hub's shelves it came from.
@@ -297,16 +322,19 @@ struct MacShelfGridView: View {
         return shelf
     }
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         let shelf = self.shelf
         let own = shelf?.items ?? []
         let grid = MacPosterGrid(width: width)
-        let seen = Set(own.map(\.imdbId))
-        let movies = more.movies.filter { !seen.contains($0.id) }
-        let shows = more.shows.filter { !seen.contains($0.id) }
+        // The catalogue's titles the shelf does not list (`MacShelfMore`).
+        let movies = more.movies
+        let shows = more.shows
         let text = HomeCardText()
         let ranked = shelf?.style == .ranked
         let hidden = HomeListBadges.hidden(shelfID: shelfID, items: own)
+        let columns = grid.columnCount, pixelWidth = (grid.cellWidth * displayScale).rounded(.up)
         ScrollView {
             MacPageTitle(title: Text(verbatim: shelf.map(text.title(of:)) ?? ""), sideInset: grid.sideInset)
             LazyVGrid(columns: grid.columns, alignment: .leading, spacing: MacPosterGrid.rowSpacing) {
@@ -333,24 +361,24 @@ struct MacShelfGridView: View {
                     .buttonStyle(HomeCardButtonStyle())
                     .contextMenu { HomeCardMenu(item: item, shelfID: shelfID, open: { MacHome.open($0, in: navigator) }) }
                     .accessibilityIdentifier("SeeAll.Card.\(item.id)")
-                    .onAppear { if item.id == own.last?.id { more.loadNext(seeAll: shelf?.seeAll) } }
+                    .modifier(MacShelfCell(id: item.id, more: more, columns: columns, pixelWidth: pixelWidth))
                 }
                 ForEach(movies, id: \.id) { movie in
                     MacPosterLink(item: movie, size: grid.cellSize)
-                        .onAppear { if movie.id == movies.last?.id { more.loadNext(seeAll: shelf?.seeAll) } }
+                        .modifier(MacShelfCell(id: movie.id, more: more, columns: columns, pixelWidth: pixelWidth))
                 }
                 ForEach(shows, id: \.id) { show in
                     MacPosterLink(item: show, size: grid.cellSize)
-                        .onAppear { if show.id == shows.last?.id { more.loadNext(seeAll: shelf?.seeAll) } }
+                        .modifier(MacShelfCell(id: show.id, more: more, columns: columns, pixelWidth: pixelWidth))
                 }
             }
             .padding(.horizontal, grid.sideInset)
             .padding(.top, 14)
             .padding(.bottom, 28)
             .environment(\.homeHiddenBadges, hidden)
-            if more.isLoading {
-                ProgressView().controlSize(.small).padding(.bottom, 24)
-            }
+            // The next page loading, or the error of one that failed, with
+            // Try Again: a failure is not the end of the list.
+            MacGridFooter(isLoading: more.isLoading, error: more.error) { more.retry() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .macGridWidth($width)
@@ -358,9 +386,64 @@ struct MacShelfGridView: View {
         .navigationTitle(Text(verbatim: shelf.map(text.title(of:)) ?? ""))
         .modifier(MacNoBarTitle())
         .accessibilityIdentifier("SeeAll.\(shelfID)")
-        .onAppear {
-            // A short shelf: its catalogue's first page at once.
-            if let shelf, shelf.items.count < 12 { more.loadNext(seeAll: shelf.seeAll) }
+        .onChange(of: shelf, initial: true) { _, shelf in more.show(shelf) }
+    }
+}
+
+/// A cell of a See All grid, told to its `MacShelfMore` as it comes and goes.
+private struct MacShelfCell: ViewModifier {
+    let id: String
+    let more: MacShelfMore
+    let columns: Int
+    let pixelWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { more.cellAppeared(id, columns: columns, pixelWidth: pixelWidth) }
+            .onDisappear { more.cellDisappeared(id) }
+    }
+}
+
+/// When the Home was last brought up to date on the app's return
+/// (`MacHomeView.comeBack`): each ⌘-Tab back to the app does not read the
+/// library again.
+final class MacHomeReturns {
+    static let minimumInterval: TimeInterval = 60
+    /// After a wake: the time the network takes to come back.
+    static let wakeDelay: TimeInterval = 5
+    var cameBack = Date.distantPast
+    var wokeAt = Date.distantPast
+}
+
+/// The Home's Refresh in the window's bar, or a spinner in its place while
+/// the lists load. The spinner waits a moment: a refresh with nothing to
+/// ask (everything fresh) ends at once and does not blink the button.
+private struct MacHomeRefreshItem: View {
+    let home: HomeState
+    let refresh: () -> Void
+    @State private var showsSpinner = false
+
+    var body: some View {
+        let isRefreshing = home.isRefreshing
+        ZStack {
+            if showsSpinner {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 28)
+            } else {
+                Button(action: refresh) {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .help(Text("Refresh"))
+            }
+        }
+        .task(id: isRefreshing) {
+            guard isRefreshing else {
+                showsSpinner = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { showsSpinner = true }
         }
     }
 }
@@ -392,43 +475,107 @@ private struct MacHomeBarShade: View {
     }
 }
 
-/// The catalogue pages after a shelf's own cards.
+/// The catalogue pages after a shelf's own cards (`MacShelfGridView`):
+/// asked 12 posters before the end, as the Apple TV's See All does; a
+/// page whose titles were all on the shelf asks the next one at once (a
+/// few times in a row at most, `LastPosterWatch`); a page that failed is
+/// said, with Try Again — it is not the end of the list.
 @MainActor
 final class MacShelfMore: ObservableObject {
+    /// The catalogue's titles the shelf does not list, in its order.
     @Published private(set) var movies: [Movie] = []
     @Published private(set) var shows: [Show] = []
     @Published private(set) var isLoading = false
+    /// The last page failed (`retry`).
+    @Published private(set) var error: NSError?
+
+    /// How many posters before the end the next page is asked.
+    static var ahead: Int { 12 }
+
     private var page = 0
     private var isOver = false
     /// A streaming shelf's catalogue (TMDB), page after page.
     private var pages: TMDBStreamingClient.CataloguePages?
+    /// The shelf's catalogue, its own cards and their titles.
+    private var seeAll: HomeSeeAll?
+    private var own: [HomeItem] = []
+    private var listed: Set<String> = []
+    /// Every title of the catalogue's pages, the shelf's included.
+    private var allMovies: [Movie] = []
+    private var allShows: [Show] = []
+    /// The grid's cells in order — the shelf's cards, then `movies`, then
+    /// `shows` — and their posters.
+    private var cellIDs: [String] = []
+    private var cellURLs: [URL?] = []
+    private var cells = LastPosterWatch()
+    private let prefetch = MacGridPrefetch()
 
-    func loadNext(seeAll: HomeSeeAll?) {
-        guard let seeAll, !isLoading, !isOver else { return }
+    /// The shelf as the Home has it now (it may change under the page).
+    func show(_ shelf: HomeShelf?) {
+        seeAll = shelf?.seeAll
+        own = shelf?.items ?? []
+        listed = Set(own.map(\.imdbId))
+        arrange()
+        // A short shelf: its catalogue's first page at once.
+        if page == 0, own.count < Self.ahead {
+            loadNext()
+        } else if cells.answered(last: cellIDs.last, mark: loadMark) {
+            loadNext()
+        }
+    }
+
+    /// A cell came on screen: the mark or the last one asks for the next
+    /// page, and the posters of the rows below are fetched ahead.
+    func cellAppeared(_ id: String, columns: Int, pixelWidth: CGFloat) {
+        if cells.appeared(id, in: 0, last: cellIDs.last, mark: loadMark) { loadNext() }
+        guard let index = cellIDs.firstIndex(of: id) else { return }
+        let urls = cellURLs
+        prefetch.cellAppeared(at: index, count: urls.count, columns: columns, pixelWidth: pixelWidth) { urls[$0] }
+    }
+
+    func cellDisappeared(_ id: String) {
+        cells.disappeared(id, in: 0)
+    }
+
+    /// Try Again: the page that failed, again.
+    func retry() {
+        error = nil
+        loadNext()
+    }
+
+    private var loadMark: String? { LastPosterWatch.mark(in: cellIDs, ahead: Self.ahead) }
+
+    func loadNext() {
+        guard let seeAll, !isLoading, !isOver, error == nil else { return }
         let next = page + 1
         switch seeAll.catalogue {
         case .movies:
             isLoading = true
-            PopcornKit.loadMovies(next, filterBy: seeAll.movieFilter ?? .trending, genre: seeAll.genreFilter) { [weak self] movies, _ in
+            PopcornKit.loadMovies(next, filterBy: seeAll.movieFilter ?? .trending, genre: seeAll.genreFilter) { [weak self] movies, error in
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.isLoading = false
-                    guard let movies, !movies.isEmpty else { self.isOver = true; return }
+                    guard error == nil, let movies else { return self.failed() }
+                    // An empty page from a source that answered: the end.
+                    guard !movies.isEmpty else { self.isOver = true; return }
                     self.page = next
-                    let known = Set(self.movies.map(\.id))
-                    self.movies += movies.filter { !known.contains($0.id) }
+                    let known = Set(self.allMovies.map(\.id))
+                    self.allMovies += movies.filter { !known.contains($0.id) }
+                    self.received()
                 }
             }
         case .shows:
             isLoading = true
-            PopcornKit.loadShows(next, filterBy: seeAll.showFilter ?? .trending, genre: seeAll.genreFilter) { [weak self] shows, _ in
+            PopcornKit.loadShows(next, filterBy: seeAll.showFilter ?? .trending, genre: seeAll.genreFilter) { [weak self] shows, error in
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.isLoading = false
-                    guard let shows, !shows.isEmpty else { self.isOver = true; return }
+                    guard error == nil, let shows else { return self.failed() }
+                    guard !shows.isEmpty else { self.isOver = true; return }
                     self.page = next
-                    let known = Set(self.shows.map(\.id))
-                    self.shows += shows.filter { !known.contains($0.id) }
+                    let known = Set(self.allShows.map(\.id))
+                    self.allShows += shows.filter { !known.contains($0.id) }
+                    self.received()
                 }
             }
         case .watchlist:
@@ -440,14 +587,43 @@ final class MacShelfMore: ObservableObject {
             pages.load { [weak self] items in
                 guard let self else { return }
                 self.isLoading = false
-                guard let items, !items.isEmpty else { self.isOver = pages.isOver || items == nil; return }
+                guard let items else {
+                    // Nothing more to ask, or a failure.
+                    if pages.isOver { self.isOver = true } else { self.failed() }
+                    return
+                }
+                if items.isEmpty, pages.isOver { self.isOver = true; return }
                 self.page = next
                 let media = items.compactMap(\.media)
-                let movies = Set(self.movies.map(\.id)), shows = Set(self.shows.map(\.id))
-                self.movies += media.compactMap { $0 as? Movie }.filter { !movies.contains($0.id) }
-                self.shows += media.compactMap { $0 as? Show }.filter { !shows.contains($0.id) }
+                let movies = Set(self.allMovies.map(\.id)), shows = Set(self.allShows.map(\.id))
+                self.allMovies += media.compactMap { $0 as? Movie }.filter { !movies.contains($0.id) }
+                self.allShows += media.compactMap { $0 as? Show }.filter { !shows.contains($0.id) }
+                self.received()
             }
         }
+    }
+
+    /// A page landed: the grid's cells again, and the next page now if the
+    /// mark or the last cell is still on screen — a page of titles all on
+    /// the shelf added no cell that would come into view to ask for it.
+    private func received() {
+        arrange()
+        if cells.answered(last: cellIDs.last, mark: loadMark) { loadNext() }
+    }
+
+    private func failed() {
+        error = NSError(domain: "PopcornTime.SeeAll", code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Couldn't load more titles.".localized])
+    }
+
+    /// The titles the shelf does not list, published only when they changed.
+    private func arrange() {
+        let movies = allMovies.filter { !listed.contains($0.id) }
+        let shows = allShows.filter { !listed.contains($0.id) }
+        if movies.map(\.id) != self.movies.map(\.id) { self.movies = movies }
+        if shows.map(\.id) != self.shows.map(\.id) { self.shows = shows }
+        cellIDs = own.map(\.id) + movies.map(\.id) + shows.map(\.id)
+        cellURLs = own.map(\.posterURL) + movies.map { MacGridPrefetch.posterURL(of: $0) } + shows.map { MacGridPrefetch.posterURL(of: $0) }
     }
 }
 

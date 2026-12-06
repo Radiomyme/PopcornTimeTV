@@ -120,7 +120,9 @@ final class MacSearchModel: ObservableObject {
 /// Try Again when the sources could not be reached.
 struct MacSearchView: View {
     @ObservedObject var model: MacSearchModel
-    @EnvironmentObject private var navigator: MacNavigator
+    /// The navigator's `searchFocusRequest`: a value, not the navigator
+    /// observed — a push or a section change does not draw the results again.
+    let focusRequest: Int
 
     var body: some View {
         let hasResults = model.session.phase == .results
@@ -142,7 +144,7 @@ struct MacSearchView: View {
         .navigationTitle(Text("Search"))
         .searchable(text: $model.text, placement: .toolbar, prompt: Text("Movie or show title"))
         .onSubmit(of: .search) { model.submit() }
-        .modifier(MacSearchFieldFocus(request: navigator.searchFocusRequest))
+        .modifier(MacSearchFieldFocus(request: focusRequest))
         .toolbar {
             if model.session.isSearching {
                 ProgressView()
