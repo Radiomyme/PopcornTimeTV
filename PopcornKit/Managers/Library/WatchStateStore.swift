@@ -93,15 +93,18 @@ final class WatchStateStore {
         return true
     }
 
-    /// Adds ids (a Trakt sync): the local marks are never dropped.
-    func mergeWatched(_ ids: [String], _ list: List) {
+    /// Adds ids (a Trakt sync): the local marks are never dropped. Returns
+    /// whether any id was new.
+    @discardableResult
+    func mergeWatched(_ ids: [String], _ list: List) -> Bool {
         lock.lock(); defer { lock.unlock() }
         var current = loadedWatched(list)
         let added = ids.filter { current.set.insert($0).inserted }
-        guard !added.isEmpty else { return }
+        guard !added.isEmpty else { return false }
         current.order += added
         watched[list.rawValue] = current
         storage.set(current.order, forKey: WatchStateStore.watchedKey(list))
+        return true
     }
 
     // MARK: - Progress
@@ -134,12 +137,20 @@ final class WatchStateStore {
     }
 
     /// Sets these values (a Trakt sync); ids only known locally stay.
-    func mergeProgress(_ values: [String: Float], _ list: List) {
+    /// Returns whether any value changed.
+    @discardableResult
+    func mergeProgress(_ values: [String: Float], _ list: List) -> Bool {
         lock.lock(); defer { lock.unlock() }
         var current = loadedProgress(list)
-        for (id, value) in values where value.isFinite && value != 0 { current[id] = value }
+        var changed = false
+        for (id, value) in values where value.isFinite && value != 0 && current[id] != value {
+            current[id] = value
+            changed = true
+        }
+        guard changed else { return false }
         progress[list.rawValue] = current
         storage.set(current, forKey: WatchStateStore.progressKey(list))
+        return true
     }
 
     // MARK: - Watchlist

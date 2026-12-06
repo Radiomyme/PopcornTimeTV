@@ -441,10 +441,13 @@ public final class Library {
     /// (never replaces them: Trakt's episode ids are TVDB numbers, the
     /// app's are not).
     func mergeFromTrakt(watched ids: [String]? = nil, progress: [String: Float]? = nil, list: WatchStateStore.List) {
-        if let ids = ids { state.mergeWatched(ids, list) }
-        if let progress = progress { state.mergeProgress(progress, list) }
+        let addedWatched = ids.map { state.mergeWatched($0, list) } ?? false
+        let movedProgress = progress.map { state.mergeProgress($0, list) } ?? false
+        // Trakt's answer with nothing new (each visit) tells nobody, like
+        // `replaceWatchlist`: every screen would redraw for nothing.
+        guard addedWatched || movedProgress else { return }
         noteEpisodesChanged(list)
-        post(ids != nil ? .watched : .progress, ids: Set(ids ?? []).union(progress.map { Set($0.keys) } ?? []))
+        post(addedWatched ? .watched : .progress, ids: Set(ids ?? []).union(progress.map { Set($0.keys) } ?? []))
     }
 
     private static func kind(of list: WatchStateStore.List) -> ContinueWatchingEntry.Kind {
