@@ -1,8 +1,8 @@
 import Foundation
 import Network
+import PopcornKit
 #if os(macOS)
 import SwiftUI
-import PopcornKit
 #endif
 
 /// The current network path, watched from launch so that a Play tap knows at
@@ -48,25 +48,26 @@ final class NetworkPathObserver: @unchecked Sendable {
         return expensive
     }
 
-    /// Expensive, or Low Data Mode is on for this network: what the Mac
-    /// asks about before a stream (its hotspot is usually an iPhone's).
-    var isMetered: Bool {
+    /// What the Mac asks about before a stream: a hotspot (expensive: its
+    /// hotspot is usually an iPhone's), or a network the user put in Low
+    /// Data Mode. nil: neither.
+    var meteredConnection: MeteredConnection? {
         #if DEBUG && os(macOS)
-        if UserDefaults.standard.bool(forKey: "PTDebugExpensiveNetwork") { return true }
+        if UserDefaults.standard.bool(forKey: "PTDebugExpensiveNetwork") { return .hotspot }
         #endif
         lock.lock()
         let constrained = constrained
         lock.unlock()
-        return isExpensive || constrained
+        return MeteredConnection(isExpensive: isExpensive, isConstrained: constrained)
     }
 }
 
 #if os(macOS)
 extension View {
-    /// The Mac's player sheet: on a metered connection, with « Stream on a
-    /// Personal Hotspot » off (`CellularStreamingPolicy`), a question comes
-    /// before the stream starts — the sheet's content (and its stream) only
-    /// once the user said yes.
+    /// The Mac's player sheet: on a metered connection, with « Stream on
+    /// Hotspot or Low Data Mode » off (`CellularStreamingPolicy`), a
+    /// question comes before the stream starts — the sheet's content (and
+    /// its stream) only once the user said yes.
     func meteredNetworkQuestion() -> some View {
         modifier(MeteredNetworkQuestion())
     }
@@ -75,20 +76,22 @@ extension View {
 private struct MeteredNetworkQuestion: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     /// Read once, when the sheet opens: the answer holds for its streams.
-    @State private var cleared = CellularStreamingPolicy.decision(isExpensive: NetworkPathObserver.shared.isMetered) == .stream
+    /// nil: nothing to ask (or « Stream on Hotspot or Low Data Mode » is on).
+    @State private var asking: MeteredConnection? = {
+        let connection = NetworkPathObserver.shared.meteredConnection
+        return CellularStreamingPolicy.decision(isExpensive: connection != nil) == .stream ? nil : connection
+    }()
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if cleared {
-            content
-        } else {
+        if let asking {
             VStack(spacing: 12) {
-                Image(systemName: "personalhotspot")
+                Image(systemName: asking == .hotspot ? "personalhotspot" : "network")
                     .font(.system(size: 36, weight: .regular))
                     .foregroundStyle(.secondary)
-                Text("Hotspot.Title")
+                Text(asking == .hotspot ? "Hotspot.Title" : "Hotspot.LowData.Title")
                     .font(.title3.weight(.semibold))
-                Text("Hotspot.Message")
+                Text(asking == .hotspot ? "Hotspot.Message" : "Hotspot.LowData.Message")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -98,9 +101,9 @@ private struct MeteredNetworkQuestion: ViewModifier {
                         .keyboardShortcut(.cancelAction)
                     Button("Hotspot.AlwaysAllow") {
                         CellularStreamingPolicy.allow()
-                        cleared = true
+                        self.asking = nil
                     }
-                    Button("Play") { cleared = true }
+                    Button("Play") { self.asking = nil }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -110,7 +113,9 @@ private struct MeteredNetworkQuestion: ViewModifier {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
             .environment(\.colorScheme, .dark)
-            .onAppear { print("[Player] metered connection: asking before the stream starts") }
+            .onAppear { print("[Player] \(asking == .hotspot ? "personal hotspot" : "Low Data Mode"): asking before the stream starts") }
+        } else {
+            content
         }
     }
 }

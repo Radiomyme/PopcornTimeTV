@@ -750,12 +750,14 @@
 "Your TV: %@." = "Your TV: %@.";
 /* iPhone, iPad and Mac: the « Dolby Vision 8.1 » setting's line (%@ = the HDR formats the display takes). */
 "Your display: %@." = "Your display: %@.";
-/* Mac: the question before a stream on a metered connection (an iPhone's hotspot), and its setting. */
+/* Mac: the question before a stream on a metered connection (an iPhone's hotspot, or Low Data Mode), and its setting. */
 "Hotspot.Title" = "Stream on a personal hotspot?";
 "Hotspot.Message" = "A film can use several gigabytes of mobile data.";
+"Hotspot.LowData.Title" = "Stream in Low Data Mode?";
+"Hotspot.LowData.Message" = "Low Data Mode is on for this network. A film can use several gigabytes.";
 "Hotspot.AlwaysAllow" = "Always Allow";
-"Settings.StreamOnHotspot" = "Stream on a Personal Hotspot";
-"Settings.StreamOnHotspot.Footer" = "When this is off, Popcorn Time asks before streaming on a hotspot.";
+"Settings.StreamOnHotspot" = "Stream on Hotspot or Low Data Mode";
+"Settings.StreamOnHotspot.Footer" = "When this is off, Popcorn Time asks before streaming on a personal hotspot or in Low Data Mode.";
 /* Mac: a stream that does not fit the disk; the button opens System Settings › Storage. */
 "DiskFull.Mac.Title" = "Not enough space on this Mac";
 "DiskFull.Mac.Message" = "Free some space on this Mac, then try again.";

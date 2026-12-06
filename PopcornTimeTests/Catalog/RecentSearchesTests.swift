@@ -87,4 +87,12 @@ final class CellularStreamingPolicyTests: CheckedTestCase {
         eq(CellularStreamingPolicy.decision(isExpensive: true, defaults: defaults), .stream, "setting on: streams on cellular")
         eq(CellularStreamingPolicy.decision(isExpensive: false, defaults: defaults), .stream, "and on Wi-Fi")
     }
+
+    /// The Mac's question: which words it uses, and none on a plain network.
+    func testMeteredConnection() {
+        eq(MeteredConnection(isExpensive: false, isConstrained: false), nil, "plain Wi-Fi: no question")
+        eq(MeteredConnection(isExpensive: true, isConstrained: false), .hotspot, "an iPhone's hotspot")
+        eq(MeteredConnection(isExpensive: true, isConstrained: true), .hotspot, "a hotspot in Low Data Mode: the hotspot's words")
+        eq(MeteredConnection(isExpensive: false, isConstrained: true), .lowData, "Wi-Fi in Low Data Mode")
+    }
 }

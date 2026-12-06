@@ -126,7 +126,7 @@ private struct MacPlaybackSettingsPane: View {
     @AppStorage(UpNextPreferences.autoPlayNextKey) private var autoPlayNext = true
     /// « Next Episode Card » (seconds before the end; absent = 60).
     @AppStorage(UpNextPreferences.cardLeadKey) private var storedCardLead = Int(UpNextCountdown.defaultCardLead)
-    /// « Stream on a Personal Hotspot » (the iPhone's « Stream on Cellular
+    /// « Stream on Hotspot or Low Data Mode » (the iPhone's « Stream on Cellular
     /// Data » key, off by default: `CellularStreamingPolicy`).
     @AppStorage(CellularStreamingPolicy.defaultsKey) private var streamOnHotspot = false
     // Localized language NAME ("Français"), same convention as tvOS Settings.
