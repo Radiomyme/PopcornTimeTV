@@ -236,6 +236,10 @@ struct CatalogGridView<Item: CatalogItem, Filter: CatalogFilter>: View {
     let isRoot: Bool
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// The services the Service menu offers (Settings › Streaming Services:
+    /// none without a TMDB key). Kept here and read again whenever the
+    /// defaults change: nothing observable backs them on iPhone and iPad.
+    @State private var services: [StreamingService] = []
 
     var body: some View {
         PosterGridReader { metrics in
@@ -271,11 +275,10 @@ struct CatalogGridView<Item: CatalogItem, Filter: CatalogFilter>: View {
         .homeFactsFeed()
         .task { model.start() }
         .refreshable { await model.refresh() }
-        // A service no longer offered (the key removed, the service
-        // unchecked in Settings): the usual catalogue.
-        .onChange(of: services.map(\.id), initial: true) { _, offered in
-            if let service = model.service, !offered.contains(service.id) { model.select(service: nil) }
-        }
+        .onAppear(perform: readServices)
+        // The Settings tab checked or unchecked a service, or removed the key.
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)) { _ in readServices() }
     }
 
     /// "Trending", "Trending · Action" or "Netflix · Popular": what the grid lists.
@@ -284,10 +287,13 @@ struct CatalogGridView<Item: CatalogItem, Filter: CatalogFilter>: View {
         return parts.compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The services the Service menu offers (Settings › Streaming Services:
-    /// none without a TMDB key).
-    private var services: [StreamingService] {
-        model.streaming == nil ? [] : HomeSettings().streamingShelves
+    /// Reads the services offered again; the state only changes with them.
+    /// A service no longer offered (the key removed, the service unchecked
+    /// in Settings): the usual catalogue.
+    private func readServices() {
+        let offered = model.streaming == nil ? [] : HomeSettings().streamingShelves
+        if offered != services { services = offered }
+        if let service = model.service, !offered.contains(where: { $0.id == service.id }) { model.select(service: nil) }
     }
 
     // MARK: Grid
