@@ -5,9 +5,9 @@
 // Connects every button to the app: quality choice ("Auto Select Quality"
 // setting or the picker sheet), subtitles then the player sheet
 // (MacPlayerView), episode sources (Time4Popcorn + EZTV + Torrentio),
-// watchlist and watched lists, the trailer in the browser, related titles
-// and cast & crew. The Mac counterpart of GlassDetailHostingController
-// (tvOS), without downloads, theme songs or person pages.
+// watchlist and watched lists, the trailer in a sheet (`MacTrailerSheet`),
+// the theme song, related titles and cast & crew. The Mac counterpart of
+// GlassDetailHostingController (tvOS), without downloads or person pages.
 import SwiftUI
 import AppKit
 import PopcornKit
@@ -24,6 +24,9 @@ struct MacGlassDetailScreen: View {
     @State private var ownDepth: Int?
     /// Told when the page is on top (a link to its title comes to it).
     @EnvironmentObject private var navigator: MacNavigator
+    /// `.inactive` while another window or another app is in front: the
+    /// theme song stops.
+    @Environment(\.controlActiveState) private var controlActiveState
 
     /// What the page was opened for besides showing itself (a Home card
     /// that plays, a popcorntime:// link): run once, when the title is on
@@ -44,7 +47,10 @@ struct MacGlassDetailScreen: View {
     /// (`MediaPageRequest.fromLink`: its Play never picks a release alone).
     init(media: Media, request: MediaPageRequest) {
         _box = State(initialValue: ControllerBox {
-            MacGlassDetailController(media: media, season: request.season, episode: request.episode)
+            let controller = MacGlassDetailController(media: media, season: request.season, episode: request.episode)
+            // Opened to play: no theme first (the Apple TV's `skipsThemeOnce`).
+            controller.skipsThemeOnce = request.autoPlay
+            return controller
         })
         self.request = request
     }
@@ -65,8 +71,15 @@ struct MacGlassDetailScreen: View {
             if ownDepth == nil { ownDepth = stackDepth }
             // « Vos langues »: the release lists sort for this title's type.
             PlaybackLanguagePreferences.focusTitle(controller.media)
+            controller.isWindowActive = controlActiveState != .inactive
             controller.pageAppeared()
             navigator.pageAppeared(controller, depth: ownDepth ?? stackDepth)
+        }
+        // The theme plays in the window in front only: another window or
+        // app in front stops it; back in front after a sheet (the player,
+        // the trailer), it plays again, as the Apple TV's page does.
+        .onChange(of: controlActiveState) { _, state in
+            controller.windowActivityChanged(state != .inactive)
         }
         // The page shows at once (detail-fast): a movie's request runs then
         // (Play holds the click until its sources are in), a show's once
@@ -98,6 +111,9 @@ struct MacGlassDetailScreen: View {
         .sheet(item: $sheets.playback, onDismiss: { controller.playerClosed() }) { item in
             MacPlayerView(playback: item)
                 .frame(minWidth: 1024, minHeight: 576)
+        }
+        .sheet(item: $sheets.trailer, onDismiss: { controller.trailerClosed() }) { trailer in
+            MacTrailerSheet(trailer: trailer)
         }
         .sheet(item: $sheets.qualityChoices) { sources in
             MacQualityPickerSheet(title: sources.sheetTitle, torrents: sources.torrents, remembered: sources.remembered,
@@ -157,6 +173,8 @@ final class MacGlassDetailController {
     var playback: MacPendingPlayback?
     /// Non-nil presents the quality picker sheet.
     var qualityChoices: MacEpisodeSources?
+    /// Non-nil presents the trailer sheet.
+    var trailer: MacTrailer?
     /// The movie / episode has no source at all.
     var isShowingNoSources = false
 
@@ -201,6 +219,17 @@ final class MacGlassDetailController {
     /// Bumped by each play flow and when the page goes away: a source or
     /// subtitle answer of an older flow is dropped.
     @ObservationIgnored private var flow = 0
+    /// The page's window is in front (`controlActiveState`): its theme
+    /// plays only then.
+    @ObservationIgnored var isWindowActive = true
+    /// Opened to play (a poster's Play, a Continue Watching card): the
+    /// first appearance plays no theme.
+    @ObservationIgnored var skipsThemeOnce = false
+    /// The title is not known yet: its record plays the theme.
+    @ObservationIgnored private var themeWaitsForTitle = false
+    /// A sheet of the page closed (the player, the trailer): the theme
+    /// plays again once the window is back in front.
+    @ObservationIgnored private var themeAfterSheet = false
 
     /// The page's request (`run`) can be acted on: a movie at once, a show
     /// once its guide is in.
@@ -295,7 +324,10 @@ final class MacGlassDetailController {
     private func sessionChanged(_ change: DetailSession.Change) {
         if !change.isDisjoint(with: [.metadata, .sources]) { applyContent() }
         if change.contains(.state) { applyState() }
-        if change.contains(.metadata), session.hasRecord { completeWatchlistEntry() }
+        if change.contains(.metadata), session.hasRecord {
+            completeWatchlistEntry()
+            if themeWaitsForTitle { playTheme() }
+        }
     }
 
     /// The record is in: a title put in the watchlist before it was (the
@@ -500,6 +532,7 @@ final class MacGlassDetailController {
     func pageAppeared() {
         isVisible = true
         refreshLiveState()
+        playTheme()
     }
 
     /// The page left the screen (a related title pushed over it — seen
@@ -508,6 +541,8 @@ final class MacGlassDetailController {
     /// sources / subtitles answer must not present the player over another
     /// page, or when coming back. The page's own sheets don't count.
     func pageDisappeared() {
+        // Never over another page, nor over the player.
+        stopTheme()
         guard playback == nil, qualityChoices == nil else { return }
         isVisible = false
         flow += 1
@@ -585,6 +620,67 @@ final class MacGlassDetailController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             self?.refreshLiveState()
         }
+        themeAfterSheet = true
+        playTheme()
+    }
+
+    /// The trailer sheet closed: the page's theme comes back, as after the player.
+    func trailerClosed() {
+        themeAfterSheet = true
+        playTheme()
+    }
+
+    // MARK: Theme song
+
+    /// The page's window came in front or went behind another window or app.
+    func windowActivityChanged(_ active: Bool) {
+        guard active != isWindowActive else { return }
+        isWindowActive = active
+        if !active {
+            stopTheme()
+        } else if themeAfterSheet {
+            playTheme()
+        }
+    }
+
+    /// The title's theme (Settings › Theme Songs), as on the Apple TV: a
+    /// movie's is searched by its title (an empty one would find any
+    /// soundtrack), a show's by its TVDB id — once they are known, until
+    /// then `themeWaitsForTitle`. Only on the page on screen, in the window
+    /// in front, with no player or trailer over it.
+    private func playTheme() {
+        themeWaitsForTitle = false
+        // Already asked for (`ThemeSongManager.hasTheme(of:)` drops it once
+        // anyone stops it, the setting included).
+        guard ThemeSongManager.isEnabled, isVisible, isWindowActive,
+              !ThemeSongManager.shared.hasTheme(of: self),
+              playback == nil, trailer == nil else { return }
+        themeAfterSheet = false
+        if skipsThemeOnce {
+            skipsThemeOnce = false
+            return
+        }
+        if let movie {
+            guard movie.hasTitleToShow else {
+                themeWaitsForTitle = !session.isFinished
+                return
+            }
+            ThemeSongManager.shared.playMovieTheme(movie.title, owner: self)
+        } else if let show {
+            guard let tvdbId = Int(show.tvdbId), tvdbId > 0 else {
+                themeWaitsForTitle = !session.hasGuide && !session.isFinished
+                return
+            }
+            ThemeSongManager.shared.playShowTheme(tvdbId, owner: self)
+        }
+    }
+
+    /// Fades the page's theme out (the page left, the player or the
+    /// trailer up, the window behind another) — this page's only: on a push
+    /// or a Back, the other page's theme may already be on its way.
+    func stopTheme() {
+        themeWaitsForTitle = false
+        ThemeSongManager.shared.stopTheme(owner: self)
     }
 
     // MARK: Actions
@@ -860,17 +956,25 @@ final class MacGlassDetailController {
             // episode only has EZTV's).
             let sources = ((media as? Episode).flatMap { self.resolvedTorrents[$0.id] } ?? media.torrents)
                 .withMediaRuntime(of: media, show: self.show)
+            // The theme never plays over the stream.
+            self.stopTheme()
+            self.themeAfterSheet = false
             self.playback = MacPendingPlayback(torrent: torrent, media: target, title: title, sources: sources,
                                                startFraction: startFraction, patience: patience)
         }
     }
 
-    /// The YouTube trailer in the default browser.
+    /// The YouTube trailer in a sheet over the page (`MacTrailerSheet`);
+    /// in the browser when it names no YouTube video.
     private func openTrailer() {
-        guard let movie else { return }
-        let url = movie.trailer.flatMap(URL.init(string:)).flatMap { $0.scheme == nil ? nil : $0 }
-            ?? movie.trailerCode.flatMap { URL(string: "https://www.youtube.com/watch?v=\($0)") }
-        if let url { NSWorkspace.shared.open(url) }
+        guard let movie, trailer == nil else { return }
+        if let trailer = MacTrailer(movie: movie) {
+            stopTheme()
+            themeAfterSheet = false
+            self.trailer = trailer
+        } else if let url = movie.trailer.flatMap(URL.init(string:)).flatMap({ $0.scheme == nil ? nil : $0 }) {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func toggleWatchlist() {

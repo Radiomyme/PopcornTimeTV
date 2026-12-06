@@ -63,7 +63,7 @@ struct MacStreamingSettingsPane: View {
             } header: {
                 Text("Settings.Streaming")
             } footer: {
-                footer("Settings.TMDBKey.Detail.HomeOnly")
+                footer("Settings.TMDBKey.Detail")
             }
 
             Section {
@@ -94,7 +94,7 @@ struct MacStreamingSettingsPane: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
-                    footer(store.hasKey ? "Settings.StreamingServices.Message.HomeOnly" : "Settings.StreamingServices.NoKey")
+                    footer(store.hasKey ? "Settings.StreamingServices.Message" : "Settings.StreamingServices.NoKey")
                     // JustWatch's credit, TMDB's notice, and where the
                     // titles play from: the app's own sources.
                     footer("Settings.Streaming.Footer")
@@ -411,7 +411,7 @@ private struct MacStreamingServicesList: View {
             } header: {
                 Text(verbatim: store.regionName(store.region))
             } footer: {
-                Text(store.hasKey ? "Settings.StreamingServices.Message.HomeOnly" : "Settings.StreamingServices.NoKey")
+                Text(store.hasKey ? "Settings.StreamingServices.Message" : "Settings.StreamingServices.NoKey")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

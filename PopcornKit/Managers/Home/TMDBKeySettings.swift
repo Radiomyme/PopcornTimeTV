@@ -67,13 +67,13 @@ public struct TMDBKeySettings {
             }
         }
 
-        /// The string key of the verdict in plain words, on the apps whose
-        /// Home alone uses the key (iPhone, iPad, Mac: no grids' filter to
-        /// promise): after « Enregistrer », or after « Vérifier à nouveau »
-        /// (`afterCheck`), which says the STORED key's fate.
+        /// The string key of the verdict in plain words on the iPhone, the
+        /// iPad and the Mac (the Home's « Services » row and the grids'
+        /// « Service » filter): after « Enregistrer », or after « Vérifier
+        /// à nouveau » (`afterCheck`), which says the STORED key's fate.
         public func messageKey(afterCheck: Bool) -> String {
             switch (self, afterCheck) {
-            case (.accepted, false): return "Settings.TMDBKey.Accepted.HomeOnly"
+            case (.accepted, false): return "Settings.TMDBKey.Accepted"
             case (.refused, false): return "Settings.TMDBKey.Refused"
             case (.unanswered, false): return "Settings.TMDBKey.Unchecked"
             case (.accepted, true): return "Settings.TMDBKey.Check.Accepted"

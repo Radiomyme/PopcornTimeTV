@@ -49,6 +49,9 @@ struct MacPersonGridView: View {
                     .padding(.horizontal, grid.sideInset)
                     .padding(.top, 14)
                     .padding(.bottom, 28)
+                    .macGridKeysSection(ids: titles.map(\.id), columns: grid.columnCount) { id in
+                        titles.first { $0.id == id }
+                    }
                 }
             } else {
                 ProgressView().controlSize(.small).padding(.top, 60)
@@ -56,6 +59,7 @@ struct MacPersonGridView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .macGridWidth($width)
+        .modifier(MacGridKeyboard())
         .macPageBackground()
         .navigationTitle(Text(verbatim: person.name))
         .modifier(MacNoBarTitle())

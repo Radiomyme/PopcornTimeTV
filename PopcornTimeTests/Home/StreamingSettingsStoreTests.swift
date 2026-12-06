@@ -275,8 +275,8 @@ final class StreamingSettingsStoreTests: CheckedTestCase {
         }
 
         // A verdict in plain words: a save's, a check's (the stored key's fate).
-        eq(TMDBKeySettings.Verdict.accepted.messageKey(afterCheck: false), "Settings.TMDBKey.Accepted.HomeOnly",
-           "accepted: the Home's row, no grids' filter promised")
+        eq(TMDBKeySettings.Verdict.accepted.messageKey(afterCheck: false), "Settings.TMDBKey.Accepted",
+           "accepted: the Home's row and the grids' Service filter")
         eq(TMDBKeySettings.Verdict.refused.messageKey(afterCheck: false), "Settings.TMDBKey.Refused", "refused: copied whole?")
         eq(TMDBKeySettings.Verdict.unanswered.messageKey(afterCheck: false), "Settings.TMDBKey.Unchecked", "kept, tried later")
         eq(TMDBKeySettings.Verdict.accepted.messageKey(afterCheck: true), "Settings.TMDBKey.Check.Accepted", "checked: accepted")

@@ -427,7 +427,7 @@ struct StreamingServicesSettingsView: View {
             } header: {
                 Text(verbatim: store.regionName(store.region))
             } footer: {
-                Text(store.hasKey ? "Settings.StreamingServices.Message.HomeOnly" : "Settings.StreamingServices.NoKey")
+                Text(store.hasKey ? "Settings.StreamingServices.Message" : "Settings.StreamingServices.NoKey")
             }
         }
         .navigationTitle("Settings.StreamingServices")

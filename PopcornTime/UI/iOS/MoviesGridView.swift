@@ -8,7 +8,9 @@ typealias MoviesViewModel = CatalogGridModel<Movie, MovieManager.Filters>
 extension CatalogGridModel where Item == Movie, Filter == MovieManager.Filters {
     /// The Movies grid on `filter` and `genre`.
     static func movies(filter: MovieManager.Filters = .trending, genre: NetworkManager.Genres = .all) -> MoviesViewModel {
-        MoviesViewModel(filter: filter, genre: genre) { page, filter, genre, snapshot, completion in
+        MoviesViewModel(filter: filter, genre: genre,
+                        streaming: CatalogStreaming(kind: .movie, sort: \.streamingSort, fallback: .popularity,
+                                                    item: \.movie)) { page, filter, genre, snapshot, completion in
             if let snapshot {
                 PopcornKit.loadMovies(page, filterBy: filter, genre: genre, snapshot: snapshot, completion: completion)
             } else {

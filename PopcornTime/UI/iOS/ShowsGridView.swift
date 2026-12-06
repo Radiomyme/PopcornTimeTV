@@ -13,7 +13,8 @@ extension CatalogGridModel where Item == Show, Filter == ShowManager.Filters {
             // list so it stays alphabetical as pages arrive.
             guard filter == .name else { return nil }
             return { $0.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending } }
-        }, load: { page, filter, genre, snapshot, completion in
+        }, streaming: CatalogStreaming(kind: .show, sort: \.streamingSort, fallback: .popularity, item: \.show),
+        load: { page, filter, genre, snapshot, completion in
             if let snapshot {
                 PopcornKit.loadShows(page, filterBy: filter, genre: genre, snapshot: snapshot, completion: completion)
             } else {

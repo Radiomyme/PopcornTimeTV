@@ -140,6 +140,9 @@ struct MacSearchView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The posters' keyboard; the search field keeps it until the page
+        // is clicked.
+        .modifier(MacGridKeyboard(takesKeyboardOnShow: false))
         .macPageBackground()
         .navigationTitle(Text("Search"))
         .searchable(text: $model.text, placement: .toolbar, prompt: Text("Movie or show title"))
@@ -160,7 +163,7 @@ struct MacSearchView: View {
                 MacPosterSection(title: Text("Movies"), items: model.movies)
             }
             if !model.shows.isEmpty {
-                MacPosterSection(title: Text("Shows"), items: model.shows)
+                MacPosterSection(title: Text("Shows"), items: model.shows, order: 1)
             }
             // A source that failed while the other found something: said,
             // with Try Again (⌘R too), not left out silently.

@@ -395,12 +395,24 @@ struct MacGlassRelatedShelf: View {
             NavigationLink(value: movie) { lockup(item) }
                 .buttonStyle(MacGlassHoverButtonStyle())
                 .help(Text(verbatim: item.title))
+                .contextMenu { playMenuItem(movie) }
         } else if let show = page.relatedMedia[item.id] as? Show {
             NavigationLink(value: show) { lockup(item) }
                 .buttonStyle(MacGlassHoverButtonStyle())
                 .help(Text(verbatim: item.title))
+                .contextMenu { playMenuItem(show) }
         } else {
             lockup(item)
+        }
+    }
+
+    /// A right click plays the title, as on the grids' posters (its page,
+    /// then its Play).
+    private func playMenuItem(_ media: Media) -> some View {
+        Button {
+            MacPlayTitle.play(media, in: MacFrontNavigator.shared.navigator)
+        } label: {
+            Label { Text("Play") } icon: { Image(systemName: "play.fill") }
         }
     }
 

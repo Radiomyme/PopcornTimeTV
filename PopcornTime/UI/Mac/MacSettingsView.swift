@@ -377,7 +377,8 @@ private struct MacAboutSettingsPane: View {
 
 // MARK: Home
 
-/// The Home pane, with its two lists in a sheet over the window.
+/// The Home pane, with its two lists in a sheet over the window, the
+/// title pages' theme songs and the opening titles.
 private struct MacHomeSettingsPane: View {
     /// The pane is the one shown: its rows are read again each time.
     let isShown: Bool
@@ -388,6 +389,8 @@ private struct MacHomeSettingsPane: View {
     @State private var homeLanguages: String?
     @State private var homeHiddenShelves = ""
     @State private var sendsFollowedShows = Library.shared.isBulkEpisodeLookupEnabled
+    /// « Theme Songs » (`ThemeSongManager.isEnabled`, shared with the Apple TV).
+    @State private var themeSongs = ThemeSongManager.isEnabled
     /// The list open in a sheet over the window.
     @State private var homeList: HomeList?
 
@@ -484,6 +487,22 @@ private struct MacHomeSettingsPane: View {
         } footer: {
             macSettingsFooter("Home.Settings.BulkLookup.Footer")
         }
+        // The theme of the title on its page (`ThemeSongManager`, the Apple
+        // TV's setting): off by default.
+        Section {
+            Toggle(isOn: Binding(get: { themeSongs }, set: { on in
+                themeSongs = on
+                ThemeSongManager.isEnabled = on
+                // Off: the theme playing now goes too.
+                if !on { ThemeSongManager.shared.stopTheme() }
+            })) {
+                Text("Theme Songs")
+                Text("Plays the soundtrack of the movie or the theme of the show on its page.")
+            }
+            .accessibilityIdentifier("Settings.ThemeSongs")
+        } header: {
+            Text("Detail Pages")
+        }
         // The opening titles over the window at launch, which opens on the
         // Home (`LaunchIntroOverlay`).
         Section {
@@ -502,6 +521,7 @@ private struct MacHomeSettingsPane: View {
         homeLanguages = model.languageSummary
         homeHiddenShelves = model.hiddenSummary
         sendsFollowedShows = Library.shared.isBulkEpisodeLookupEnabled
+        themeSongs = ThemeSongManager.isEnabled
     }
 }
 

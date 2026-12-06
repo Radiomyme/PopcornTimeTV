@@ -492,6 +492,9 @@
 
 /* (No Commment) */
 "Trailer" = "Trailer";
+"Trailer.OpenOnYouTube" = "Ver no YouTube";
+"Trailer.Unavailable" = "Este trailer não pode ser reproduzido aqui";
+"Trailer.Unavailable.Detail" = "O YouTube o reserva para o próprio site, ou a conexão caiu.";
 
 /* (No Commment) */
 "Trending" = "Em alta";

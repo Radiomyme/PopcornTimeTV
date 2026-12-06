@@ -421,6 +421,44 @@ final class KidsProfileTests: CheckedTestCase {
         check(!profiles.activeOpenedByParent, "a kids profile opened with its PIN is still not a parent's")
     }
 
+    /// The Mac: a parent's unlock is forgotten when the app comes back after a long while behind
+    /// other apps, and kept after a short one; a notification of the app put away forgets it at once.
+    func testAParentsUnlockIsForgottenAfterALongWhileAway() throws {
+        let clock = F.Clock("2026-11-28T12:00:00Z")
+        let center = NotificationCenter()
+        let profiles = ProfileManager(storage: MemoryLibraryStorage(), defaultName: "Me", center: NotificationCenter(),
+                                      makeID: Ids().make, now: { clock.now }, eraseExternal: { _ in })
+        let away = Notification.Name("test.away"), back = Notification.Name("test.back"), hidden = Notification.Name("test.hidden")
+        profiles.forgetsUnlock(afterAway: 600, away: away, back: back, center: center)
+        profiles.forgetsUnlock(on: [hidden], center: center)
+        let parent = profiles.profiles[0]
+        _ = try profiles.create(name: "Kid", avatar: 2)
+        try profiles.setPIN("2580", for: parent.id)
+        check(profiles.checkPIN("2580", for: parent.id), "its PIN")
+        profiles.activate(parent.id)
+        check(profiles.activeOpenedByParent, "opened with its PIN")
+
+        center.post(name: back, object: nil)
+        check(profiles.activeOpenedByParent, "back without having left: kept")
+        center.post(name: away, object: nil)
+        clock.advance(599)
+        center.post(name: back, object: nil)
+        check(profiles.activeOpenedByParent, "a short trip to another app: kept")
+        center.post(name: away, object: nil)
+        clock.advance(600)
+        center.post(name: back, object: nil)
+        check(!profiles.activeOpenedByParent, "ten minutes away: whoever comes back is not known")
+
+        check(profiles.checkPIN("2580", for: parent.id), "its PIN again")
+        profiles.activate(parent.id)
+        check(profiles.activeOpenedByParent, "picked again with its PIN")
+        clock.advance(3600)
+        center.post(name: back, object: nil)
+        check(profiles.activeOpenedByParent, "the time away is counted from leaving, once")
+        center.post(name: hidden, object: nil)
+        check(!profiles.activeOpenedByParent, "the app hidden: forgotten at once")
+    }
+
     func testAWrongPINOrAnotherProfilesPINOpensNothing() throws {
         let profiles = manager(MemoryLibraryStorage())
         let parent = profiles.profiles[0]
