@@ -228,6 +228,12 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             for download in manager.activeDownloads
             where download.downloadStatus == .downloading || download.downloadStatus == .processing {
                 guard let id = Self.mediaID(of: download), !userPaused.contains(id) else { continue }
+                // Still getting its metadata: the engine's pause does
+                // nothing yet; it waits once it runs (`downloadStatusDidChange`).
+                guard download.downloadStatus == .downloading else {
+                    heldForNetwork.insert(id)
+                    continue
+                }
                 print("[Downloads] \(id): metered connection, waits")
                 download.pause()
                 save(download)
@@ -246,6 +252,22 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             }
         }
         if changed { refreshNow() }
+    }
+
+    /// A download that starts running (its metadata came) on a metered
+    /// connection with the setting off waits too: paused before it pulls
+    /// the film over it.
+    private func holdForNetworkIfNeeded(_ download: PTTorrentDownload) {
+        guard started, !resumesWhenPathKnown, Self.networkAsksFirst, download.downloadStatus == .downloading,
+              let id = Self.mediaID(of: download), !userPaused.contains(id), !deleting.contains(id) else { return }
+        #if DEBUG
+        if DownloadsDebug.isActive { return }
+        #endif
+        print("[Downloads] \(id): metered connection, waits")
+        download.pause()
+        save(download)
+        heldForNetwork.insert(id)
+        refreshNow()
     }
     #endif
 
@@ -750,7 +772,7 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
     /// or its expected size before the torrent's metadata.
     private static func remainingBytes(of download: PTTorrentDownload) -> Int64 {
         let size = download.fileSize.longLongValue
-        if size > 0 { return max(0, size - download.bytesOnDisk) }
+        if size > 0 { return max(0, size - BoundedStorageSession.onDiskBytes(of: download)) }
         return (download.mediaMetadata[fileSizeKey] as? NSNumber)?.int64Value ?? 0
     }
 
@@ -922,6 +944,9 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
             if downloadStatus == .downloading, let id = Self.mediaID(of: download), self.userPaused.contains(id) {
                 download.pause()
             }
+            #endif
+            #if !os(tvOS)
+            if downloadStatus == .downloading { self.holdForNetworkIfNeeded(download) }
             #endif
         }
     }

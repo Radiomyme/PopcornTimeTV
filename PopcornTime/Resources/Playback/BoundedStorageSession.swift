@@ -821,11 +821,26 @@ final class BoundedStorageSession {
             guard let lastMoving = marks.max() else { continue }
             seen[id] = lastMoving
             guard now - lastMoving < stalledDownloadSeconds else { continue }
-            pending += max(0, size - (known > 0 ? download.bytesOnDisk : 0))
+            pending += max(0, size - (known > 0 ? onDiskBytes(of: download) : 0))
         }
         downloadLastMoving = seen
         downloadStartedAt = downloadStartedAt.filter { now - $0.value < stalledDownloadSeconds }
         return pending
+    }
+
+    /// What a download already wrote to disk. Its stream reports it once the
+    /// metadata came; before (reloaded from its plist, or getting the
+    /// metadata again) the partial file's allocated blocks, at least the
+    /// progress its plist kept. Main queue.
+    static func onDiskBytes(of download: PTTorrentDownload) -> Int64 {
+        let live = download.bytesOnDisk
+        if live > 0 || download.hasMetadata { return live }
+        let saved = Int64(Double(download.fileSize.longLongValue) * Double(download.torrentStatus.totalProgress))
+        guard let folder = download.savePath, let name = download.fileName else { return max(0, saved) }
+        let file = URL(fileURLWithPath: folder).appendingPathComponent(name)
+        let values = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
+        let allocated = Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
+        return max(0, allocated, saved)
     }
 
     /// A download started or resumed now (`DownloadsStore`): counted from
