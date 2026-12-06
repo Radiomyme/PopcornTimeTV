@@ -188,6 +188,9 @@ struct UpNextCardState: Equatable {
     }
     /// The « Still watching? » message ("3 episodes in a row…").
     let message: String?
+    /// Where the image is also found when `imageURL` fails (the show's
+    /// backdrop after the episode's still).
+    var imageAlternates: [URL] = []
 
     /// The buttons' titles.
     var playNowTitle: String { kind == .stillWatching ? "UpNext.StillWatching.Continue".localized : "UpNext.PlayNow".localized }
@@ -232,6 +235,8 @@ final class UpNextSession: ObservableObject {
         /// returned cancel is called.
         var every: (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void = { interval, block in
             let timer = Timer(timeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated { block() } }
+            // Whole seconds on the card: a tenth of slack lets the system group wake-ups.
+            timer.tolerance = interval / 10
             RunLoop.main.add(timer, forMode: .common)
             return { timer.invalidate() }
         }
@@ -612,7 +617,7 @@ final class UpNextSession: ObservableObject {
         let state = UpNextCardState(kind: shown.kind, episodeID: next.id, headline: headline,
                                     title: UpNextText.episodeTitle(next), showTitle: next.show?.title,
                                     versionLine: line, imageURL: imageURL, secondsLeft: shown.secondsLeft, total: shown.total,
-                                    message: message)
+                                    message: message, imageAlternates: imageAlternates)
         guard state != card else { return }
         if card?.kind != state.kind {
             cardShownAt = environment.now()
@@ -634,6 +639,13 @@ final class UpNextSession: ObservableObject {
             return url
         }
         return (next.largeBackgroundImage ?? next.show?.largeBackgroundImage).flatMap(URL.init(string:))
+    }
+
+    /// The card's image when `imageURL` gives none: the episode's own, then
+    /// the show's backdrop.
+    private var imageAlternates: [URL] {
+        let urls = [next.largeBackgroundImage, next.show?.largeBackgroundImage].compactMap { $0.flatMap(URL.init(string:)) }
+        return urls.filter { $0 != imageURL }.reduce(into: [URL]()) { if !$0.contains($1) { $0.append($1) } }
     }
 
     private func logPhase(from old: UpNextCountdown.Phase, to new: UpNextCountdown.Phase) {

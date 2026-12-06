@@ -26,6 +26,7 @@ struct UpNextCardView: View {
     let playNow: () -> Void
     let cancel: () -> Void
     let chooseVersion: () -> Void
+    @Environment(\.displayScale) private var displayScale
 
     #if os(macOS)
     private let width: CGFloat = 400
@@ -120,14 +121,13 @@ struct UpNextCardView: View {
         .accessibilityIdentifier("UpNextCard")
     }
 
+    /// Through the artwork pipeline (`GlassRemoteImage`): decoded at the
+    /// card's size, kept on disk, the show's backdrop when the still is
+    /// missing — not a full backdrop decoded for a thumbnail.
     private var artwork: some View {
-        AsyncImage(url: card.imageURL) { phase in
-            if let image = phase.image {
-                image.resizable().aspectRatio(contentMode: .fill)
-            } else {
-                Rectangle().fill(.white.opacity(0.08))
-                    .overlay(Image(systemName: "play.rectangle").foregroundStyle(.secondary))
-            }
+        GlassRemoteImage(url: card.imageURL, alternates: card.imageAlternates, maxPixelSize: imageWidth * displayScale) {
+            Rectangle().fill(.white.opacity(0.08))
+                .overlay(Image(systemName: "play.rectangle").foregroundStyle(.secondary))
         }
         .frame(width: imageWidth, height: imageWidth * 9 / 16)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
