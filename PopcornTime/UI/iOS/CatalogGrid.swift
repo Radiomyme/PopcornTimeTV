@@ -58,19 +58,44 @@ final class CatalogGridModel<Item: CatalogItem, Filter: CatalogFilter>: Observab
     }()
     @Published private(set) var filter: Filter
     @Published private(set) var genre: NetworkManager.Genres
+    /// The streaming service whose catalogue the grid pages through (TMDB,
+    /// in the user's country); nil: the usual catalogue. As on the Apple
+    /// TV and the Mac, Sort and Genre still apply, limited to what the
+    /// service's lists can follow (`offeredFilters`, `offeredGenres`).
+    @Published private(set) var service: StreamingService?
 
     private let load: Loader
     /// The order of the whole list under a sort the source cannot apply
     /// across pages ("A - Z"), nil otherwise.
     private let arrange: (Filter) -> (([Item]) -> [Item])?
+    /// How the grid pages through a service's catalogue; nil: no « Service » filter.
+    let streaming: CatalogStreaming<Item, Filter>?
+    /// The service's list being shown (a new one for each list).
+    private var servicePages: TMDBStreamingClient.GridPages?
 
     init(filter: Filter, genre: NetworkManager.Genres = .all,
          arrange: @escaping (Filter) -> (([Item]) -> [Item])? = { _ in nil },
+         streaming: CatalogStreaming<Item, Filter>? = nil,
          load: @escaping Loader) {
         self.filter = filter
         self.genre = genre
         self.arrange = arrange
+        self.streaming = streaming
         self.load = load
+    }
+
+    /// The sorts the menu offers: with a service, only the orders its lists
+    /// follow (Popular, Top Rated, New).
+    var offeredFilters: [Filter] {
+        guard service != nil, let streaming else { return Filter.array }
+        return Filter.array.filter { streaming.sort($0) != nil }
+    }
+
+    /// The genres the menu offers: with a service, those TMDB can filter
+    /// its titles on.
+    var offeredGenres: [NetworkManager.Genres] {
+        guard service != nil, let streaming else { return Item.catalogGenres }
+        return Item.catalogGenres.filter { TMDBStreamingClient.supportsGenre($0.rawValue, kind: streaming.kind) }
     }
 
     /// The first page, once (the grid appeared).
@@ -90,9 +115,28 @@ final class CatalogGridModel<Item: CatalogItem, Filter: CatalogFilter>: Observab
         reload()
     }
 
-    /// A new list: the grid empties and shows its placeholders.
+    /// A service picked (nil: All). A sort or a genre its lists cannot
+    /// follow goes back to Popular or All, as on the Apple TV.
+    func select(service newService: StreamingService?) {
+        guard newService?.id != service?.id else { return }
+        service = newService
+        if newService != nil, let streaming {
+            if streaming.sort(filter) == nil { filter = streaming.fallback }
+            if !offeredGenres.contains(genre) { genre = .all }
+        }
+        reload()
+    }
+
+    /// A new list: the grid empties and shows its placeholders. A service's
+    /// list is TMDB's, its genre filtered by TMDB (`GridPages`).
     func reload() {
-        run(pager.reset(filtered: genre != .all))
+        servicePages = service.flatMap { service in
+            streaming.map { streaming in
+                TMDBStreamingClient.GridPages(service: service.id, kind: streaming.kind, region: HomeSettings().streamingRegion,
+                                              sort: streaming.sort(filter) ?? .popular, genre: genre == .all ? nil : genre.rawValue)
+            }
+        }
+        run(pager.reset(filtered: servicePages == nil && genre != .all))
     }
 
     func loadMore() {
@@ -123,6 +167,9 @@ final class CatalogGridModel<Item: CatalogItem, Filter: CatalogFilter>: Observab
     }
 
     private func run(_ request: CatalogPager<Item>.Request, finished: (() -> Void)? = nil) {
+        if let servicePages, let streaming {
+            return runService(request, pages: servicePages, streaming: streaming, finished: finished)
+        }
         let filter = self.filter
         // A new list's first page: the saved one is painted at once (a
         // launch, a sort picked again), then replaced by the network's. Not
@@ -147,6 +194,36 @@ final class CatalogGridModel<Item: CatalogItem, Filter: CatalogFilter>: Observab
             }
         }
     }
+
+    /// A page of the service's list (no saved first page: TMDB's lists are
+    /// not kept on disk).
+    private func runService(_ request: CatalogPager<Item>.Request, pages: TMDBStreamingClient.GridPages,
+                            streaming: CatalogStreaming<Item, Filter>, finished: (() -> Void)?) {
+        pages.load(page: request.page) { [weak self] cards in
+            // Main queue.
+            defer { finished?() }
+            guard let self, pages === self.servicePages else { return }
+            let result: Result<[Item], NSError>
+            if let cards {
+                result = .success(cards.compactMap(streaming.item))
+            } else {
+                let message = TMDBStreamingClient.shared.isKeyRefused ? "Grid.Service.Refused" : "Grid.Service.Unavailable"
+                result = .failure(NSError(domain: "TMDB", code: -1, userInfo: [NSLocalizedDescriptionKey: message.localized]))
+            }
+            if case .continueWith(let next) = self.pager.receive(result, for: request) { self.run(next) }
+        }
+    }
+}
+
+/// What a grid needs for its « Service » filter: the kind of its titles on
+/// TMDB, the service order each of its sorts means (nil: one TMDB's lists
+/// cannot follow), the sort a service falls back to, and its titles from
+/// TMDB's cards.
+struct CatalogStreaming<Item, Filter> {
+    let kind: HomeItem.Kind
+    let sort: (Filter) -> StreamingSort?
+    let fallback: Filter
+    let item: (HomeItem) -> Item?
 }
 
 /// The Movies / Shows grid: posters, the sort and genre menu, pull to
@@ -194,11 +271,23 @@ struct CatalogGridView<Item: CatalogItem, Filter: CatalogFilter>: View {
         .homeFactsFeed()
         .task { model.start() }
         .refreshable { await model.refresh() }
+        // A service no longer offered (the key removed, the service
+        // unchecked in Settings): the usual catalogue.
+        .onChange(of: services.map(\.id), initial: true) { _, offered in
+            if let service = model.service, !offered.contains(service.id) { model.select(service: nil) }
+        }
     }
 
-    /// "Trending" or "Trending · Action": what the grid lists.
+    /// "Trending", "Trending · Action" or "Netflix · Popular": what the grid lists.
     private var subtitle: String {
-        model.genre == .all ? model.filter.string : "\(model.filter.string) · \(model.genre.string)"
+        let parts = [model.service?.name, model.filter.string, model.genre == .all ? nil : model.genre.string]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The services the Service menu offers (Settings › Streaming Services:
+    /// none without a TMDB key).
+    private var services: [StreamingService] {
+        model.streaming == nil ? [] : HomeSettings().streamingShelves
     }
 
     // MARK: Grid
@@ -296,20 +385,33 @@ struct CatalogGridView<Item: CatalogItem, Filter: CatalogFilter>: View {
 
     private var filterMenu: some View {
         Menu {
+            // Only with services to offer (a TMDB key, services chosen).
+            let services = self.services
+            if !services.isEmpty {
+                Picker("Settings.StreamingServices", selection: Binding(get: { model.service?.id },
+                                                                       set: { id in model.select(service: services.first { $0.id == id }) })) {
+                    Text("All").tag(Int?.none)
+                    ForEach(services) { service in
+                        Text(verbatim: service.name).tag(Optional(service.id))
+                    }
+                }
+                .pickerStyle(.menu)
+            }
             Picker("Sort", selection: Binding(get: { model.filter }, set: { model.select(filter: $0) })) {
-                ForEach(Filter.array, id: \.self) { filter in
+                ForEach(model.offeredFilters, id: \.self) { filter in
                     Text(verbatim: filter.string).tag(filter)
                 }
             }
             Picker("Genre", selection: Binding(get: { model.genre }, set: { model.select(genre: $0) })) {
-                ForEach(Item.catalogGenres, id: \.self) { genre in
+                ForEach(model.offeredGenres, id: \.self) { genre in
                     Text(verbatim: genre.string).tag(genre)
                 }
             }
             .pickerStyle(.menu)
         } label: {
-            // Filled while a genre narrows the grid.
-            Label("Filter", systemImage: model.genre == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            // Filled while a genre or a service narrows the grid.
+            let narrowed = model.genre != .all || model.service != nil
+            Label("Filter", systemImage: narrowed ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         }
         .accessibilityIdentifier("Catalog.Filter")
     }
