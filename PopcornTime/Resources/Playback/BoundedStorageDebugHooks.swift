@@ -126,7 +126,7 @@ enum BoundedStorageDebugHooks {
          "PTDebugQuitAfter", "PTDebugClosePlayer", "PTDebugFailPlayer", "PTDebugRawSeek", "PTDebugReopenNetwork",
          "PTDebugDownloadTorrent", "PTDebugSnapshotAt", "PTDebugPlayerStateEvery", "PTDebugLaunchSnapshotAt",
          "PTDebugHTTPTrace", "PTDebugResumeTrace", "PTDebugResumeAnswer", "PTDebugDecidedStart",
-         "PTDebugRemuxOutputDir"].contains { defaults.object(forKey: $0) != nil }
+         "PTDebugRemuxOutputDir", "PTDebugPlayerFullScreenAt"].contains { defaults.object(forKey: $0) != nil }
     }
 
     /// A run whose stream lives in `-PTDebugDownloadDir` (the torrent's folder
@@ -298,11 +298,18 @@ enum BoundedStorageDebugHooks {
             DispatchQueue.main.asyncAfter(deadline: .now() + at) { reopenNetwork(at: at) }
         }
         #if os(macOS)
+        if let at = defaults.string(forKey: "PTDebugPlayerFullScreenAt").flatMap(Double.init) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) {
+                MainActor.assumeIsolated {
+                    print("[BoundedDebug] t+\(Int(at)) s: AVKit full screen — \(MacDebugHooks.enterPlayerFullScreen())")
+                }
+            }
+        }
         for (name, at) in namedTimes(defaults.string(forKey: "PTDebugSnapshotAt")) {
             DispatchQueue.main.asyncAfter(deadline: .now() + at) {
                 MainActor.assumeIsolated {
                     MacDebugHooks.snapshotPlayerWindow(named: name, after: 0)
-                    print("[BoundedDebug] t+\(Int(at)) s: snapshot \(name); player texts: \(MacDebugHooks.playerTexts())")
+                    print("[BoundedDebug] t+\(Int(at)) s: snapshot \(name); player texts: \(MacDebugHooks.playerTexts()); \(MacDebugHooks.waitOverlayFollowsVideo)")
                 }
             }
         }

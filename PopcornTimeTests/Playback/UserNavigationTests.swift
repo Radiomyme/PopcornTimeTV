@@ -614,4 +614,57 @@ final class UserNavigationRecoveryTests: CheckedTestCase {
         check(recovery.isRecovering, "the recovery goes on")
         recovery.cancel()
     }
+    // MARK: A far seek's old item that plays again (Mac, 6 December 2026)
+
+    // A Mac far seek to 31:47 of a 4K film: the old item played there by itself once the media was
+    // written (« playing at 1907.8 s, rate 1.0, item ready, picture 3840×2160 »), then a new item
+    // replaced it (the picture reloaded), never got ready in 30 s, and VLC took over.
+
+    private func look(_ time: Double, at: TimeInterval, playing: Bool = true, ready: Bool = true,
+                      picture: Bool = true, dead: Bool = false) -> StarvationPolicy.OldItemLook {
+        StarvationPolicy.OldItemLook(time: time, at: at, playing: playing, ready: ready,
+                                     hasPicture: picture, pictureDead: dead)
+    }
+
+    func testTheOldItemPlayingAtTheTargetIsKept() {
+        XCTAssertTrue(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: look(1907.5, at: 100),
+                                                            now: look(1908.5, at: 101)))
+        // The device's look: already a little past the target.
+        XCTAssertTrue(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: look(1907.8, at: 100),
+                                                            now: look(1908.8, at: 101)))
+    }
+
+    func testOneLookIsNotEnough() {
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: nil, now: look(1908, at: 101)))
+        XCTAssertTrue(StarvationPolicy.oldItemLooksPlaying(target: 1907, look: look(1908, at: 101)))
+    }
+
+    func testAClockThatDoesNotRunIsNoPlayback() {
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: look(1907, at: 100),
+                                                             now: look(1907.1, at: 101)))
+        // Nor a jump of the clock (a seek, not playback).
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: look(1907, at: 100),
+                                                             now: look(1990, at: 101)))
+    }
+
+    func testAnUnhealthyOldItemIsReplaced() {
+        let before = look(1907.5, at: 100)
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: before,
+                                                             now: look(1908.5, at: 101, playing: false)))
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: before,
+                                                             now: look(1908.5, at: 101, ready: false)))
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: before,
+                                                             now: look(1908.5, at: 101, picture: false)))
+        // Its picture died (-12880) while its audio ran on.
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: before,
+                                                             now: look(1908.5, at: 101, dead: true)))
+    }
+
+    func testAnOldItemPlayingElsewhereIsReplaced() {
+        // Still where it played before the seek.
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: 1907, previous: look(100, at: 100),
+                                                             now: look(101, at: 101)))
+        XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: .nan, previous: look(1907.5, at: 100),
+                                                             now: look(1908.5, at: 101)))
+    }
 }

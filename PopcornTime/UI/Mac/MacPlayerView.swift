@@ -425,63 +425,17 @@ private struct MacPlayerSession: View {
                                  upNext: controller.upNext)
                     .ignoresSafeArea()
             } else if let player = controller.player {
+                // Subtitles and the waiting card are drawn in the video's
+                // own layer: they follow the video into AVKit's full screen
+                // (a SwiftUI overlay here stays in the sheet, behind it).
                 MacAVPlayerRepresentable(player: player, onPictureInPictureChanged: { active in
                     controller.pictureInPictureChanged(active)
-                })
+                }, overlay: AnyView(MacPlayerVideoOverlay(controller: controller)))
                     // Never laid out at zero size (sheet appearing, VLC swap):
                     // AVKit's content view would get width / height == 0
                     // constraints it can't satisfy.
                     .frame(minWidth: 320, minHeight: 180)
                     .ignoresSafeArea()
-                // Direct MP4: OpenSubtitles drawn over the video (the remux
-                // path exposes them as native HLS tracks instead).
-                if let cues = controller.cueController {
-                    SubtitleOverlayText(controller: cues)
-                        .allowsHitTesting(false)
-                }
-                // The conversion moves to a position (a native resume of a
-                // film still downloading, a far seek, a rewind into what a
-                // jump skipped): « Resuming at 1:40:00… » — over black for
-                // the resume, whose item loads at 0:00 before its seek (its
-                // first frame must not show).
-                if let resuming = controller.resumingText {
-                    ZStack {
-                        if controller.isResumeCovered { Color.black }
-                        VStack(spacing: 10) {
-                            ProgressView()
-                                .controlSize(.large)
-                            Text(resuming)
-                                .font(.headline)
-                        }
-                        .padding(20)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                }
-                // Download starvation: the native player waits for the data
-                // (and resumes by itself) instead of switching to VLC. Also
-                // shown, without the download line, while an item stuck on
-                // complete data is rebuilt, and while a start part-way (the
-                // saved position) waits for the torrent to fetch that part:
-                // the player is paused meanwhile, not failed.
-                else if controller.isWaitingForData || controller.isStartingPartWay {
-                    VStack(spacing: 10) {
-                        ProgressView()
-                            .controlSize(.large)
-                        Text("Buffering…")
-                            .font(.headline)
-                        if controller.isWaitingForData && !controller.isRebuildingStuckItem {
-                            Text("The download is slower than playback")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(20)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                }
             } else {
                 loadingView
             }
@@ -2149,6 +2103,9 @@ final class MacPlayerController: ObservableObject {
 
     private func makeStarvationRecovery() -> PlaybackStarvationRecovery {
         let recovery = PlaybackStarvationRecovery()
+        // A far seek's old item plays again once its media is written (the
+        // new item would reload it — or never get ready, then VLC): kept.
+        recovery.keepsOldItemPlayingAtJumpTarget = true
         recovery.onWaitingChanged = { [weak self, unowned recovery] waiting in
             self?.isRebuildingStuckItem = waiting && recovery.isRebuildingStuckItem
             self?.isWaitingForData = waiting
@@ -3098,11 +3055,79 @@ final class MacPlayerController: ObservableObject {
     }
 }
 
+/// What the native player draws over the video — the direct path's
+/// subtitles, and while it waits « Resuming at … » (a jump of the
+/// conversion, a native resume) or « Buffering… » — in AVKit's content
+/// overlay (`MacAVPlayerRepresentable`), so it stays over
+/// the video in full screen too.
+struct MacPlayerVideoOverlay: View {
+    @ObservedObject var controller: MacPlayerController
+
+    var body: some View {
+        ZStack {
+            // Direct MP4: OpenSubtitles drawn over the video (the remux
+            // path exposes them as native HLS tracks instead).
+            if let cues = controller.cueController {
+                SubtitleOverlayText(controller: cues)
+                    .allowsHitTesting(false)
+            }
+            // The conversion moves to a position (a native resume of a
+            // film still downloading, a far seek, a rewind into what a
+            // jump skipped): « Resuming at 1:40:00… » — over black for
+            // the resume, whose item loads at 0:00 before its seek (its
+            // first frame must not show).
+            if let resuming = controller.resumingText {
+                ZStack {
+                    if controller.isResumeCovered { Color.black }
+                    VStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text(resuming)
+                            .font(.headline)
+                    }
+                    .padding(20)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+            }
+            // Download starvation: the native player waits for the data
+            // (and resumes by itself) instead of switching to VLC. Also
+            // shown, without the download line, while an item stuck on
+            // complete data is rebuilt, and while a start part-way (the
+            // saved position) waits for the torrent to fetch that part:
+            // the player is paused meanwhile, not failed.
+            else if controller.isWaitingForData || controller.isStartingPartWay {
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.large)
+                    Text("Buffering…")
+                        .font(.headline)
+                    if controller.isWaitingForData && !controller.isRebuildingStuckItem {
+                        Text("The download is slower than playback")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(20)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+    }
+}
+
 /// AVKit's native macOS player view (controls, PiP, fullscreen).
 struct MacAVPlayerRepresentable: NSViewRepresentable {
     let player: AVPlayer
     /// Picture in Picture started (true) / ended (false).
     var onPictureInPictureChanged: ((Bool) -> Void)? = nil
+    /// Drawn over the video, under AVKit's controls (`contentOverlayView`):
+    /// it goes with the video into full screen. Never takes a click.
+    var overlay: AnyView? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -3120,12 +3145,32 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
         view.allowsPictureInPicturePlayback = true
         context.coordinator.onChange = onPictureInPictureChanged
         view.pictureInPictureDelegate = context.coordinator
+        if let overlay, let content = view.contentOverlayView {
+            let host = PassThroughHostingView(rootView: overlay)
+            // Its size is the video's, never the other way round.
+            host.sizingOptions = []
+            // Over a film: dark, as the sheet's own overlay was.
+            host.appearance = NSAppearance(named: .darkAqua)
+            host.frame = content.bounds
+            host.autoresizingMask = [.width, .height]
+            content.addSubview(host)
+            context.coordinator.overlayHost = host
+        }
+        #if DEBUG
+        MacDebugHooks.playerView = view
+        #endif
         return view
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
         view.player = player
         context.coordinator.onChange = onPictureInPictureChanged
+        if let overlay { context.coordinator.overlayHost?.rootView = overlay }
+    }
+
+    /// A hosting view that lets every click through to AVKit's controls.
+    final class PassThroughHostingView: NSHostingView<AnyView> {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     /// A proposal without a size (sheet appearing, view swap) gets the
@@ -3137,6 +3182,7 @@ struct MacAVPlayerRepresentable: NSViewRepresentable {
     /// Reports the view's Picture in Picture state.
     final class Coordinator: NSObject, AVPlayerViewPictureInPictureDelegate {
         var onChange: ((Bool) -> Void)?
+        var overlayHost: PassThroughHostingView?
 
         func playerViewWillStartPicture(inPicture playerView: AVPlayerView) {
             onChange?(true)

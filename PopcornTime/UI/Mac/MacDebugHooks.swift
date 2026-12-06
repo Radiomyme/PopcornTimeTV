@@ -772,14 +772,43 @@ enum MacDebugHooks {
         takenPlayerSnapshots.insert(name)
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
-            // The player is a sheet (its own window); the app may not be active.
-            let window = NSApp.windows.first { $0.isVisible && $0.isSheet } ?? NSApp.keyWindow
+            // The player is a sheet (its own window); the app may not be
+            // active. In AVKit's full screen the video has a window of its
+            // own: that one.
+            let fullScreen = playerView?.contentOverlayView?.window.flatMap { $0.isSheet ? nil : $0 }
+            let window = fullScreen ?? NSApp.windows.first { $0.isVisible && $0.isSheet } ?? NSApp.keyWindow
             await snapshot(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"), window: window)
         }
     }
 
     @MainActor
     private static var takenPlayerSnapshots: Set<String> = []
+
+    /// The native player's view (`MacAVPlayerRepresentable`), while it lives.
+    @MainActor
+    static weak var playerView: AVPlayerView?
+
+    /// `-PTDebugPlayerFullScreenAt <s>` (BoundedStorageDebugHooks): AVKit's
+    /// own full screen, as its button enters it.
+    @MainActor
+    static func enterPlayerFullScreen() -> String {
+        guard let view = playerView else { return "no player view — nothing done" }
+        let selector = NSSelectorFromString("enterFullScreen:")
+        guard view.responds(to: selector) else { return "AVPlayerView does not answer enterFullScreen: — nothing done" }
+        view.perform(selector, with: nil)
+        return "asked"
+    }
+
+    /// Where the player's waiting card is drawn: true when it is in the
+    /// same window as the video (it follows the video into full screen).
+    @MainActor
+    static var waitOverlayFollowsVideo: String {
+        guard let view = playerView else { return "no player view" }
+        let host = view.contentOverlayView?.subviews.first
+        let window = view.contentOverlayView?.window
+        return "video window \(window.map { $0.isSheet ? "sheet" : "own, full screen \($0.styleMask.contains(.fullScreen))" } ?? "none"), "
+            + "overlay hosted in the video: \(host != nil)"
+    }
 
     /// The Mac player's resume question is on screen: its snapshot
     /// (`resume-question`), its texts in the log, and — `-PTDebugResumeAnswer

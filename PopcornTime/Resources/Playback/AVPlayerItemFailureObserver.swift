@@ -974,6 +974,13 @@ final class PlaybackStarvationRecovery {
     /// the playhead jumped is that scrub, not the user's pause.
     var pauseSettleSeconds: TimeInterval = 0.25
 
+    /// A jump wait keeps the old item once it plays at the target by itself
+    /// (`StarvationPolicy.oldItemPlaysAtTarget`) instead of putting a new
+    /// one there. macOS: AVPlayer answers its held request and plays on, and
+    /// the new item would only reload it (or never get ready). Off on tvOS /
+    /// iOS, where that item never plays again after the jump.
+    var keepsOldItemPlayingAtJumpTarget = false
+
     /// Show (true) / hide the buffering indicator.
     var onWaitingChanged: ((Bool) -> Void)?
     /// A fresh item for the same media (URL, metadata, spatialization…).
@@ -1158,6 +1165,12 @@ final class PlaybackStarvationRecovery {
     /// When `observedPlayerTime` was read (uptime): a playing old item's
     /// time moves by playback meanwhile (`followUserSeek`).
     private var observedPlayerTimeAt = ProcessInfo.processInfo.systemUptime
+    /// The previous look at a jump wait's old item (`keepOldItemIfItPlays`).
+    private var oldItemLook: StarvationPolicy.OldItemLook?
+    /// When the recovery began (`begin`): a play press, a navigation or a
+    /// retarget start the wait's clock over (`failureDate`), not this — an
+    /// old item whose picture died (-12880) at any time since is never kept.
+    private var recoveryStartDate = Date()
 
     init() {}
 
@@ -1491,6 +1504,8 @@ final class PlaybackStarvationRecovery {
         loggedWaitSteps = 0
         stallWatch = RemuxStallWatch(cap: stallCapSeconds)
         farTargetWatch = FarTargetWatch(downloadHistory: farTargetHistory?() ?? [])
+        oldItemLook = nil
+        recoveryStartDate = failureDate
         // Paused: the next item must not start at 0 before the seek (a
         // jump wait that `keepsRate` is paused by the rebuild instead).
         if !keepsRate {
@@ -1664,10 +1679,14 @@ final class PlaybackStarvationRecovery {
         guard isRecovering, current == generation, replacement == nil else { return }
         if followUserSeek() { return }
         guard resumeTime != nil else { return }
+        let oldItem = keepOldItemIfItPlays(current)
+        if oldItem == .kept { return }
         // A paused user: nothing but the playhead is followed until play,
         // and until a play press or a pause settled (`playPressSettled` acts
-        // then; `pauseSettled` decides whether it was a pause).
-        if !isWaitingForPlay, !isSettlingPlayPress, !isSettlingPause, proceed(current) { return }
+        // then; `pauseSettled` decides whether it was a pause). The old
+        // item just started playing at the target: no new item before the
+        // next look.
+        if oldItem != .watching, !isWaitingForPlay, !isSettlingPlayPress, !isSettlingPause, proceed(current) { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.poll(current)
         }
@@ -1706,6 +1725,62 @@ final class PlaybackStarvationRecovery {
         return true
     }
 
+    /// A jump wait whose old item already plays at the target, with a
+    /// picture (`StarvationPolicy.oldItemPlaysAtTarget`, two looks a poll
+    /// apart): that item is kept — the wait ends there, no new item. Only
+    /// with `keepsOldItemPlayingAtJumpTarget`, while playback is wanted.
+    /// `.kept` when the wait ended; `.watching` on the first look that finds
+    /// it playing there (the next look decides).
+    private func keepOldItemIfItPlays(_ current: Int) -> OldItemVerdict {
+        guard let player = player, let target = resumeTime, let look = currentOldItemLook() else {
+            oldItemLook = nil
+            return .no
+        }
+        let since = recoveryStartDate.addingTimeInterval(-Self.jumpLogMarginSeconds)
+        let previous = oldItemLook
+        oldItemLook = look
+        guard StarvationPolicy.oldItemPlaysAtTarget(target: target, previous: previous, now: look) else {
+            let first = StarvationPolicy.oldItemLooksPlaying(target: target, look: look)
+                && !(previous.map { StarvationPolicy.oldItemLooksPlaying(target: target, look: $0) } ?? false)
+            return first ? .watching : .no
+        }
+        print(Self.oldItemLine(player: player, since: since))
+        statusObservation?.invalidate()
+        statusObservation = nil
+        rateObserver = nil
+        print("[Player] jump: the old item already plays at \(Self.seconds(look.time)) — kept, no new item")
+        finish(at: target, finished: true, keptOldItem: true)
+        return .kept
+    }
+
+    private enum OldItemVerdict { case no, watching, kept }
+
+    /// The jump wait's old item as it is now, when it may be kept
+    /// (`keepsOldItemPlayingAtJumpTarget`, a jump wait that wants playback,
+    /// no pause pending); nil otherwise.
+    private func currentOldItemLook() -> StarvationPolicy.OldItemLook? {
+        guard keepsOldItemPlayingAtJumpTarget, isWaitingForJump, rebuildResumesPlayback, !isWaitingForPlay,
+              !isSettlingPause, let player = player, let item = player.currentItem else { return nil }
+        let since = recoveryStartDate.addingTimeInterval(-Self.jumpLogMarginSeconds)
+        let pictureDead = (item.errorLog()?.events ?? []).contains {
+            ($0.date ?? .distantPast) >= since && $0.errorStatusCode == -12880
+        }
+        return StarvationPolicy.OldItemLook(
+            time: player.currentTime().seconds, at: ProcessInfo.processInfo.systemUptime,
+            playing: player.timeControlStatus == .playing && player.rate != 0,
+            ready: item.status == .readyToPlay, hasPicture: item.presentationSize.width > 0,
+            pictureDead: pictureDead)
+    }
+
+    /// The old item plays at the target on this look and no earlier look
+    /// saw it so (a play press settled between two polls): the poll's next
+    /// look decides — no new item before it.
+    private func oldItemJustStartedPlaying() -> Bool {
+        guard let target = resumeTime, let look = currentOldItemLook(),
+              StarvationPolicy.oldItemLooksPlaying(target: target, look: look) else { return false }
+        return !(oldItemLook.map { StarvationPolicy.oldItemLooksPlaying(target: target, look: $0) } ?? false)
+    }
+
     /// The checks of the wait for data: the data will never come (abandon),
     /// the stall cap, the data is there (→ rebuild), a user target the
     /// in-order download or the remux pump can't bring soon (`FarTargetWatch`
@@ -1731,6 +1806,8 @@ final class PlaybackStarvationRecovery {
         // The selection capture is quick (groups already loaded): give it a
         // moment so a ready-at-once rebuild doesn't lose the user's choice.
         if !snapshotPending || waited > 3, isDataReady?(time, waited) == true {
+            // (The poll has already looked at the old item this turn.)
+            if oldItemJustStartedPlaying() { return false }
             rebuild(current)
             return true
         }
@@ -1921,6 +1998,12 @@ final class PlaybackStarvationRecovery {
 
     private func seekDidFinish(_ current: Int, finished: Bool) {
         guard isRecovering, current == generation, let time = resumeTime else { return }
+        finish(at: time, finished: finished, keptOldItem: false)
+    }
+
+    /// The recovery is over at `time`: the new item sits there (its seek
+    /// done), or the jump wait kept the old one (`keptOldItem`).
+    private func finish(at time: Double, finished: Bool, keptOldItem: Bool) {
         let stuckItem = isRebuildingStuckItem
         let jump = isWaitingForJump
         isRecovering = false
@@ -1934,6 +2017,7 @@ final class PlaybackStarvationRecovery {
         pendingStartFraction = nil
         isDataReady = nil
         abandonedTime = nil
+        oldItemLook = nil
         lastResumeTime = time
         let resumes = rebuildResumesPlayback
         rebuildResumesPlayback = true
@@ -1953,7 +2037,8 @@ final class PlaybackStarvationRecovery {
               + (finished ? "" : " (seek interrupted)"))
         if jump {
             // The device log's timing of a jump the item did not wait on.
-            print("[Resume] jump: a new item \(resumes ? "plays" : "sits paused") at \(Self.seconds(time)), "
+            print("[Resume] jump: \(keptOldItem ? "the old item" : "a new item") \(resumes ? "plays" : "sits paused") "
+                  + "at \(Self.seconds(time)), "
                   + "\(String(format: "%.1f", Date().timeIntervalSince(failureDate))) s after the wait moved to it")
         }
         onWaitingChanged?(false)

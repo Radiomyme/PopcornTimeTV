@@ -462,6 +462,55 @@ enum StarvationPolicy {
         return target
     }
 
+    /// What a jump wait reads of the old item (`oldItemPlaysAtTarget`).
+    struct OldItemLook: Equatable {
+        /// Its time (player timeline, s) and when it was read (a monotonic clock, s).
+        var time: Double
+        var at: TimeInterval
+        /// `timeControlStatus == .playing` and a rate ≠ 0.
+        var playing: Bool
+        /// `status == .readyToPlay`.
+        var ready: Bool
+        /// A picture size is known.
+        var hasPicture: Bool
+        /// -12880 in its error log since the jump: its picture died while
+        /// its audio may run on.
+        var pictureDead: Bool
+    }
+
+    /// How far before the target a kept old item may play (its seek lands
+    /// on the keyframe before it).
+    static let oldItemEarlySeconds: Double = 3
+    /// How far past the target it may already be (it played on while the
+    /// recovery looked once a second).
+    static let oldItemLateSeconds: Double = 120
+    /// How much its clock must have run since the previous look.
+    static let oldItemAdvanceSeconds: Double = 0.4
+
+    /// A jump wait's old item already plays at the target: its held request
+    /// was answered once the media was written, and it plays on there with a
+    /// picture (macOS: measured, « the old item before its replacement —
+    /// playing at 1907.8 s, rate 1.0, item ready, picture 3840×2160 », then
+    /// a new item that never got ready → VLC). It is kept: no new item, no
+    /// reload. Two looks in a row: playing, ready, with a picture that never
+    /// died, near the target, and its clock running between them.
+    static func oldItemPlaysAtTarget(target: Double, previous: OldItemLook?, now: OldItemLook) -> Bool {
+        guard let previous, oldItemLooksPlaying(target: target, look: previous),
+              oldItemLooksPlaying(target: target, look: now), now.at > previous.at else { return false }
+        let advance = now.time - previous.time
+        // Running, at about the speed of playback (not a seek).
+        return advance >= oldItemAdvanceSeconds
+            && advance <= (now.at - previous.at) * PlayedPositionTracker.maxRate + userSeekThresholdSeconds
+    }
+
+    /// One look: playing, ready, with a picture that never died, near the
+    /// target. The first such look holds the new item back one poll, until
+    /// the next look says whether its clock runs (`oldItemPlaysAtTarget`).
+    static func oldItemLooksPlaying(target: Double, look: OldItemLook) -> Bool {
+        target.isFinite && look.playing && look.ready && look.hasPicture && !look.pictureDead && look.time.isFinite
+            && look.time >= target - oldItemEarlySeconds && look.time <= target + oldItemLateSeconds
+    }
+
     /// Playback got clearly past the previous resume point (nil = none yet).
     static func madeProgress(position: Double, since lastResume: Double?) -> Bool {
         guard let last = lastResume, position.isFinite, last.isFinite else { return false }
