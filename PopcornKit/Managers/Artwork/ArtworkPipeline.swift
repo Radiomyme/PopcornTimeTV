@@ -54,6 +54,9 @@ public final class ArtworkPipeline: @unchecked Sendable {
     public struct Configuration: Sendable {
         /// The decoded pictures kept in memory, in pixels (4 bytes each).
         public var memoryPixels: Int
+        /// How many of them full-bleed backdrops may take (nil: no bound of
+        /// their own; `ArtworkMemoryCache.isLarge`).
+        public var backdropPixels: Int?
         /// Loads at once, and how many of them prefetches may take.
         public var concurrentLoads: Int
         public var concurrentPrefetches: Int
@@ -66,11 +69,12 @@ public final class ArtworkPipeline: @unchecked Sendable {
         public var sleep: ArtworkLoader.Sleep
         public var now: @Sendable () -> Date
 
-        public init(memoryPixels: Int, concurrentLoads: Int, concurrentPrefetches: Int, hedgeDelay: TimeInterval = 2,
-                    sizesAddresses: Bool = true, fetch: @escaping ArtworkLoader.Fetch,
+        public init(memoryPixels: Int, backdropPixels: Int? = nil, concurrentLoads: Int, concurrentPrefetches: Int,
+                    hedgeDelay: TimeInterval = 2, sizesAddresses: Bool = true, fetch: @escaping ArtworkLoader.Fetch,
                     sleep: @escaping ArtworkLoader.Sleep = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) },
                     now: @escaping @Sendable () -> Date = { Date() }) {
             self.memoryPixels = memoryPixels
+            self.backdropPixels = backdropPixels
             self.concurrentLoads = concurrentLoads
             self.concurrentPrefetches = concurrentPrefetches
             self.hedgeDelay = hedgeDelay
@@ -84,26 +88,40 @@ public final class ArtworkPipeline: @unchecked Sendable {
         /// A decoded poster of a grid is 0.1 to 0.4 million pixels, a
         /// 1920 × 1080 backdrop 2 million. Apple TV HD has 2 GB and a player
         /// to feed: 16 million pixels (64 MB) there, 24 million on the other
-        /// Apple TVs; iPhone and iPad 32 million; the Mac by its memory: 32
+        /// Apple TVs; iPhone and iPad 32 million; the Mac by its memory: 48
         /// million on 8 GB (shared with the browser, the torrent and the
-        /// remuxer), 48 million up to 16 GB, 64 million above. (The cache
-        /// was 160 MB of full-size pictures on every platform.)
+        /// remuxer; memory pressure gives it back), 64 million above. (The
+        /// cache was 160 MB of full-size pictures on every platform.)
         public static func memoryPixels(physicalMemory: UInt64) -> Int {
             #if os(tvOS)
             return physicalMemory <= 2_200_000_000 ? 16_000_000 : 24_000_000
             #elseif os(macOS)
-            if physicalMemory <= 9_000_000_000 { return 32_000_000 }
-            return physicalMemory <= 17_500_000_000 ? 48_000_000 : 64_000_000
+            return physicalMemory <= 9_000_000_000 ? 48_000_000 : 64_000_000
             #else
             return physicalMemory <= 4_400_000_000 ? 24_000_000 : 32_000_000
+            #endif
+        }
+
+        /// The backdrops' share of `memoryPixels`. The Mac's are the size
+        /// of the window (5 to 8 million pixels full screen at 2x) and
+        /// its carousel adds one at each turn: a third of the bound — the
+        /// page shown, the next and the one before, a title page — so
+        /// that the posters keep the rest. Elsewhere backdrops are 2 to 4
+        /// million pixels: no share of their own.
+        public static func backdropPixels(memoryPixels: Int) -> Int? {
+            #if os(macOS)
+            return memoryPixels / 3
+            #else
+            return nil
             #endif
         }
     }
 
     public static let shared: ArtworkPipeline = {
         let store = ArtworkStore.standard
+        let memoryPixels = Configuration.memoryPixels(physicalMemory: ProcessInfo.processInfo.physicalMemory)
         var configuration = Configuration(
-            memoryPixels: Configuration.memoryPixels(physicalMemory: ProcessInfo.processInfo.physicalMemory),
+            memoryPixels: memoryPixels, backdropPixels: Configuration.backdropPixels(memoryPixels: memoryPixels),
             concurrentLoads: 8, concurrentPrefetches: 3,
             fetch: { _ in throw URLError(.unsupportedURL) })
         #if os(tvOS)
@@ -179,7 +197,7 @@ public final class ArtworkPipeline: @unchecked Sendable {
         self.configuration = configuration
         self.store = store
         self.loader = ArtworkLoader(fetch: configuration.fetch, sleep: configuration.sleep, hedgeDelay: configuration.hedgeDelay)
-        self.memory = ArtworkMemoryCache(limit: configuration.memoryPixels)
+        self.memory = ArtworkMemoryCache(limit: configuration.memoryPixels, largeLimit: configuration.backdropPixels)
         self.queue = ArtworkQueue(limit: configuration.concurrentLoads, prefetchLimit: configuration.concurrentPrefetches)
         store?.onResponse = { [weak self] response in self?.record(response) }
         #if canImport(UIKit)

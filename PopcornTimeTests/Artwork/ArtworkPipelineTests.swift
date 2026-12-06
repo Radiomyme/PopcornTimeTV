@@ -387,6 +387,30 @@ final class ArtworkPipelineTests: CheckedTestCase {
         eq(cache.pixels, 0, "trimmed to nothing")
     }
 
+    func testBackdropsHaveTheirOwnShareOfTheMemoryCache() {
+        func image(_ width: Int, _ height: Int) -> ArtworkImage {
+            let source = CGImageSourceCreateWithData(artworkTestPicture(width, height) as CFData, nil)!
+            return ArtworkImage(cgImage: CGImageSourceCreateImageAtIndex(source, 0, nil)!, source: medium)
+        }
+        func url(_ name: String) -> URL { URL(string: "https://artwork.test/\(name).png")! }
+        // Room for 3 backdrops of 2000 × 1000 among 10 million pixels.
+        var cache = ArtworkMemoryCache(limit: 10_000_000, largeLimit: 6_000_000)
+        cache.insert(image(200, 300), for: url("poster"))
+        for page in 1...5 { cache.insert(image(2000, 1000), for: url("hero\(page)")) }
+        eq(cache.largePixels, 6_000_000, "the backdrops stay in their share")
+        check(cache.image(for: url("hero5")) != nil && cache.image(for: url("hero3")) != nil, "the last ones are kept")
+        check(cache.image(for: url("hero2")) == nil, "the older ones go")
+        check(cache.image(for: url("poster")) != nil, "the poster stays: the carousel never pushes it out")
+        cache.insert(image(4000, 2000), for: url("hero3"))
+        eq(cache.largePixels, 8_000_000, "a larger picture of an address counts once, and stays alone over the share")
+        eq(cache.count, 2, "the poster and that backdrop")
+        _ = cache.image(for: url("poster"))
+        cache.trim(to: 60_000)
+        eq(cache.largePixels, 0, "trimming gives the backdrops' pixels back too")
+        eq(cache.pixels, 60_000, "the poster, used last, is kept")
+        check(!ArtworkMemoryCache.isLarge(image(1999, 1124)), "a 1999 px picture is not a backdrop of the share")
+    }
+
     // MARK: The queue
 
     func testTheQueueKeepsPrefetchesBehindWhatAScreenWaitsFor() {
@@ -592,9 +616,9 @@ final class ArtworkPipelineTests: CheckedTestCase {
         eq(policy.diskBytes, 500 << 20, "500 MB on disk on the Mac")
         eq(policy.memoryBytes, 8 << 20, "8 MB of files in memory")
         eq(policy.timeout, 15, "15 s without a byte")
-        eq(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 8 << 30), 32_000_000, "32 million decoded pixels on an 8 GB Mac")
-        eq(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 16 << 30), 48_000_000, "48 million on 16 GB")
-        eq(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 36 << 30), 64_000_000, "64 million above")
+        eq(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 8 << 30), 48_000_000, "48 million decoded pixels on an 8 GB Mac")
+        eq(ArtworkPipeline.Configuration.memoryPixels(physicalMemory: 16 << 30), 64_000_000, "64 million above")
+        eq(ArtworkPipeline.Configuration.backdropPixels(memoryPixels: 48_000_000), 16_000_000, "a third of it for the backdrops")
         // The Mac app is not sandboxed: ~/Library/Caches is every app's.
         let caches = URL(fileURLWithPath: "/Users/someone/Library/Caches", isDirectory: true)
         eq(ArtworkStore.directory(in: caches, bundleIdentifier: "com.popcorntime.mac").path,
