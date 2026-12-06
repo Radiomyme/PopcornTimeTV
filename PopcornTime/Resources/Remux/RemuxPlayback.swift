@@ -3393,7 +3393,7 @@ final class RemuxPlayback {
         workQueue.sync { tick(timer: timer) }
     }
 
-    /// Test hook: where the segments are written.
+    /// Where the segments are written (the tests; the Mac's quit waits for it to go).
     var outputDirectory: URL { outputDir }
 
     /// The pass may be moved now: jumps are allowed (`allowsNativeJumps`), a

@@ -106,6 +106,7 @@ struct MacVLCPlayerView: View {
         .animation(.easeInOut(duration: 0.25), value: controller.resume == nil)
         .onAppear {
             controller.onFirstPlaying = { [streamer] in streamer?.noteStartFirstFrame(detail: "VLC") }
+            controller.lifecycleStream = streamer
             // The demuxer a start at a position gets — this one, and 0:00
             // for « Start from the beginning » (`restartFromBeginning`).
             let options: (Float) -> [String] = { [url, boundedStorage, streamer] position in
@@ -264,6 +265,9 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// VLC really plays, with its tracks registered (`isInputReady`), the
     /// first time: the `[Start]` trace's last phase.
     var onFirstPlaying: (() -> Void)?
+    /// The torrent streamer VLC reads (`MacPlaybackLifecycle`: another
+    /// window's stream stops VLC before the native player deletes it).
+    weak var lifecycleStream: AnyObject?
     /// Bounded storage's message over the video (a limited rewind).
     @Published private(set) var boundedToast: BoundedStorageToastMessage?
 
@@ -431,6 +435,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             selectAudioTrack: { [weak self] id in self?.selectAudioTrack(id: id) },
             selectSubtitleTrack: { [weak self] id in self?.selectSubtitle(commandID: id) }))
         publishCommandState()
+        joinPlaybackLifecycle()
     }
 
     // MARK: - Playback menu
@@ -554,6 +559,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         }
         refreshTrackLists()
         publishCommandState()
+        noteSystemAwake()
     }
 
     /// True once VLC really plays the input with its tracks registered.
@@ -719,6 +725,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             publishCommandState()
             return
         }
+        noteUserPlayback(playing: !player.isPlaying)
         if player.isPlaying { player.pause() } else { player.play() }
         isPlaying = player.isPlaying
         publishCommandState()
@@ -900,7 +907,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                                                    // offer, once playback from 0:00 really ran
                                                    // (`VLCSlowResumeRestart`): the user's choice.
                                                    userRestarted: watch.userRestarted) {
-            MacPlaybackProgress.store(value, for: media, status: status, profileID: profileID)
+            MacPlaybackProgress.store(value, for: media, duration: durationSeconds, status: status, profileID: profileID)
         }
     }
 
@@ -914,6 +921,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         resumeWait = nil
         media = nil
         isStopped = true
+        MacPlaybackLifecycle.shared.leave(self)
         MacPlaybackCommandCenter.shared.unregister(self)
         deficitMonitor?.detach(self)
         deficitMonitor = nil
@@ -1287,5 +1295,62 @@ final class MacVLCVideoView: VLCVideoView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { onWindow?() }
+    }
+}
+
+// MARK: - The Mac's sleep and quit
+
+extension MacVLCController {
+    /// `MacPlaybackLifecycle`: VLC keeps the Mac awake while it plays (no
+    /// App Nap, no idle sleep), pauses and saves when the Mac goes to sleep,
+    /// saves and stops when the app quits.
+    fileprivate func joinPlaybackLifecycle() {
+        MacPlaybackLifecycle.shared.join(self, stream: lifecycleStream, keepsSystemAwake: true,
+                                         willSleep: { [weak self] in self?.pauseForSleep() },
+                                         willTerminate: { [weak self] in
+                                             self?.stop()
+                                             return []
+                                         })
+    }
+
+    /// Every refresh, from VLC's state: playing holds the Mac awake; paused,
+    /// failed or ended lets it sleep while the sheet waits (an input that
+    /// died would hold it awake for hours otherwise). The user's pause
+    /// already let it go (`noteUserPlayback`); this follows VLC once its
+    /// pause landed.
+    fileprivate func noteSystemAwake() {
+        guard !isStopped else { return }
+        switch player.state {
+        case .playing: MacPlaybackLifecycle.shared.setKeepsSystemAwake(true, for: self)
+        case .paused, .error: MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
+        // Not stopped before its start (VLC starts once its view is drawn).
+        case .stopped where didReachPlayingWithTracks: MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
+        default: break
+        }
+    }
+
+    /// The user's Play / Pause (`togglePlay`): a pause saves the position —
+    /// a quit, a crash or a restart while paused keeps it — and lets the Mac
+    /// sleep again.
+    fileprivate func noteUserPlayback(playing: Bool) {
+        guard !isStopped else { return }
+        MacPlaybackLifecycle.shared.setKeepsSystemAwake(playing, for: self)
+        guard !playing else { return }
+        notePlayerPosition()
+        saveProgress(status: .paused)
+    }
+
+    /// The Mac goes to sleep: VLC pauses (Play on wake) and saves.
+    private func pauseForSleep() {
+        guard !isStopped else { return }
+        if player.isPlaying {
+            noteUserPlayback(playing: false)
+            player.pause()
+            isPlaying = false
+            publishCommandState()
+        } else {
+            notePlayerPosition()
+            saveProgress(status: .paused)
+        }
     }
 }

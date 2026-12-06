@@ -827,6 +827,8 @@
 "Refresh" = "تحديث";
 "Skip Back 10 Seconds" = "رجوع 10 ثوانٍ";
 "Skip Forward 10 Seconds" = "تقدم 10 ثوانٍ";
+"Enter Full Screen" = "الدخول إلى وضع ملء الشاشة";
+"Exit Full Screen" = "الخروج من وضع ملء الشاشة";
 "Stream on Cellular Data" = "البث عبر البيانات الخلوية";
 "Top 100 Movies" = "أفضل 100: أفلام";
 "Top Rated of the Year" = "الأعلى تقييمًا هذا العام";

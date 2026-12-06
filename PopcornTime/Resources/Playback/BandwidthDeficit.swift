@@ -464,6 +464,8 @@ final class BandwidthDeficitMonitor: ObservableObject {
             guard let self = self else { timer.invalidate(); return }
             self.tick()
         }
+        // A 1 s watch: macOS may group its wake-ups with others.
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
