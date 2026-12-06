@@ -290,8 +290,10 @@ final class MacGlassDetailController {
         MacGlassDetailDebug.applyTamperingOnce()
         #endif
         session.onChange = { [weak self] change in self?.sessionChanged(change) }
-        downloadsSubscription = DownloadsStore.shared.$entries.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.applyDownloadStates()
+        // Only when a control changes (a phase, a whole percent), not at
+        // each report of the engine.
+        downloadsSubscription = DownloadsStore.shared.controlStates.receive(on: DispatchQueue.main).sink { [weak self] states in
+            self?.applyDownloadStates(states)
         }
         ratingsObserver = ContentRatingsObserver { [weak self] in
             guard let self, self.didLoadExtras, !self.model.isLoadingRelated else { return }
@@ -900,15 +902,16 @@ final class MacGlassDetailController {
     // MARK: Downloads
 
     /// The movie's and the episodes' Download controls, from the store's rows.
-    private func applyDownloadStates() {
-        let store = DownloadsStore.shared
+    private func applyDownloadStates(_ states: [String: GlassDownloadState]? = nil) {
+        guard DownloadsStore.isAvailable else { return }
+        let states = states ?? DownloadsStore.shared.currentControlStates
         if let movie {
-            let state = store.controlState(of: movie.id)
+            let state = states[movie.id] ?? .idle
             if model.download != state { model.download = state }
         } else {
             var episodes = model.episodes
             for index in episodes.indices {
-                episodes[index].download = store.controlState(of: episodes[index].id)
+                episodes[index].download = states[episodes[index].id] ?? .idle
             }
             if episodes != model.episodes { model.episodes = episodes }
         }
