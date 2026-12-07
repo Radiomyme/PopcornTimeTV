@@ -253,6 +253,14 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
     private var releaseNames: [String] = []
     private var fallbackRequested = false
     private var pendingFallback: (reason: String, resume: Float, decided: Bool)?
+    /// The audio track and subtitles playing when the hand-over began, read
+    /// before the item and the remux go (`requestFallback`).
+    private var trackChoiceCapture: NativeTrackChoice.Capture?
+    /// What VLC starts on, once `onFallback` fired (nil: VLC's own rules).
+    private(set) var handOverTrackChoice: NativeTrackChoice?
+    /// Where the iPhone / iPad cover takes it for its VLC player (it swaps
+    /// the engine in place).
+    var trackChoiceHandOver: NativeTrackChoice.HandOver?
 
     private let statsLabel = UILabel()
     private var statsTimer: Timer?
@@ -2213,6 +2221,8 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
                                                         playbackStarted: didStartPlayback)
         print("[Player] native playback unavailable (\(reason)) — handing over to VLC at \(Int(resume * 100)) %"
               + (decided ? "" : " (VLC asks whether to resume)"))
+        // VLC starts on the audio track and subtitles playing now.
+        trackChoiceCapture = NativeTrackChoice.Capture(item: player?.currentItem, remux: remux)
         stopNativePlayback()
         loadingIndicator.stopAnimating()
         engineLine = "bascule vers VLC — \(reason)"
@@ -2226,6 +2236,13 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
     }
 
     private func deliverFallback(reason: String, resume: Float, decided: Bool) {
+        // Once the native tracks are read (a second at most).
+        if let capture = trackChoiceCapture, !capture.isDone {
+            capture.whenDone { [weak self] _ in
+                self?.deliverFallback(reason: reason, resume: resume, decided: decided)
+            }
+            return
+        }
         // The owner dismisses / replaces this controller: never with our
         // resume question still on screen.
         if let alert = resumeAlert, alert.presentingViewController != nil {
@@ -2250,6 +2267,8 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
         saveProgress(status: .watching, fraction: resume)
         // From here the torrent stream belongs to the VLC player.
         isHandingOff = true
+        handOverTrackChoice = trackChoiceCapture?.choice
+        trackChoiceHandOver?.choice = handOverTrackChoice
         onFallback(reason, resume, decided)
     }
 
@@ -3803,12 +3822,16 @@ struct RemuxPlayerView: UIViewControllerRepresentable {
     /// VLC): swap in VLC on the same stream (`resumeDecided`: see
     /// `RemuxAVPlayerViewController.onFallback`).
     var onFallback: ((_ reason: String, _ resumeFraction: Float, _ resumeDecided: Bool) -> Void)? = nil
+    /// Gets the audio track and subtitles playing at a hand-over to VLC,
+    /// before `onFallback` (the cover's VLC player starts on them).
+    var trackHandOver: NativeTrackChoice.HandOver? = nil
     /// The user cancelled the resume question: close the cover.
     var onClose: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> RemuxAVPlayerViewController {
         let vc = RemuxAVPlayerViewController()
         vc.onFallback = onFallback
+        vc.trackChoiceHandOver = trackHandOver
         vc.onCloseRequest = onClose
         // Episode chaining on iPhone / iPad (5.3.0): the « next episode »
         // card reads this player once a second.

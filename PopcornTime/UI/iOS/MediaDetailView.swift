@@ -536,6 +536,9 @@ private struct PendingPlayback: Identifiable {
     let releaseHintsHDR: Bool
     /// 0…1 position to resume at.
     var startPosition: Float
+    /// The audio track and subtitles the native player played when it
+    /// handed over: the VLC engine starts on them.
+    let trackHandOver = NativeTrackChoice.HandOver()
 }
 
 extension PendingPlayback {
@@ -661,6 +664,7 @@ private struct PlaybackScreen: View {
                             releaseHintsHDR: playback.releaseHintsHDR,
                             startPosition: playback.startPosition,
                             onFallback: onFallback,
+                            trackHandOver: playback.trackHandOver,
                             onClose: onClose)
                 .ignoresSafeArea()
                 // Audio / subtitle tracks are native HLS renditions here
@@ -681,7 +685,8 @@ private struct PlaybackScreen: View {
                           // Picked for this file (`SubtitleHashLookup.pick`).
                           subtitles: SubtitleHashLookup.pick(playback.media.subtitles, forFile: playback.localFile),
                           media: playback.media,
-                          startPosition: playback.startPosition)
+                          startPosition: playback.startPosition,
+                          nativeTracks: playback.trackHandOver.choice)
                 .ignoresSafeArea()
         }
     }

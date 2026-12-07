@@ -2179,6 +2179,18 @@ final class RemuxPlayback {
         return SubtitleMatching.choose([entry], file: subtitleFileContext(releaseNames: names), hashRows: hashRows).first
     }
 
+    /// The row each OpenSubtitles rendition (`sub_{key}`) serves now, by key: a hand-over to
+    /// VLC loads the very file the native player showed (`NativeTrackChoice`).
+    var servedExternalSubtitles: [String: Subtitle] {
+        var rows: [String: Subtitle] = [:]
+        for subtitle in subtitles {
+            let key = Self.externalKey(for: subtitle)
+            guard !key.isEmpty, rows[key] == nil, let row = externalSubtitle(forKey: key) else { continue }
+            rows[key] = row
+        }
+        return rows
+    }
+
     /// What the remux knows of the file for `SubtitleMatching`: the release
     /// names, the header's length and the video's frame rate once read.
     private func subtitleFileContext(releaseNames: [String]) -> SubtitleFileContext {
@@ -2208,7 +2220,7 @@ final class RemuxPlayback {
     }
 
     /// URL-safe key ("fr", "pt-br"): the language code, else the name.
-    private static func externalKey(for subtitle: Subtitle) -> String {
+    static func externalKey(for subtitle: Subtitle) -> String {
         externalKey(languageTag: subtitle.ISO639.isEmpty ? subtitle.language : bcp47(for: subtitle))
     }
 

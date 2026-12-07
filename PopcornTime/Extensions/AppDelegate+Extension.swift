@@ -739,6 +739,8 @@ extension AppDelegate {
         vlcViewController.resumesWithoutPrompt = resumeDecided
         // The episode's session goes on in the VLC player.
         vlcViewController.upNextLink = nativeViewController.upNextLink
+        // So do the audio track and the subtitles the native player played.
+        vlcViewController.nativeTrackChoice = nativeViewController.handOverTrackChoice
         vlcViewController.play(media,
                                fromURL: videoFileURL,
                                localURL: videoFilePath,

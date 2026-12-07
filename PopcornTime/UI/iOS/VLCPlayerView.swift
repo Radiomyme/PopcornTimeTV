@@ -22,6 +22,9 @@ struct VLCPlayerView: UIViewControllerRepresentable {
     /// failed AVPlayer session handed over, else the saved progress (0 for a
     /// finished title). 0 = start.
     var startPosition: Float = 0
+    /// The audio track and subtitles the native player played when it
+    /// handed over (nil: VLC's own rules).
+    var nativeTracks: NativeTrackChoice? = nil
 
     func makeUIViewController(context: Context) -> VLCPlayerViewController {
         let vc = VLCPlayerViewController()
@@ -33,6 +36,7 @@ struct VLCPlayerView: UIViewControllerRepresentable {
         // « Vos langues »: the title's type decides its languages.
         if let media { PlaybackLanguagePreferences.beginTitle(media) }
         vc.startPosition = startPosition
+        vc.nativeTracks = nativeTracks
         return vc
     }
 
@@ -167,6 +171,10 @@ final class VLCPlayerViewController: UIViewController, VLCMediaPlayerDelegate, U
     private var didAutoSelectAudio = false
     private var didAutoSelectSubtitle = false
     private var userChoseSubtitle = false
+    /// The native player's tracks at its hand-over (nil: none): applied
+    /// once the input is ready, in place of the automatic picks.
+    var nativeTracks: NativeTrackChoice?
+    private var didApplyNativeTracks = false
     private var didApplyStartPosition = false
     /// A resume on its way (`beginResumeWait` … `endResumeWait`): from
     /// `play()` until VLC's clock runs at `startPosition`. The dimmed
@@ -888,6 +896,7 @@ final class VLCPlayerViewController: UIViewController, VLCMediaPlayerDelegate, U
     /// Runs only once the input is ready (`isInputReady`), so the file's
     /// tracks are known; waits for a running OpenSubtitles search.
     private func autoSelectSubtitleIfNeeded() {
+        applyNativeTracksIfNeeded()
         guard !didAutoSelectSubtitle, !userChoseSubtitle, isInputReady else { return }
         let heard = player.audioTracks.first { $0.isSelected }
         guard let code = PlaybackLanguagePreferences.preferredSubtitleLanguageCode(
@@ -923,7 +932,55 @@ final class VLCPlayerViewController: UIViewController, VLCMediaPlayerDelegate, U
     /// ("Track 1", "French", "[fre]", "VFF - Français"…), so the track's
     /// language code is checked first, then its name; commentary and
     /// audio-description tracks are avoided.
+    /// A hand-over from the native player: VLC plays the audio track it
+    /// played and shows its subtitles (or none) — once the input is ready,
+    /// before the automatic picks, which then keep to what is left
+    /// (`NativeTrackChoice`). Nothing over the user's own pick.
+    private func applyNativeTracksIfNeeded() {
+        guard let choice = nativeTracks, !didApplyNativeTracks, isInputReady, !player.audioTracks.isEmpty else { return }
+        didApplyNativeTracks = true
+        let audioTracks = player.audioTracks
+        var audioIndex: Int?
+        if !didAutoSelectAudio {
+            audioIndex = choice.vlcAudioIndex(in: audioTracks.map(Self.trackInfo))
+            if let index = audioIndex {
+                didAutoSelectAudio = true
+                if !audioTracks[index].isSelected { audioTracks[index].isSelectedExclusively = true }
+            }
+        }
+        let embedded = embeddedTextTracks()
+        var pick = NativeTrackChoice.VLCSubtitlePick.automatic
+        if !userChoseSubtitle, !didAutoSelectSubtitle {
+            pick = choice.vlcSubtitlePick(embedded: embedded.map(Self.trackInfo), externals: externalSubtitles)
+            switch pick {
+            case .automatic:
+                break
+            case .off:
+                didAutoSelectSubtitle = true
+                selectedEmbeddedTrackId = nil
+                // A forced-only track VLC turned on stays, as the native
+                // player keeps those with « off ».
+                if let shown = player.textTracks.first(where: { $0.isSelected }),
+                   !PlaybackLanguagePreferences.isForcedSubtitle(shown.trackName) {
+                    player.deselectAllTextTracks()
+                }
+            case .embedded(let index):
+                didAutoSelectSubtitle = true
+                selectEmbeddedTextTrack(id: embedded[index].trackId)
+            case .external(let subtitle):
+                didAutoSelectSubtitle = true
+                selectExternalSubtitle(subtitle)
+            }
+        }
+        print(choice.logLine(audioIndex: audioIndex, subtitles: pick, embeddedNames: embedded.map { $0.trackName }))
+    }
+
+    private static func trackInfo(_ track: VLCMediaPlayer.Track) -> NativeTrackChoice.VLCTrack {
+        NativeTrackChoice.VLCTrack(name: track.trackName, language: track.language, codec: track.codec)
+    }
+
     private func autoSelectAudioTrackIfNeeded() {
+        applyNativeTracksIfNeeded()
         guard !didAutoSelectAudio, isInputReady else { return }
         let tracks = player.audioTracks
         guard !tracks.isEmpty else { return } // not known yet
@@ -1064,6 +1121,7 @@ final class VLCPlayerViewController: UIViewController, VLCMediaPlayerDelegate, U
         didReachPlayingWithTracks = false
         didAutoSelectAudio = false
         didAutoSelectSubtitle = userChoseSubtitle
+        didApplyNativeTracks = false // the hand-over's tracks again, on the new input's
         textTrackIdsBeforeSlave = nil
         slaveLinkAwaitingTrack = nil
         slaveRequestDate = nil

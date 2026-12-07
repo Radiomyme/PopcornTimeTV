@@ -20,6 +20,9 @@ struct MacVLCPlayerView: View {
     let media: Media?
     /// Resume point (fraction 0…1) when taking over from a failed AVPlayer.
     let startPosition: Float
+    /// The audio track and subtitles the native player played when it
+    /// handed over (nil: VLC's own rules).
+    let nativeTracks: NativeTrackChoice?
     /// The point the session protects (MacPlayerController, read when it
     /// opened); nil = what `media` has saved now.
     let resumePoint: Float?
@@ -46,7 +49,7 @@ struct MacVLCPlayerView: View {
     @StateObject private var controller = MacVLCController()
 
     init(url: URL, subtitles: [Subtitle] = [], media: Media? = nil, startPosition: Float = 0,
-         resumePoint: Float? = nil, nativeHighWater: Float = 0, boundedStorage: BoundedStorageSession? = nil,
+         nativeTracks: NativeTrackChoice? = nil, resumePoint: Float? = nil, nativeHighWater: Float = 0, boundedStorage: BoundedStorageSession? = nil,
          streamer: PTTorrentStreamer? = nil, deficitMonitor: BandwidthDeficitMonitor? = nil,
          upNext: UpNextSession? = nil, showsStats: Binding<Bool> = .constant(false),
          onChrome: ((MacVLCChrome) -> Void)? = nil) {
@@ -60,6 +63,7 @@ struct MacVLCPlayerView: View {
         // « Vos langues »: the title's type decides its languages.
         if let media { PlaybackLanguagePreferences.beginTitle(media) }
         self.startPosition = startPosition
+        self.nativeTracks = nativeTracks
         self.resumePoint = resumePoint
         self.nativeHighWater = nativeHighWater
         self.boundedStorage = boundedStorage
@@ -95,6 +99,7 @@ struct MacVLCPlayerView: View {
             if showsStats.wrappedValue { showsStats.wrappedValue = false }
             controller.chrome.showsStats = false
             controller.chrome.toggleStatsAction = { [showsStats] in showsStats.wrappedValue.toggle() }
+            controller.nativeTracks = nativeTracks
             controller.play(url, subtitles: subtitles, media: media, startPosition: startPosition,
                             resumePoint: resumePoint, nativeHighWater: nativeHighWater,
                             extraOptions: options(startPosition))
@@ -601,6 +606,10 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var didAutoSelectAudio = false
     private var didAutoSelectSubtitle = false
     private var userChoseSubtitle = false
+    /// The native player's tracks at its hand-over (nil: none): applied
+    /// once the input is ready, in place of the automatic picks.
+    var nativeTracks: NativeTrackChoice?
+    private var didApplyNativeTracks = false
     /// Latched by `isInputReady` once VLC played with its tracks registered.
     private var didReachPlayingWithTracks = false
     /// What plays: its progress is saved when the player closes.
@@ -865,6 +874,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if isInputReady {
             applyDelaysIfNeeded()
             applyStartPositionIfNeeded()
+            applyNativeTracksIfNeeded()
             autoSelectAudioIfNeeded()
             autoSelectSubtitleIfNeeded()
             applyPendingSubtitle()
@@ -1000,6 +1010,7 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         didReachPlayingWithTracks = false
         didAutoSelectAudio = false
         didAutoSelectSubtitle = userChoseSubtitle
+        didApplyNativeTracks = false // the hand-over's tracks again, on the new input's
         textTrackIdsBeforeSlave = nil
         slaveLinkAwaitingTrack = nil
         slaveRequestDate = nil
@@ -1680,6 +1691,55 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
 
     // MARK: - Preferred languages
+
+    /// A hand-over from the native player: VLC plays the audio track it
+    /// played and shows its subtitles (or none) — once the input is ready,
+    /// before the automatic picks, which then keep to what is left
+    /// (`NativeTrackChoice`). Nothing over the user's own pick.
+    private func applyNativeTracksIfNeeded() {
+        guard let choice = nativeTracks, !didApplyNativeTracks, isInputReady, !player.audioTracks.isEmpty else { return }
+        didApplyNativeTracks = true
+        let audioTracks = player.audioTracks
+        var audioIndex: Int?
+        if !didAutoSelectAudio {
+            audioIndex = choice.vlcAudioIndex(in: audioTracks.map(Self.trackInfo))
+            if let index = audioIndex {
+                didAutoSelectAudio = true
+                if !audioTracks[index].isSelected { audioTracks[index].isSelectedExclusively = true }
+            }
+        }
+        let embedded = embeddedTextTracks()
+        var pick = NativeTrackChoice.VLCSubtitlePick.automatic
+        if !userChoseSubtitle, !didAutoSelectSubtitle {
+            pick = choice.vlcSubtitlePick(embedded: embedded.map(Self.trackInfo), externals: externalSubtitles)
+            switch pick {
+            case .automatic:
+                break
+            case .off:
+                didAutoSelectSubtitle = true
+                selectedEmbeddedTrackId = nil
+                // A forced-only track VLC turned on stays, as the native
+                // player keeps those with « off ».
+                if let shown = player.textTracks.first(where: { $0.isSelected }),
+                   !PlaybackLanguagePreferences.isForcedSubtitle(shown.trackName) {
+                    player.deselectAllTextTracks()
+                }
+            case .embedded(let index):
+                didAutoSelectSubtitle = true
+                selectedEmbeddedTrackId = embedded[index].trackId
+                if !embedded[index].isSelected { embedded[index].isSelectedExclusively = true }
+            case .external(let subtitle):
+                didAutoSelectSubtitle = true
+                selectExternalSubtitle(subtitle)
+            }
+        }
+        print(choice.logLine(audioIndex: audioIndex, subtitles: pick, embeddedNames: embedded.map(\.trackName)))
+        refreshTrackLists()
+    }
+
+    private static func trackInfo(_ track: VLCMediaPlayer.Track) -> NativeTrackChoice.VLCTrack {
+        NativeTrackChoice.VLCTrack(name: track.trackName, language: track.language, codec: track.codec)
+    }
 
     private func autoSelectAudioIfNeeded() {
         guard !didAutoSelectAudio, isInputReady else { return }
