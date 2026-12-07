@@ -1177,6 +1177,11 @@ final class PlaybackStarvationRecovery {
     /// (`moveOldItemFirst`): when (uptime), and whether its seek finished
     /// (nil: in flight). Nil: not moved (yet) for this target.
     private var oldItemMove: (startedAt: TimeInterval, seekFinished: Bool?)?
+    /// The jump wait's old item posted its failure (FailedToPlayToEnd)
+    /// during the wait: never moved nor kept (`moveOldItemFirst`,
+    /// `currentOldItemLook`) — its owner's failure observer has already
+    /// reported, nothing would watch it any more.
+    private var oldItemFailed = false
     /// When the recovery began (`begin`): a play press, a navigation or a
     /// retarget start the wait's clock over (`failureDate`), not this — an
     /// old item whose picture died (-12880) at any time since is never kept.
@@ -1244,6 +1249,9 @@ final class PlaybackStarvationRecovery {
             // starts over, no attempt is spent.
             print("[Player] jump wait: the old item failed meanwhile (\(failure.reason)) — still waiting for "
                   + "\(Self.seconds(time)), nothing else changes")
+            // Its failure observer has spoken once and for all: that item is
+            // neither moved nor kept — a new item, with its own observer.
+            oldItemFailed = true
             // AVPlayer put the failed item's time back where its seek came
             // from (`position`): that is no user seek (measured, slow seed:
             // read as « user seek to 697.9 s », the user's 398.2 s lost).
@@ -1305,6 +1313,7 @@ final class PlaybackStarvationRecovery {
         isDataReady = nil
         observedPlayerTime = nil
         oldItemMove = nil
+        oldItemFailed = false
         if wasRecovering { onWaitingChanged?(false) }
     }
 
@@ -1464,6 +1473,8 @@ final class PlaybackStarvationRecovery {
         onUserPlaybackChanged?(true)
         if isWaitingForPlay {
             isWaitingForPlay = false
+            oldItemMove = nil
+            oldItemLook = nil
             failureDate = Date()
             loggedWaitSteps = 0
             stallWatch = RemuxStallWatch(cap: stallCapSeconds)
@@ -1517,6 +1528,7 @@ final class PlaybackStarvationRecovery {
         farTargetWatch = FarTargetWatch(downloadHistory: farTargetHistory?() ?? [])
         oldItemLook = nil
         oldItemMove = nil
+        oldItemFailed = false
         recoveryStartDate = failureDate
         // Paused: the next item must not start at 0 before the seek (a
         // jump wait that `keepsRate` is paused by the rebuild instead).
@@ -1621,6 +1633,12 @@ final class PlaybackStarvationRecovery {
             // item play, a pause again leaves it paused.
             guard byUser, changed else { return }
             playPressCount += 1
+            // The old item's move (if any) was for the other mode: the next
+            // look moves it again for this one, with its whole time.
+            if rebuildResumesPlayback != playing {
+                oldItemMove = nil
+                oldItemLook = nil
+            }
             rebuildResumesPlayback = playing
             onUserPlaybackChanged?(playing)
             print("[Player] jump wait: \(playing ? "play pressed — the new item plays once it is there" : "paused again — the new item stays paused")")
@@ -1641,6 +1659,8 @@ final class PlaybackStarvationRecovery {
         isWaitingForPlay = false
         rebuildResumesPlayback = true
         isSettlingPlayPress = true
+        oldItemMove = nil
+        oldItemLook = nil
         onUserPlaybackChanged?(true)
         failureDate = Date()
         loggedWaitSteps = 0
@@ -1671,6 +1691,10 @@ final class PlaybackStarvationRecovery {
         }
         isWaitingForPlay = true
         rebuildResumesPlayback = false
+        // A move of the old item under way was for playback: the play press
+        // that ends this pause moves it again, with its whole time.
+        oldItemMove = nil
+        oldItemLook = nil
         onUserPlaybackChanged?(false)
         print("[Player] starvation recovery: paused by the user — rebuilding once play is pressed")
         onWaitingChanged?(false)
@@ -1787,7 +1811,8 @@ final class PlaybackStarvationRecovery {
         guard keepsOldItemPlayingAtJumpTarget, isWaitingForJump, let player = player,
               let item = player.currentItem else { return .rebuild }
         let target = CMTime(seconds: time, preferredTimescale: 600)
-        let canMove = item.status == .readyToPlay && item.presentationSize.width > 0 && !oldItemPictureDied(item)
+        let canMove = !oldItemFailed && item.status == .readyToPlay && item.presentationSize.width > 0
+            && !oldItemPictureDied(item)
         let shownTime = player.currentTime().seconds
         let loaded = item.loadedTimeRanges.map { range -> (start: Double, end: Double) in
             let r = range.timeRangeValue
@@ -1853,7 +1878,7 @@ final class PlaybackStarvationRecovery {
     /// (`keepsOldItemPlayingAtJumpTarget`, a jump wait that wants playback,
     /// no pause pending); nil otherwise.
     private func currentOldItemLook() -> StarvationPolicy.OldItemLook? {
-        guard keepsOldItemPlayingAtJumpTarget, isWaitingForJump, rebuildResumesPlayback, !isWaitingForPlay,
+        guard keepsOldItemPlayingAtJumpTarget, isWaitingForJump, !oldItemFailed, rebuildResumesPlayback, !isWaitingForPlay,
               !isSettlingPause, let player = player, let item = player.currentItem else { return nil }
         return StarvationPolicy.OldItemLook(
             time: player.currentTime().seconds, at: ProcessInfo.processInfo.systemUptime,
@@ -2147,6 +2172,7 @@ final class PlaybackStarvationRecovery {
         abandonedTime = nil
         oldItemLook = nil
         oldItemMove = nil
+        oldItemFailed = false
         lastResumeTime = time
         let resumes = rebuildResumesPlayback
         rebuildResumesPlayback = true

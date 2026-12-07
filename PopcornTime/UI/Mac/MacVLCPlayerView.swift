@@ -1735,6 +1735,14 @@ final class MacVLCController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         }
         print(choice.logLine(audioIndex: audioIndex, subtitles: pick, embeddedNames: embedded.map(\.trackName)))
         refreshTrackLists()
+        // What VLC really plays a moment later (its selection settles
+        // asynchronously): the log line above is the intent, this the result.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self else { return }
+            let audio = self.player.audioTracks.first(where: { $0.isSelected })?.trackName ?? "none"
+            let text = self.player.textTracks.first(where: { $0.isSelected })?.trackName ?? "none"
+            print("[Languages] VLC plays: audio \(audio), subtitles \(text)")
+        }
     }
 
     private static func trackInfo(_ track: VLCMediaPlayer.Track) -> NativeTrackChoice.VLCTrack {
