@@ -142,11 +142,25 @@ final class NativeTrackChoiceTests: CheckedTestCase {
         eq(off.subtitles, .off, "the user's « off » in AVKit's menu")
         eq(off.vlcSubtitlePick(embedded: vlcText, externals: [row("fr", "French", "a")]), .off, "VLC turns none on")
 
-        // « Off » keeps the forced-only French track on screen: still off.
+        // « Off » keeps the forced-only French track on screen: that very track goes over.
         let forced = choice(audio: nil, legible: Choice.LegibleState(
             selected: option("Français (forcés)", tag: "fr", at: 0, of: legibleCount, forced: true),
-            userTurnedOff: false, isExplicit: true))
-        eq(forced.subtitles, .off, "forced-only subtitles under an explicit selection: off")
+            userTurnedOff: true, isExplicit: true))
+        guard case .embedded(let shown) = forced.subtitles else { return XCTFail("the forced French track") }
+        check(shown.index == 0 && shown.isForced, "the forced French track, not « off »", "\(shown)")
+        eq(forced.vlcSubtitlePick(embedded: vlcText, externals: []), .embedded(0), "the same forced track in VLC")
+        // VLC's names don't say forced (« VFF - [French] »): the same position still finds it.
+        let unnamed = [VLCTrack(name: "VFF - [French]", language: "fre", codec: subt),
+                       VLCTrack(name: "Track 2 - [French]", language: "fre", codec: subt),
+                       VLCTrack(name: "Track 3 - [English]", language: "eng", codec: subt),
+                       VLCTrack(name: "Track 4 - [English]", language: "eng", codec: subt),
+                       VLCTrack(name: "Track 5 - [English]", language: "eng", codec: subt),
+                       VLCTrack(name: "Track 6 - [French]", language: "fre", codec: subt)]
+        eq(forced.vlcSubtitlePick(embedded: unnamed, externals: []), .embedded(0), "by position, whatever the name")
+        // Other counts and no name saying forced: VLC can't tell it apart — none turned on,
+        // never the full French track in its place.
+        eq(forced.vlcSubtitlePick(embedded: Array(unnamed.prefix(3)), externals: [row("fr", "French", "fr")]), .off,
+           "forced subtitles VLC can't find: off")
 
         // A rebuilt item (starvation recovery) carries the « off » as an explicit selection.
         let rebuilt = choice(audio: nil, legible: Choice.LegibleState(selected: nil, userTurnedOff: false, isExplicit: true))
@@ -205,17 +219,68 @@ final class NativeTrackChoiceTests: CheckedTestCase {
         eq(translated.vlcSubtitlePick(embedded: vlcText, externals: [spanish]), .external(spanish), "Spanish from OpenSubtitles")
     }
 
+    func testRankCountsOnlyTracksVLCCanServeAndOfTheSameKind() {
+        // A French DTS VFF first (no rendition: AVPlayer can't play DTS), then untitled French
+        // VFF, French VFQ and English E-AC-3 tracks.
+        let eac3 = Choice.fourCC("eac3")
+        let tracks = [VLCTrack(name: "VFF DTS-HD MA - [French]", language: "fre", codec: Choice.fourCC("dts ")),
+                      VLCTrack(name: "Track 2 - [French]", language: "fre", codec: eac3),
+                      VLCTrack(name: "Track 3 - [French]", language: "fre", codec: eac3),
+                      VLCTrack(name: "Track 4 - [English]", language: "eng", codec: eac3)]
+        let renditions = [Rendition(name: "Français · E-AC-3 5.1", language: "fr"),
+                          Rendition(name: "Français (2) · E-AC-3 5.1", language: "fr"),
+                          Rendition(name: "Anglais · E-AC-3 5.1", language: "en")]
+        let vfq = Choice.make(audio: option("Français (2) · E-AC-3 5.1", tag: "fr", at: 1, of: 3),
+                              audioRenditions: renditions, legible: nil, subtitleRenditions: [], externalSubtitles: [:])
+        eq(vfq.vlcAudioIndex(in: tracks), 2, "the second French E-AC-3 track, past the DTS one")
+        // Without codecs (rank in the language): a rank VLC does not have gives VLC's rules.
+        let third = Choice(audio: NativeTrackChoice.Track(index: 2, count: 3, name: "Français (3)", language: "fr",
+                                                          languageOrdinal: 2),
+                           subtitles: .automatic)
+        eq(third.vlcAudioIndex(in: [VLCTrack(name: "Track 1 - [French]", language: "fre"),
+                                    VLCTrack(name: "Track 2 - [French]", language: "fre")]), nil,
+           "no third French track: nothing forced on VLC")
+
+        // Subtitles: the forced French rendition before the plain one does not count in its rank.
+        let subtitles = [Rendition(name: "Français (forcés)", language: "fr", isForced: true),
+                         Rendition(name: "Français", language: "fr"),
+                         Rendition(name: "Français (SDH)", language: "fr")]
+        let plain = Choice.make(audio: nil, audioRenditions: [], legible: Choice.LegibleState(
+            selected: option("Français", tag: "fr", at: 1, of: 3), userTurnedOff: false, isExplicit: true),
+            subtitleRenditions: subtitles, externalSubtitles: [:])
+        let vlcSubtitles = [VLCTrack(name: "Forced - [French]", language: "fre", codec: subt),
+                            VLCTrack(name: "Track 2 - [French]", language: "fre", codec: subt),
+                            VLCTrack(name: "SDH - [French]", language: "fre", codec: subt),
+                            VLCTrack(name: "Track 4 - [French]", language: "fre", codec: subt)]
+        eq(plain.vlcSubtitlePick(embedded: vlcSubtitles, externals: []), .embedded(1), "Track 2, not the SDH one")
+    }
+
+    func testTheRemuxersCodecSuffixDoesNotScore() {
+        let renditions = [Rendition(name: "Français — VFF · E-AC-3 5.1 Atmos", language: "fr"),
+                          Rendition(name: "Français — VFQ · E-AC-3 5.1 Atmos", language: "fr"),
+                          Rendition(name: "Anglais · AC-3 5.1", language: "en")]
+        let tracks = [VLCTrack(name: "VFF - [French]", language: "fre"),
+                      VLCTrack(name: "VFQ E-AC-3 Atmos - [French]", language: "fre"),
+                      VLCTrack(name: "TrueHD - [English]", language: "eng"),
+                      VLCTrack(name: "AC-3 - [English]", language: "eng")]
+        let vff = Choice.make(audio: option("Français — VFF · E-AC-3 5.1 Atmos", tag: "fr", at: 0, of: 3),
+                              audioRenditions: renditions, legible: nil, subtitleRenditions: [], externalSubtitles: [:])
+        eq(vff.vlcAudioIndex(in: tracks), 0, "VFF by its name, not VFQ by « ac » and « atmos »")
+        eq(Choice.identityName("Français — VFF · E-AC-3 5.1 Atmos (2)"), "Français — VFF", "the identity part")
+        eq(Choice.identityName("Français (forcés)"), "Français (forcés)", "a subtitle name is all identity")
+    }
+
     @MainActor
     func testAutomaticLeavesVLCsOwnRules() {
         let nobody = choice(audio: nil, legible: Choice.LegibleState(selected: nil, userTurnedOff: false, isExplicit: false))
         eq(nobody.subtitles, .automatic, "nobody chose")
         eq(nobody.vlcSubtitlePick(embedded: vlcText, externals: []), .automatic, "VLC's preference rules")
         eq(nobody.vlcAudioIndex(in: vlcAudio), nil, "no audio read: VLC's rules")
-        // Forced-only subtitles AVPlayer showed by itself: nobody chose either.
+        // Forced-only subtitles AVPlayer showed by itself: that track goes over, as shown.
         let forced = choice(audio: nil, legible: Choice.LegibleState(
             selected: option("Anglais (forcés)", tag: "en", at: 2, of: legibleCount, forced: true),
             userTurnedOff: false, isExplicit: false))
-        eq(forced.subtitles, .automatic, "AVPlayer's forced subtitles")
+        eq(forced.vlcSubtitlePick(embedded: vlcText, externals: []), .embedded(2), "AVPlayer's forced English subtitles")
         eq(choice(audio: nil, legible: nil).subtitles, .automatic, "no subtitle group")
 
         // No native item (VLC from the start, the direct path): nothing captured, nothing waited for.

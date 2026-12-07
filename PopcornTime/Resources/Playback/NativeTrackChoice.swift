@@ -37,7 +37,8 @@ struct NativeTrackChoice: Equatable {
         var count: Int
         var name: String
         var language: String?
-        /// Its rank among the renditions of its language (the second French track: 1).
+        /// Its rank among the renditions of its language and kind — forced-only or not, a
+        /// commentary or not, as VLC's candidates are filtered (the second French track: 1).
         var languageOrdinal: Int
         var isForced = false
         var isSecondary = false
@@ -103,6 +104,13 @@ struct NativeTrackChoice: Equatable {
     private static func subtitles(from legible: LegibleState?, renditions: [Rendition],
                                   external: [String: Subtitle]) -> Subtitles {
         guard let legible else { return .automatic }
+        // Forced-only subtitles on screen (« off » keeps them, or AVPlayer showed them): that
+        // very track, so VLC shows it whatever its name says — not folded into « off », where
+        // VLC keeps a forced track only when its name says forced.
+        if let shown = legible.selected, shown.isForcedOnly, !shown.isMachineGenerated,
+           let index = rendition(of: shown, among: renditions), renditions[index].isForced {
+            return .embedded(track(at: index, among: renditions))
+        }
         if let shown = legible.selected, !shown.isForcedOnly {
             let name = shown.name ?? shown.displayName
             if shown.isMachineGenerated {
@@ -123,7 +131,7 @@ struct NativeTrackChoice: Equatable {
             }
             return .automatic
         }
-        // Nothing on screen, or forced subtitles only (what « off » keeps on).
+        // Nothing on screen (or forced subtitles that are none of the file's tracks).
         return legible.userTurnedOff || legible.isExplicit ? .off : .automatic
     }
 
@@ -146,7 +154,11 @@ struct NativeTrackChoice: Equatable {
     private static func track(at index: Int, among renditions: [Rendition]) -> Track {
         let rendition = renditions[index]
         let code = languageCode(language: rendition.language, name: rendition.name)
-        let ordinal = renditions[..<index].filter { languageCode(language: $0.language, name: $0.name) == code }.count
+        // Counted among the renditions VLC's candidates keep for it (`vlcIndex`): its own kind.
+        let ordinal = renditions[..<index].filter {
+            languageCode(language: $0.language, name: $0.name) == code && $0.isForced == rendition.isForced
+                && (rendition.isSecondary || !$0.isSecondary)
+        }.count
         return Track(index: index, count: renditions.count, name: rendition.name, language: rendition.language,
                      languageOrdinal: ordinal, isForced: rendition.isForced, isSecondary: rendition.isSecondary)
     }
@@ -178,7 +190,10 @@ struct NativeTrackChoice: Equatable {
     /// none can be told (VLC's rules then).
     func vlcAudioIndex(in tracks: [VLCTrack]) -> Int? {
         guard let audio else { return nil }
-        return Self.vlcIndex(of: audio, in: tracks, considered: Array(tracks.indices))
+        // The remux has no rendition for the tracks AVPlayer can't play (TrueHD, MLP, DTS,
+        // Vorbis): VLC's list is compared without them.
+        let served = tracks.indices.filter { !Self.isUnservedAudioCodec(tracks[$0].codec) }
+        return Self.vlcIndex(of: audio, in: tracks, considered: served)
     }
 
     /// What VLC shows: `embedded` — the file's own text tracks VLC can show (slaves left out),
@@ -196,9 +211,12 @@ struct NativeTrackChoice: Equatable {
             if let index = Self.vlcIndex(of: track, in: embedded, considered: text) {
                 return .embedded(index)
             }
+            // Forced subtitles VLC can't tell apart: none turned on (VLC keeps a forced track
+            // it turned on itself).
+            if track.isForced { return .off }
             // VLC can't show it (libavformat's demuxer lists no decodable text track): the
             // same language from OpenSubtitles.
-            if !track.isForced, let code = Self.languageCode(language: track.language, name: track.name),
+            if let code = Self.languageCode(language: track.language, name: track.name),
                let row = Self.externalRow(code: code, key: nil, in: externals) {
                 return .external(row)
             }
@@ -263,17 +281,32 @@ struct NativeTrackChoice: Equatable {
             let forced = candidates.filter { PlaybackLanguagePreferences.isForcedSubtitle(tracks[$0].name) }
             if !forced.isEmpty { candidates = forced }
         }
+        let namedForced = !track.isForced || candidates.contains { PlaybackLanguagePreferences.isForcedSubtitle(tracks[$0].name) }
         guard !candidates.isEmpty else { return nil }
-        if candidates.count == 1 { return code == nil && !sharesWords(track.name, tracks[candidates[0]].name) ? nil : candidates[0] }
-        let words = distinctiveWords(track.name)
+        let identity = identityName(track.name)
+        if candidates.count == 1 {
+            if code == nil && !sharesWords(identity, tracks[candidates[0]].name) { return nil }
+            // A lone track of the language is the forced one only when its name says so.
+            return namedForced ? candidates[0] : nil
+        }
+        let words = distinctiveWords(identity)
         let scores = candidates.map { words.intersection(distinctiveWords(tracks[$0].name)).count }
         if let best = scores.max(), best > 0, scores.filter({ $0 == best }).count == 1 {
             return candidates[scores.firstIndex(of: best)!]
         }
         // Nothing in the names tells them apart: the same rank in the language (the first
-        // French track for the first French rendition) — never a guess without a language.
-        guard code != nil else { return nil }
-        return candidates.indices.contains(track.languageOrdinal) ? candidates[track.languageOrdinal] : candidates[0]
+        // French track for the first French rendition) — never a guess without a language, a
+        // rank VLC does not have, nor forced subtitles among tracks none of which says forced.
+        guard code != nil, namedForced, candidates.indices.contains(track.languageOrdinal) else { return nil }
+        return candidates[track.languageOrdinal]
+    }
+
+    /// What names the track in a remux audio rendition's NAME: the part before the remuxer's
+    /// own « · codec layout[ Atmos][ (n)] » (`MKVToHLSRemuxSession.audioName`), whose words
+    /// (« ac », « atmos ») would match VLC tracks of another identity.
+    static func identityName(_ name: String) -> String {
+        guard let cut = name.range(of: " · ", options: .backwards) else { return name }
+        return String(name[..<cut.lowerBound])
     }
 
     /// An OpenSubtitles row in a language: the one of the remux key first, then the first
@@ -312,6 +345,16 @@ struct NativeTrackChoice: Equatable {
     private static func sharesWords(_ a: String, _ b: String) -> Bool {
         !distinctiveWords(a).isDisjoint(with: distinctiveWords(b))
     }
+
+    /// VLC's audio codecs the remux never serves (`RemuxCodecs.audioSupport`: unsupported):
+    /// TrueHD, MLP, DTS (every DTS profile), Vorbis — vlc_fourcc.h's `trhd`, `mlp `, `dts `,
+    /// `vorb`. Others the remux drops are rarer and left in (the matching then falls back
+    /// to language and name).
+    static func isUnservedAudioCodec(_ codec: UInt32) -> Bool {
+        unservedAudioCodecs.contains(codec)
+    }
+
+    private static let unservedAudioCodecs: Set<UInt32> = Set(["trhd", "mlp ", "dts ", "vorb"].map(fourCC))
 
     /// VLC's bitmap subtitle codecs (fourccs packed low byte first): VobSub, PGS, DVB,
     /// XSUB, SVCD / CVD, SCTE-27. The remux has no rendition for them.
