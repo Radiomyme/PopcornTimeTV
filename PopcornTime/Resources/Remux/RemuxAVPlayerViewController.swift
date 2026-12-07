@@ -1754,6 +1754,11 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
 
     private func makeStarvationRecovery() -> PlaybackStarvationRecovery {
         let recovery = PlaybackStarvationRecovery()
+        // A far seek's old item first, as on the Mac: kept when it plays at
+        // the target once its media is written, moved there again when it
+        // does not by itself — a new item only after that, and never for an
+        // item whose picture died (-12880, the video variant dropped).
+        recovery.keepsOldItemPlayingAtJumpTarget = true
         recovery.onWaitingChanged = { [weak self] waiting in
             self?.showStarvationIndicator(waiting)
         }
@@ -1794,6 +1799,8 @@ final class RemuxAVPlayerViewController: AVPlayerViewController {
             self?.navigateAfterRebuild(to: seconds)
         }
         recovery.onGiveUp = { [weak self] reason in
+            // What the remux still holds unanswered: why an item waited.
+            if let remux = self?.remux { print("[Remux] held at the give-up: \(remux.heldRequestSummary())") }
             self?.recoveryGaveUp(reason)
         }
         // Remux: a user seek during the wait moves the remux lookahead there

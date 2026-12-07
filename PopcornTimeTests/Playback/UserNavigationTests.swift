@@ -667,4 +667,60 @@ final class UserNavigationRecoveryTests: CheckedTestCase {
         XCTAssertFalse(StarvationPolicy.oldItemPlaysAtTarget(target: .nan, previous: look(1907.5, at: 100),
                                                              now: look(1908.5, at: 101)))
     }
+
+    // MARK: - The old item first, once the jump's media is written
+
+    func testAMovableOldItemIsMovedBeforeAnyNewItem() {
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: nil, seekFinished: nil,
+                                                           wantsPlayback: true, showsTarget: false, now: 100), .move)
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: nil, seekFinished: nil,
+                                                           wantsPlayback: false, showsTarget: false, now: 100), .move)
+    }
+
+    func testAnOldItemThatCannotMoveGetsANewItemAtOnce() {
+        // Not ready, no picture, or its picture died (-12880).
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: false, startedAt: nil, seekFinished: nil,
+                                                           wantsPlayback: true, showsTarget: false, now: 100), .rebuild)
+    }
+
+    func testAPlayingMoveWaitsForTheOldItemToPlayThenGivesUpInTime() {
+        // Playback wanted: `oldItemPlaysAtTarget` keeps it once it plays; here it waits…
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: 100, seekFinished: nil,
+                                                           wantsPlayback: true, showsTarget: false, now: 101), .wait)
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: 100, seekFinished: true,
+                                                           wantsPlayback: true, showsTarget: true, now: 104), .wait)
+        // …for its time only.
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: 100, seekFinished: true,
+                                                           wantsPlayback: true, showsTarget: true,
+                                                           now: 100 + StarvationPolicy.oldItemMoveSeconds + 0.5), .rebuild)
+    }
+
+    func testAPausedOldItemShowingTheTargetIsKept() {
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: 100, seekFinished: true,
+                                                           wantsPlayback: false, showsTarget: true, now: 101), .keepPaused)
+        // Not before its seek finished, nor without the picture there.
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: 100, seekFinished: nil,
+                                                           wantsPlayback: false, showsTarget: true, now: 101), .wait)
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: 100, seekFinished: true,
+                                                           wantsPlayback: false, showsTarget: false, now: 101), .wait)
+    }
+
+    func testAnInterruptedMoveOrADyingPictureGetsANewItem() {
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: true, startedAt: 100, seekFinished: false,
+                                                           wantsPlayback: true, showsTarget: false, now: 101), .rebuild)
+        XCTAssertEqual(StarvationPolicy.oldItemMoveVerdict(canMove: false, startedAt: 100, seekFinished: nil,
+                                                           wantsPlayback: true, showsTarget: false, now: 101), .rebuild)
+    }
+
+    func testAPausedOldItemShowsTheTargetOnlyNearItWithMediaThere() {
+        // Measured on the rig: a paused seek to 5740.0 s landed on 5743.1 s, a one-frame loaded range.
+        XCTAssertTrue(StarvationPolicy.oldItemShowsTarget(target: 5740, time: 5743.1, loaded: [(5743.1, 5743.1)]))
+        XCTAssertTrue(StarvationPolicy.oldItemShowsTarget(target: 5740, time: 5738.5, loaded: [(5737, 5800)]))
+        // Nothing loaded where it sits (still the old range).
+        XCTAssertFalse(StarvationPolicy.oldItemShowsTarget(target: 5740, time: 5740, loaded: [(1302.7, 1386.7)]))
+        // Too far from the target either way.
+        XCTAssertFalse(StarvationPolicy.oldItemShowsTarget(target: 5740, time: 5730, loaded: [(5700, 5800)]))
+        XCTAssertFalse(StarvationPolicy.oldItemShowsTarget(target: 5740, time: 5760, loaded: [(5700, 5800)]))
+        XCTAssertFalse(StarvationPolicy.oldItemShowsTarget(target: .nan, time: 5740, loaded: [(5700, 5800)]))
+    }
 }

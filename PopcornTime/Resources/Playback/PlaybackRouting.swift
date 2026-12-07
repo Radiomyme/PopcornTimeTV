@@ -511,6 +511,58 @@ enum StarvationPolicy {
             && look.time >= target - oldItemEarlySeconds && look.time <= target + oldItemLateSeconds
     }
 
+    /// How long a jump wait's old item gets, once the media at the target is
+    /// written and it was moved there again (`oldItemMoveVerdict`), to play
+    /// there — or, paused, to show it — before a new item goes in.
+    static let oldItemMoveSeconds: TimeInterval = 8
+
+    /// What a jump wait does with its old item once the media at the target
+    /// is written (`isDataReady`), before any new item.
+    enum OldItemMoveVerdict: Equatable {
+        /// Move it to the target again (a seek there, playback asked again
+        /// when it is wanted): its held requests went unanswered too long,
+        /// a new seek makes it load the written media.
+        case move
+        /// Moved, not there yet: the next look decides (a playing one is
+        /// kept by `oldItemPlaysAtTarget`).
+        case wait
+        /// Paused by the user and its seek landed with the target loaded:
+        /// kept, paused there — no new item.
+        case keepPaused
+        /// It cannot be moved (not ready, no picture, its picture died), its
+        /// seek was interrupted, or it did not get there in time: a new item.
+        case rebuild
+    }
+
+    /// The old item first, a new item second (macOS, measured: every new
+    /// item a jump wait put in on a 4K multi-language film stayed unready
+    /// for its 30 s — VLC each time — while the old item, set playing, did
+    /// play once its media was written). `startedAt` / `seekFinished`: the
+    /// move under way (nil: none yet; `seekFinished` nil while its seek is
+    /// in flight); `now`: the same monotonic clock.
+    static func oldItemMoveVerdict(canMove: Bool, startedAt: TimeInterval?, seekFinished: Bool?,
+                                   wantsPlayback: Bool, showsTarget: Bool, now: TimeInterval) -> OldItemMoveVerdict {
+        guard let startedAt else { return canMove ? .move : .rebuild }
+        guard canMove, seekFinished != false, now - startedAt <= oldItemMoveSeconds else { return .rebuild }
+        if !wantsPlayback, seekFinished == true, showsTarget { return .keepPaused }
+        return .wait
+    }
+
+    /// How far past the target a paused old item's seek may land and still
+    /// show it: AVPlayer may put it on the next keyframe it has (measured
+    /// on the rig: 5740.0 → 5743.1 s), about one segment of a long-GOP film.
+    static let oldItemPausedLateSeconds: Double = 12
+
+    /// The paused old item, its seek done, shows the target: its time near
+    /// it (`oldItemEarlySeconds` before, `oldItemPausedLateSeconds` after)
+    /// and media loaded there (`loaded`: start / end of its loaded ranges,
+    /// s — a paused item may hold a range of a single frame).
+    static func oldItemShowsTarget(target: Double, time: Double, loaded: [(start: Double, end: Double)]) -> Bool {
+        guard target.isFinite, time.isFinite, time >= target - oldItemEarlySeconds,
+              time <= target + oldItemPausedLateSeconds else { return false }
+        return loaded.contains { $0.start <= time + 0.1 && $0.end >= time - 0.1 }
+    }
+
     /// Playback got clearly past the previous resume point (nil = none yet).
     static func madeProgress(position: Double, since lastResume: Double?) -> Bool {
         guard let last = lastResume, position.isFinite, last.isFinite else { return false }

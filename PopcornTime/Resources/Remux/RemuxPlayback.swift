@@ -1832,6 +1832,17 @@ final class RemuxPlayback {
     /// Requests currently held (diagnostics / tests). Thread-safe.
     var heldRequestCount: Int { holdLock.withLock { heldRequests.count } }
 
+    /// The requests held now, for a log line: « vseg803.m4s 12.0 s,
+    /// s0seg803.vtt 3.1 s » (name and how long it waits), oldest first, at
+    /// most `limit`; « none ». Thread-safe.
+    func heldRequestSummary(limit: Int = 12) -> String {
+        let now = Self.uptime
+        let held = holdLock.withLock { heldRequests.map { ($0.name, now - $0.receivedAt) } }
+        guard !held.isEmpty else { return "none" }
+        let shown = held.prefix(limit).map { "\($0.0) \(String(format: "%.1f", $0.1)) s" }
+        return shown.joined(separator: ", ") + (held.count > limit ? " (+\(held.count - limit) more)" : "")
+    }
+
     /// A pruned segment playback needs was requested (`prunedRequestDecision`):
     /// tell the player (main queue, coalesced) where that segment starts on
     /// the player timeline (`playerTimeline`).

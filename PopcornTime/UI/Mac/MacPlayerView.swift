@@ -1081,6 +1081,31 @@ final class MacPlayerController: ObservableObject {
     #if DEBUG
     /// BoundedStorageDebugHooks' seek / pause observers.
     private var debugObservers: [NSObjectProtocol] = []
+
+    /// `-PTDebugPickAudio "<language>@<s>"` (as on tvOS / iOS): once the
+    /// player's time reaches <s>, the first audio option in <language> is
+    /// selected the way AVKit's Audio menu does it (`AVPlayerItem.select`).
+    private func debugPickAudioIfAsked() {
+        guard let spec = UserDefaults.standard.string(forKey: "PTDebugPickAudio"),
+              let at = spec.split(separator: "@").last.flatMap({ Double($0) }),
+              let language = spec.split(separator: "@").first.map(String.init) else { return }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, !self.stopped, self.vlcURL == nil else { timer.invalidate(); return }
+                guard let player = self.player, let item = player.currentItem, player.currentTime().seconds >= at,
+                      player.timeControlStatus == .playing else { return }
+                timer.invalidate()
+                Task { @MainActor in
+                    guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+                          let option = group.options.first(where: { ($0.extendedLanguageTag ?? "").hasPrefix(language) }) else {
+                        print("[DebugPickAudio] no '\(language)' option"); return
+                    }
+                    print("[DebugPickAudio] selecting '\(option.displayName)' at \(String(format: "%.3f", player.currentTime().seconds)) s")
+                    item.select(option, in: group)
+                }
+            }
+        }
+    }
     #endif
     /// The saved progress this session protects (read when it starts; 0 for
     /// none or a finished title) and the furthest position (0…1) reached
@@ -1165,6 +1190,7 @@ final class MacPlayerController: ObservableObject {
                 }
             },
         ]
+        debugPickAudioIfAsked()
         #endif
         let magnet = playback.torrent.url
         // Reclaim prior torrent partials + orphaned remux output (shared
@@ -2023,9 +2049,10 @@ final class MacPlayerController: ObservableObject {
     /// position somebody waits on (a far seek, a rewind into what a jump
     /// skipped): when the first segment there is still not written — the
     /// torrent has to turn to that part of the file — the wait moves from
-    /// the item to the starvation recovery's (`waitForJump`): the player
-    /// paused under « Resuming at … », a new item pre-positioned there once
-    /// its media is on disk (`RemuxPlayback.hasMediaToStart`). The item that
+    /// the item to the starvation recovery's (`waitForJump`) under
+    /// « Resuming at … »: once its media is on disk
+    /// (`RemuxPlayback.hasMediaToStart`) the old item plays (or is moved)
+    /// there, else a new item pre-positioned there goes in. The item that
     /// asked would give up on its held request after about one target
     /// duration (`ResumePolicy.jumpNeedsNewItem`: on tvOS it never plays
     /// again; the same rule here). A jump over data already on disk has
@@ -2039,8 +2066,13 @@ final class MacPlayerController: ObservableObject {
         guard ResumePolicy.jumpNeedsNewItem(isJumpWaiting: remux.isJumpWaiting,
                                             hasFirstSegment: remux.hasMedia(fromPlayerSeconds: wanted, cushion: 0),
                                             isRecovering: starvation.isRecovering, isItemHealthy: healthy) else { return }
+        // The player keeps its rate (as on tvOS): a user who wants playback
+        // gets the old item playing at the target as soon as its media is
+        // written (`keepsOldItemPlayingAtJumpTarget` keeps it) — paused here,
+        // it could only be replaced by a new item, and on a 4K
+        // multi-language film every such item stayed unready (VLC).
         let started = starvation.waitForJump(player: player, at: wanted, resumesPlayback: playIntent.wantsPlayback,
-                                             rebuildsWhilePaused: true) { [weak remux] time, _ in
+                                             rebuildsWhilePaused: true, keepsPlayerRate: true) { [weak remux] time, _ in
             guard let remux = remux else { return false }
             // Bounded storage: a deleted segment never comes back.
             if remux.isStorageBounded, !remux.isAvailable(playerSeconds: time) { return false }
@@ -2433,7 +2465,8 @@ final class MacPlayerController: ObservableObject {
     private func makeStarvationRecovery() -> PlaybackStarvationRecovery {
         let recovery = PlaybackStarvationRecovery()
         // A far seek's old item plays again once its media is written (the
-        // new item would reload it — or never get ready, then VLC): kept.
+        // new item would reload it — or never get ready, then VLC): kept,
+        // and moved there again first when it does not by itself.
         recovery.keepsOldItemPlayingAtJumpTarget = true
         recovery.onWaitingChanged = { [weak self, unowned recovery] waiting in
             self?.isRebuildingStuckItem = waiting && recovery.isRebuildingStuckItem
@@ -2500,6 +2533,8 @@ final class MacPlayerController: ObservableObject {
             self.player?.play()
         }
         recovery.onGiveUp = { [weak self] reason in
+            // What the remux still holds unanswered: why an item waited.
+            if let remux = self?.remux { print("[Remux] held at the give-up: \(remux.heldRequestSummary())") }
             self?.fallBackToVLC(reason)
         }
         return recovery

@@ -976,9 +976,15 @@ final class PlaybackStarvationRecovery {
 
     /// A jump wait keeps the old item once it plays at the target by itself
     /// (`StarvationPolicy.oldItemPlaysAtTarget`) instead of putting a new
-    /// one there. macOS: AVPlayer answers its held request and plays on, and
-    /// the new item would only reload it (or never get ready). Off on tvOS /
-    /// iOS, where that item never plays again after the jump.
+    /// one there — and once the media at the target is written, moves it
+    /// there again first (`moveOldItemFirst`): a new item only when it does
+    /// not play there (or, paused, show it) within
+    /// `StarvationPolicy.oldItemMoveSeconds`. macOS: AVPlayer answers its
+    /// held request and plays on, and a new item would only reload it — or
+    /// never get ready (measured on a 4K multi-language film: every one
+    /// stayed unready, then VLC). An old item whose picture died (-12880,
+    /// tvOS: the video variant dropped after its request was held) is never
+    /// kept nor moved: a new item, as before.
     var keepsOldItemPlayingAtJumpTarget = false
 
     /// Show (true) / hide the buffering indicator.
@@ -1167,6 +1173,10 @@ final class PlaybackStarvationRecovery {
     private var observedPlayerTimeAt = ProcessInfo.processInfo.systemUptime
     /// The previous look at a jump wait's old item (`keepOldItemIfItPlays`).
     private var oldItemLook: StarvationPolicy.OldItemLook?
+    /// A jump wait's old item moved to the target once its media was written
+    /// (`moveOldItemFirst`): when (uptime), and whether its seek finished
+    /// (nil: in flight). Nil: not moved (yet) for this target.
+    private var oldItemMove: (startedAt: TimeInterval, seekFinished: Bool?)?
     /// When the recovery began (`begin`): a play press, a navigation or a
     /// retarget start the wait's clock over (`failureDate`), not this — an
     /// old item whose picture died (-12880) at any time since is never kept.
@@ -1294,6 +1304,7 @@ final class PlaybackStarvationRecovery {
         pendingStartFraction = nil
         isDataReady = nil
         observedPlayerTime = nil
+        oldItemMove = nil
         if wasRecovering { onWaitingChanged?(false) }
     }
 
@@ -1505,6 +1516,7 @@ final class PlaybackStarvationRecovery {
         stallWatch = RemuxStallWatch(cap: stallCapSeconds)
         farTargetWatch = FarTargetWatch(downloadHistory: farTargetHistory?() ?? [])
         oldItemLook = nil
+        oldItemMove = nil
         recoveryStartDate = failureDate
         // Paused: the next item must not start at 0 before the seek (a
         // jump wait that `keepsRate` is paused by the rebuild instead).
@@ -1701,6 +1713,12 @@ final class PlaybackStarvationRecovery {
     /// again (`positionUnavailable`). True when the recovery gave up.
     private func followUserSeek() -> Bool {
         guard let observed = player?.currentTime().seconds else { return false }
+        if let move = oldItemMove, move.seekFinished == nil {
+            // The old item's own move to the target is in flight: its time
+            // moves because of it, not the user (`moveOldItemFirst`).
+            observedPlayerTime = observed
+            return false
+        }
         // A jump wait that keeps the rate: the old item may play (its held
         // request answered) — its playback is no user seek.
         let userTarget = StarvationPolicy.userSeekTarget(observed: observed, lastObserved: observedPlayerTime,
@@ -1755,21 +1773,93 @@ final class PlaybackStarvationRecovery {
 
     private enum OldItemVerdict { case no, watching, kept }
 
+    private enum OldItemMoveStep { case waiting, kept, rebuild }
+
+    /// A jump wait whose media at `time` is now written
+    /// (`keepsOldItemPlayingAtJumpTarget`): the old item is moved there again
+    /// — a seek to `time` (it loads the written media; its held requests may
+    /// have timed out, -12889) and play when playback is wanted — and gets
+    /// `StarvationPolicy.oldItemMoveSeconds` to play there
+    /// (`keepOldItemIfItPlays` keeps it) or, paused, to show it (kept here).
+    /// `.rebuild` when it cannot (`StarvationPolicy.oldItemMoveVerdict`):
+    /// a new item goes in.
+    private func moveOldItemFirst(_ current: Int, to time: Double) -> OldItemMoveStep {
+        guard keepsOldItemPlayingAtJumpTarget, isWaitingForJump, let player = player,
+              let item = player.currentItem else { return .rebuild }
+        let target = CMTime(seconds: time, preferredTimescale: 600)
+        let canMove = item.status == .readyToPlay && item.presentationSize.width > 0 && !oldItemPictureDied(item)
+        let shownTime = player.currentTime().seconds
+        let loaded = item.loadedTimeRanges.map { range -> (start: Double, end: Double) in
+            let r = range.timeRangeValue
+            return (r.start.seconds, (r.start + r.duration).seconds)
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let verdict = StarvationPolicy.oldItemMoveVerdict(
+            canMove: canMove, startedAt: oldItemMove?.startedAt, seekFinished: oldItemMove?.seekFinished,
+            wantsPlayback: rebuildResumesPlayback,
+            showsTarget: StarvationPolicy.oldItemShowsTarget(target: time, time: shownTime, loaded: loaded), now: now)
+        switch verdict {
+        case .move:
+            oldItemMove = (now, nil)
+            print("[Player] jump: the media at \(Self.seconds(time)) is written — the old item goes there again first "
+                  + "(a new item only if it does not \(rebuildResumesPlayback ? "play" : "show it") within "
+                  + "\(Int(StarvationPolicy.oldItemMoveSeconds)) s)")
+            let box = WeakBox(self)
+            let before = rebuildSeeksExactly ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: before, toleranceAfter: .zero) { finished in
+                DispatchQueue.main.async { box.value?.oldItemSeekFinished(current, finished: finished) }
+            }
+            // Its rate notes are no play press: playing == the wait's mode.
+            if rebuildResumesPlayback, player.rate == 0 { player.play() }
+            return .waiting
+        case .wait:
+            return .waiting
+        case .keepPaused:
+            print(Self.oldItemLine(player: player, since: recoveryStartDate.addingTimeInterval(-Self.jumpLogMarginSeconds)))
+            statusObservation?.invalidate()
+            statusObservation = nil
+            rateObserver = nil
+            print("[Player] jump: the old item shows \(Self.seconds(shownTime)), paused — kept, no new item")
+            finish(at: shownTime, finished: true, keptOldItem: true)
+            return .kept
+        case .rebuild:
+            if let move = oldItemMove {
+                print("[Player] jump: the old item did not \(rebuildResumesPlayback ? "play" : "show") \(Self.seconds(time)) "
+                      + "within \(Int((now - move.startedAt).rounded())) s"
+                      + (move.seekFinished == false ? " (its seek was interrupted)" : "") + " — a new item goes there")
+            }
+            return .rebuild
+        }
+    }
+
+    private func oldItemSeekFinished(_ current: Int, finished: Bool) {
+        guard isRecovering, current == generation, replacement == nil, oldItemMove != nil else { return }
+        oldItemMove?.seekFinished = finished
+        // Where that seek put the playhead is no user seek (an interrupted
+        // one: the user's move that interrupted it stays visible).
+        if finished { observedPlayerTime = player?.currentTime().seconds }
+    }
+
+    /// -12880 in `item`'s error log since the recovery began: its picture
+    /// died (tvOS: the video variant dropped) while its audio may run on.
+    private func oldItemPictureDied(_ item: AVPlayerItem) -> Bool {
+        let since = recoveryStartDate.addingTimeInterval(-Self.jumpLogMarginSeconds)
+        return (item.errorLog()?.events ?? []).contains {
+            ($0.date ?? .distantPast) >= since && $0.errorStatusCode == -12880
+        }
+    }
+
     /// The jump wait's old item as it is now, when it may be kept
     /// (`keepsOldItemPlayingAtJumpTarget`, a jump wait that wants playback,
     /// no pause pending); nil otherwise.
     private func currentOldItemLook() -> StarvationPolicy.OldItemLook? {
         guard keepsOldItemPlayingAtJumpTarget, isWaitingForJump, rebuildResumesPlayback, !isWaitingForPlay,
               !isSettlingPause, let player = player, let item = player.currentItem else { return nil }
-        let since = recoveryStartDate.addingTimeInterval(-Self.jumpLogMarginSeconds)
-        let pictureDead = (item.errorLog()?.events ?? []).contains {
-            ($0.date ?? .distantPast) >= since && $0.errorStatusCode == -12880
-        }
         return StarvationPolicy.OldItemLook(
             time: player.currentTime().seconds, at: ProcessInfo.processInfo.systemUptime,
             playing: player.timeControlStatus == .playing && player.rate != 0,
             ready: item.status == .readyToPlay, hasPicture: item.presentationSize.width > 0,
-            pictureDead: pictureDead)
+            pictureDead: oldItemPictureDied(item))
     }
 
     /// The old item plays at the target on this look and no earlier look
@@ -1808,6 +1898,13 @@ final class PlaybackStarvationRecovery {
         if !snapshotPending || waited > 3, isDataReady?(time, waited) == true {
             // (The poll has already looked at the old item this turn.)
             if oldItemJustStartedPlaying() { return false }
+            // The old item first: moved there, it may play (or show the
+            // picture) without a new item.
+            switch moveOldItemFirst(current, to: time) {
+            case .waiting: return false
+            case .kept: return true
+            case .rebuild: break
+            }
             rebuild(current)
             return true
         }
@@ -1860,6 +1957,7 @@ final class PlaybackStarvationRecovery {
         farTargetWatch = FarTargetWatch(downloadHistory: farTargetHistory?() ?? [])
         attemptsWithoutProgress = 1
         lastResumeTime = nil
+        oldItemMove = nil
         onRetarget?(time)
     }
 
@@ -1958,8 +2056,38 @@ final class PlaybackStarvationRecovery {
         DispatchQueue.main.asyncAfter(deadline: .now() + budget) { [weak self] in
             guard let self = self, self.isRecovering, current == self.generation, self.replacement === item else { return }
             let what = self.isRebuildingStuckItem ? "Reprise de l'élément bloqué" : "Reprise après famine"
+            print(Self.newItemLine(item))
             self.giveUp("\(what) : nouvel élément toujours pas prêt après \(Int(budget.rounded())) s")
         }
+    }
+
+    /// "[Player] new item at the give-up: status unknown, no picture, loaded
+    /// none, errors: -12889 vseg803.m4s ×2" — what kept a rebuilt item from
+    /// being ready (its error log's codes and the media they name).
+    static func newItemLine(_ item: AVPlayerItem) -> String {
+        var line = "[Player] new item at the give-up: status "
+        switch item.status {
+        case .readyToPlay: line += "ready"
+        case .failed: line += "failed (\((item.error as NSError?).map { "\($0.domain) \($0.code)" } ?? "?"))"
+        default: line += "unknown"
+        }
+        let size = item.presentationSize
+        line += size.width > 0 ? String(format: ", picture %.0f×%.0f", size.width, size.height) : ", no picture"
+        let ranges = item.loadedTimeRanges.map { range -> String in
+            let r = range.timeRangeValue
+            return String(format: "%.1f–%.1f", r.start.seconds, (r.start + r.duration).seconds)
+        }
+        line += ", loaded " + (ranges.isEmpty ? "none" : ranges.joined(separator: " "))
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        for event in item.errorLog()?.events ?? [] {
+            let media = event.uri.flatMap { URL(string: $0)?.lastPathComponent } ?? "?"
+            let key = "\(event.errorStatusCode) \(media)"
+            if counts[key] == nil { order.append(key) }
+            counts[key, default: 0] += 1
+        }
+        let errors = order.suffix(8).map { "\($0) ×\(counts[$0] ?? 0)" }
+        return line + ", errors: " + (errors.isEmpty ? "none" : errors.joined(separator: ", "))
     }
 
     private func seekIfReady(_ current: Int) {
@@ -2018,6 +2146,7 @@ final class PlaybackStarvationRecovery {
         isDataReady = nil
         abandonedTime = nil
         oldItemLook = nil
+        oldItemMove = nil
         lastResumeTime = time
         let resumes = rebuildResumesPlayback
         rebuildResumesPlayback = true
