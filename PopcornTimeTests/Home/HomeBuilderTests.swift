@@ -330,7 +330,7 @@ final class HomeBuilderTests: CheckedTestCase {
         eq(hero.items[0].logoURL?.absoluteString, "https://images.metahub.space/logo/medium/tt12042730/img", "metahub's logo by IMDb id")
         eq(hero.items[0].backdropURL?.absoluteString, "https://images.metahub.space/background/large/tt12042730/img", "and backdrop")
         let movies = shelves.shelf(HomeShelfID.trendingMovies)!
-        check(!movies.items.isEmpty && movies.items.allSatisfy { $0.posterURL?.host == "images.weserv.nl" }, "YTS cards stand in for the trending movies")
+        check(!movies.items.isEmpty && movies.items.allSatisfy { $0.posterURL.map { ImageProxy.ytsImage($0) != nil } == true }, "YTS cards stand in for the trending movies")
         check(!movies.imdbIds.contains("tt41605854"), "without the twin")
         let shows = shelves.shelf(HomeShelfID.trendingShows)!
         check(shows.items.allSatisfy { $0.episode == nil && $0.id == $0.imdbId }, "show cards, not episode cards")

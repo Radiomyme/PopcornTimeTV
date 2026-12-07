@@ -6,8 +6,8 @@
 // then to another picture of the title, and a picture held in memory is
 // never decoded again (file:// URLs work too).
 //
-// URLs are passed as the PopcornKit models expose them, which ImageProxy has
-// already rewritten (yts.* hosts go through images.weserv.nl).
+// URLs are passed as the PopcornKit models expose them; for a YTS image the
+// pipeline asks metahub's picture of the title first (see ImageProxy).
 import Foundation
 import SwiftUI
 import ImageIO

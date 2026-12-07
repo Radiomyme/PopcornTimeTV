@@ -161,9 +161,12 @@ final class HomeParsersTests: CheckedTestCase {
         eq(first.item.date, Date(timeIntervalSince1970: 1_794_612_216), "date_uploaded_unix")
         eq(first.qualities, 2, "720p and 1080p")
         check(first.item.badges.isEmpty, "no 4K release, no badge")
-        eq(first.item.posterURL?.host, "images.weserv.nl", "the cover goes through the image proxy (its host is blocked by some ISPs)")
-        check(first.item.posterURL?.absoluteString.contains("yts.gg/assets/images/movies/el_deshielo_2026/large-cover.jpg") == true, "the proxied cover", first.item.posterURL?.absoluteString ?? "nil")
-        eq(first.item.backdropURL?.host, "images.weserv.nl", "the background too")
+        // The proxy refuses YTS since December 2026: the cover as listed,
+        // metahub's poster registered to be asked before it.
+        eq(first.item.posterURL?.absoluteString, "https://yts.gg/assets/images/movies/el_deshielo_2026/large-cover.jpg", "the cover as listed")
+        eq(first.item.posterURL.map(ArtworkAlternates.alternates(for:)), [URL(string: "https://images.metahub.space/poster/medium/\(first.item.imdbId)/img")!],
+           "metahub's poster of the film registered")
+        eq(first.item.backdropURL?.host, "yts.gg", "the background too")
         check(first.item.logoURL == nil, "YTS has no logo")
 
         let jailer = entries.first { $0.item.imdbId == "tt33318732" }!

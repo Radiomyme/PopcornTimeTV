@@ -126,7 +126,8 @@ class DetailViewController: UIViewController, CollectionViewControllerDelegate, 
         navigationItem.title = currentItem.title
         titleLabel?.text = currentItem.title
         
-        if let image = currentItem.largeBackgroundImage, let url = URL(string: image) {
+        if let image = currentItem.largeBackgroundImage,
+           let url = ArtworkAlternates.reachable(URL(string: image), imdbID: currentItem.id, kind: "background/large") {
             backgroundImageView.af.setImage(withURL: url, completion: { [weak self] response in
                 guard case .success(let image) = response.result, let self = self else { return }
                 self.isDark = image.isDark

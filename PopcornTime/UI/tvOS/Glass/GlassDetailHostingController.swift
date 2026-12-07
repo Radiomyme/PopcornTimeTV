@@ -899,7 +899,8 @@ final class GlassDetailHostingController: UIHostingController<GlassDetailView>, 
             AVMetadataItem.make(key: AVMetadataKey.commonKeyTitle.rawValue as NSString, value: movie.title as NSString),
             AVMetadataItem.make(key: AVMetadataKey.commonKeyDescription.rawValue as NSString, value: movie.summary as NSString),
         ]
-        addArtwork(movie.mediumCoverImage, to: player.currentItem)
+        addArtwork(ArtworkAlternates.reachable(GlassDetailAdapter.url(movie.mediumCoverImage), imdbID: movie.id, kind: "poster/medium")?
+            .absoluteString, to: player.currentItem)
         playerController.player = player
         player.play()
 

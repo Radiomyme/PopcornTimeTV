@@ -302,7 +302,9 @@ private struct Maker {
         // The show's backdrop, not the episode's still: a still is small,
         // often missing on its host, and may give the episode away.
         card.wideImage = backdrops[item.imdbId]
-        card.posterImage = item.posterURL
+        // A YTS cover is out of reach on some networks and the system has no
+        // second address: metahub's poster of the same title then.
+        card.posterImage = ArtworkAlternates.reachable(item.posterURL, imdbID: item.imdbId, kind: "poster/medium")
         return card
     }
 

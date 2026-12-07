@@ -200,6 +200,22 @@ final class TopShelfModelTests: CheckedTestCase {
         eq(other.sections.last?.cards.first?.play.absoluteString, "popcorntime://play/show/tt2000103?season=3&episode=1&title=Show%20C", "Play: the episode")
     }
 
+    func testAYTSPosterGoesToTheSystemAsMetahubs() {
+        // The system gets one address per card and YTS's host is out of reach
+        // on some networks (and refused by the image proxy).
+        let yts = HomeItem(imdbId: "tt2000201", kind: .movie, title: "From YTS", year: 2026, rating: 7, genres: ["Drama"],
+                           summary: "A summary.", runtimeMinutes: 100,
+                           posterURL: URL(string: "https://yts.pw/assets/images/movies/from_yts_2026/large-cover.jpg"),
+                           backdropURL: nil, badges: [], episode: nil)
+        let metahub = TopShelfFixture.item("tt2000202", "From metahub", backdrop: .none)
+        let model = TopShelfModel(snapshot: TopShelfFixture.snapshot([HomeShelfID.newMovies: [yts, metahub]]), texts: TopShelfFixture.french)
+        let cards = model.sections.flatMap(\.cards)
+        eq(cards.first { $0.title == "From YTS" }?.posterImage?.absoluteString,
+           "https://images.metahub.space/poster/medium/tt2000201/img", "metahub's poster of the film")
+        eq(cards.first { $0.title == "From metahub" }?.posterImage?.absoluteString,
+           "https://images.metahub.space/poster/medium/tt2000202/img", "another address unchanged")
+    }
+
     func testNothingRatherThanACardThatOpensNothing() {
         check(TopShelfModel(snapshot: HomeSnapshot(), texts: TopShelfFixture.french).isEmpty, "an empty page: nothing")
         var untitled = TopShelfFixture.item("tt3000002", "  ")

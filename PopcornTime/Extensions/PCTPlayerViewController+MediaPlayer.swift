@@ -3,6 +3,7 @@
 import Foundation
 import MediaPlayer
 import AlamofireImage
+import PopcornKit
 
 extension PCTPlayerViewController {
     
@@ -104,7 +105,10 @@ extension PCTPlayerViewController {
                           MPNowPlayingInfoPropertyPlaybackRate: Double(mediaplayer.rate),
                           MPMediaItemPropertyMediaType: MPMediaType.movie.rawValue]
         
-        if let image = media.mediumCoverImage ?? media.mediumBackgroundImage, let request = try? URLRequest(url: image, method: .get) {
+        // A YTS image is out of reach on some networks: metahub's of the same title then.
+        let cover = ArtworkAlternates.reachable(media.mediumCoverImage.flatMap(URL.init(string:)), imdbID: media.id, kind: "poster/medium")
+            ?? ArtworkAlternates.reachable(media.mediumBackgroundImage.flatMap(URL.init(string:)), imdbID: media.id, kind: "background/medium")
+        if let image = cover, let request = try? URLRequest(url: image, method: .get) {
             ImageDownloader.default.download(request, completion: { [weak self] response in
                 // Closed meanwhile: the shared Now Playing info is no longer
                 // this player's (cleared, or a later session's).

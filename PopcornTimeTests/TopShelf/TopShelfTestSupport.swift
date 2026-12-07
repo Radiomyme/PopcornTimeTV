@@ -59,7 +59,7 @@ enum TopShelfFixture {
     enum Backdrop {
         /// metahub: a real backdrop.
         case real
-        /// YTS's blurred "background", through the image proxy.
+        /// YTS's blurred "background".
         case yts
         case none
     }
@@ -70,7 +70,7 @@ enum TopShelfFixture {
         let backdropURL: URL?
         switch backdrop {
         case .real: backdropURL = URL(string: "https://images.metahub.space/background/large/\(imdbId)/img")
-        case .yts: backdropURL = URL(string: "https://images.weserv.nl/?url=https%3A//yts.gg/assets/images/movies/\(imdbId)/background.jpg")
+        case .yts: backdropURL = URL(string: "https://yts.gg/assets/images/movies/\(imdbId)/background.jpg")
         case .none: backdropURL = nil
         }
         return HomeItem(imdbId: imdbId, kind: kind, title: title, year: 2026, rating: 7.26, genres: ["Sci-Fi", "Drama"],

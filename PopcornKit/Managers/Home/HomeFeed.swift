@@ -543,6 +543,12 @@ public final class HomeFeed: @unchecked Sendable {
         guard !diskLoaded else { return }
         diskLoaded = true
         let disk = store.readAll()
+        // A YTS card read back from disk: metahub's pictures of the title
+        // before its YTS address, as for one parsed now (`HomeParse.ytsEntry`).
+        for entry in disk.values.flatMap(\.entries) {
+            ArtworkAlternates.registerYTS(imdbID: entry.item.imdbId, poster: entry.item.posterURL?.absoluteString,
+                                          backdrop: entry.item.backdropURL?.absoluteString)
+        }
         lock.lock()
         // What memory already has (a refresh that started first) is newer.
         lists.merge(disk) { memory, _ in memory }

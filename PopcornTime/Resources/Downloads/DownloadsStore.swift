@@ -352,6 +352,11 @@ final class DownloadsStore: NSObject, ObservableObject, PTTorrentDownloadManager
         let still = [metadata[MPMediaItemPropertyBackgroundArtwork] as? String,
                      metadata[MPMediaItemPropertyArtwork] as? String]
             .compactMap { $0 }.first { !$0.isEmpty }
+        // A YTS cover kept by the download: metahub's pictures of the title
+        // first (its host is out of reach on some networks).
+        if let titleID {
+            ArtworkAlternates.registerYTS(imdbID: titleID, poster: artwork, backdrop: still)
+        }
         var entry = DownloadsEntry(id: id, kind: kind, title: title,
                                    artworkURL: artwork.flatMap { $0.isEmpty ? nil : URL(string: $0) },
                                    stillURL: still.flatMap(URL.init(string:)),

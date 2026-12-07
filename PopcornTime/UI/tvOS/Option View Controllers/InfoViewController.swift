@@ -73,7 +73,7 @@ class InfoViewController: UIViewController, UIViewControllerTransitioningDelegat
             
             if let movie = media as? Movie {
                 if let imageString = movie.smallCoverImage,
-                    let imageUrl = URL(string: imageString) {
+                    let imageUrl = ArtworkAlternates.reachable(URL(string: imageString), imdbID: movie.id, kind: "poster/medium") {
                     imageView.af.setImage(withURL: imageUrl)
                 }
                 

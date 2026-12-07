@@ -14,7 +14,8 @@
 //    metahub background  small 480–780 (31 KB) · medium 1280 (205 KB) · large 1920–3840 (994 KB)
 //    metahub logo        small 300 · medium 780 · large 1040 (often one 800 × 310 file for the three)
 //    metahub still       w300 (7 KB) · w500 (16 KB) · w780 (33 KB) · w1280 (75 KB)
-//    YTS cover (proxy)   500 px JPEG as listed (79 KB) · w=300 WebP (26 KB) · w=500 WebP (53 KB)
+//    YTS cover           500 px JPEG as listed (79 KB), one size; since December 2026 the
+//                        proxy refuses YTS and French ISPs do not resolve it: metahub first
 //    TVMaze              medium_portrait 210 (18 KB) · original 680–2000 (606 KB, up to 4.8 MB)
 //                        · original through the proxy, w=300 WebP (23 KB)
 //    TMDB CDN            w92 … w1280, original
@@ -68,6 +69,7 @@ public enum ArtworkURL {
             }
         }
         if host == episodesHost { return .still }
+        if let yts = ImageProxy.ytsImage(url) { return kind(ofFile: yts.path) }
         if let proxied = Proxied(url, sized: true) { return kind(ofFile: proxied.inner) }
         if host == tvmazeHost { return kind(ofFile: url.path) }
         if host == tmdbHost, let tmdb = TMDB(url) { return tmdb.kind }
@@ -149,6 +151,11 @@ public enum ArtworkURL {
     /// starts beside it. Then the other pictures of the same title: the ones
     /// registered in `ArtworkAlternates`, the ones passed here, and YTS's
     /// medium cover when its large one does not answer.
+    ///
+    /// A YTS image goes the other way round: its host is refused by the
+    /// proxy and not resolved by some ISPs, so the other pictures of the
+    /// title come first and the YTS address (unwrapped from the proxy an
+    /// older version put it in) last, for the networks that reach it.
     public static func sources(for url: URL, pixelWidth: CGFloat?, alternates: [URL] = []) -> [[URL]] {
         var seen = Set<URL>()
         var all: [[URL]] = []
@@ -171,14 +178,25 @@ public enum ArtworkURL {
                 break
             }
         }
-        add(url)
-        for alternate in ArtworkAlternates.alternates(for: url) + alternates {
-            add(alternate)
+        guard let yts = ImageProxy.ytsImage(url) else {
+            add(url)
+            ArtworkAlternates.alternates(for: url).forEach(add)
+            alternates.forEach(add)
+            return all
         }
-        if let proxied = Proxied(url), let medium = proxied.mediumCover, seen.insert(medium).inserted {
-            all.append([medium])
-        }
+        // The YTS addresses are never asked first: the other pictures, then
+        // the address itself, then the YTS ones a caller gave (unwrapped).
+        let given = ArtworkAlternates.alternates(for: url) + ArtworkAlternates.alternates(for: yts) + alternates
+        given.filter { ImageProxy.ytsImage($0) == nil }.forEach(add)
+        add(yts)
+        given.compactMap(ImageProxy.ytsImage).forEach(add)
         return all
+    }
+
+    /// The one address a view that cannot fall back loads for `url` (the
+    /// system's Top Shelf, the older UIKit screens): the first of `sources`.
+    public static func firstChoice(for url: URL, alternates: [URL] = []) -> URL {
+        sources(for: url, pixelWidth: nil, alternates: alternates).first?.first ?? url
     }
 
     /// What a failure of `url` says about: its host, or for a proxied
@@ -284,18 +302,8 @@ public enum ArtworkURL {
         func sized(covering wanted: CGFloat) -> URL? {
             var width: Int? = ArtworkURL.step(ArtworkURL.proxyWidths, covering: wanted)
             if CGFloat(ArtworkURL.proxyWidths.last ?? 0) < wanted { width = nil }
-            // YTS's large cover is 500 px wide: nothing to resize from there up.
-            if inner.hasSuffix("/large-cover.jpg"), let asked = width, asked >= 500 { width = nil }
             let size = width.map { "&w=\($0)&we" } ?? ""
             return URL(string: text + size + "&output=webp")
-        }
-
-        /// YTS's medium cover (230 × 345), for a large one that does not
-        /// answer: the proxy only has what it once fetched, and half of the
-        /// older films' large covers never come while their medium ones do.
-        var mediumCover: URL? {
-            guard inner.hasSuffix("/large-cover.jpg") else { return nil }
-            return URL(string: text.replacingOccurrences(of: "/large-cover.jpg", with: "/medium-cover.jpg"))
         }
     }
 
@@ -424,11 +432,41 @@ public enum ArtworkAlternates {
         func note(_ address: String?, _ kind: String) {
             guard let address, let primary = URL(string: address), let host = primary.host?.lowercased(),
                   !host.hasSuffix("metahub.space"),
-                  let alternate = URL(string: "https://images.metahub.space/\(kind)/\(imdbID)/img") else { return }
+                  let alternate = metahub(kind, imdbID: imdbID) else { return }
             register([alternate], for: primary)
         }
         note(poster, "poster/medium")
         note(backdrop, "background/medium")
+    }
+
+    /// `register(imdbID:poster:backdrop:)` for the addresses that are YTS
+    /// images only: for what is read back from disk (Home's lists, the
+    /// downloads), which no parser registered in this launch. A backdrop
+    /// that is the poster's own address is left out (the poster stands in).
+    public static func registerYTS(imdbID: String, poster: String?, backdrop: String? = nil) {
+        func yts(_ address: String?) -> String? {
+            guard let address, let url = URL(string: address), ImageProxy.ytsImage(url) != nil else { return nil }
+            return address
+        }
+        let poster = yts(poster), backdrop = yts(backdrop)
+        guard poster != nil || backdrop != nil else { return }
+        register(imdbID: imdbID, poster: poster, backdrop: backdrop == poster ? nil : backdrop)
+    }
+
+    /// metahub's picture of a title by IMDb id: `kind` is `poster/medium`,
+    /// `background/large`… Nil for an id that is not an IMDb title id.
+    public static func metahub(_ kind: String, imdbID: String) -> URL? {
+        guard imdbID.hasPrefix("tt"), imdbID.count > 2 else { return nil }
+        return URL(string: "https://images.metahub.space/\(kind)/\(imdbID)/img")
+    }
+
+    /// `url`, or metahub's picture of the same title when `url` is a YTS
+    /// image (see `ImageProxy`): for the places that get one address and
+    /// cannot fall back (the system's Top Shelf).
+    public static func reachable(_ url: URL?, imdbID: String, kind: String) -> URL? {
+        guard let url else { return nil }
+        guard ImageProxy.ytsImage(url) != nil else { return url }
+        return metahub(kind, imdbID: imdbID) ?? url
     }
 
     public static func alternates(for primary: URL) -> [URL] {

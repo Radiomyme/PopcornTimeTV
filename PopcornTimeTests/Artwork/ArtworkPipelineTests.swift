@@ -159,35 +159,43 @@ final class ArtworkPipelineTests: CheckedTestCase {
         eq(network.cancelled, [large], "a load nobody waits for is cancelled")
     }
 
-    func testAnotherPictureOfTheTitleReplacesACoverThatStaysSilent() async {
+    func testAYTSCoverIsNotAskedWhenMetahubHasThePoster() async {
         let cover = URL(string: ImageProxy.proxied("https://yts.gg/assets/images/movies/national_theatre_live_prima_facie_2022/large-cover.jpg")!)!
-        let sized = ArtworkURL.sized(cover, pixelWidth: 288)
         let poster = URL(string: "https://images.metahub.space/poster/small/tt21093976/img")!
         ArtworkAlternates.register(imdbID: "tt21093976", poster: cover.absoluteString)
         let network = ArtworkTestNetwork()
-        network[sized] = .silent
         network[cover] = .silent
         network[poster] = .data(artworkTestPicture(300, 450))
         let pipeline = pipeline(network)
         let need = ArtworkNeed(longestSide: 432, pixelWidth: 288)
 
         let image = await pipeline.image(for: cover, need: need)
-        eq(image?.source, poster, "metahub's poster of the film, when the proxy says nothing")
-        eq(network.cancelled, [sized], "the silent request is dropped")
-        eq(pipeline.stats.detours, 1, "a detour")
+        eq(image?.source, poster, "metahub's poster of the film")
+        eq(network.requests, [poster], "the YTS host, out of reach on some networks, is not asked")
         // The cell comes back on screen: the picture is in memory under the cover's address.
         network.reset()
         let again = await pipeline.image(for: cover, need: need)
         check(again?.cgImage === image?.cgImage, "the same picture")
         eq(network.requests, [], "nothing is asked again: the silent cover is not retried at every appearance")
-        // A larger size of it: straight to the source that answered. (It
-        // answers: otherwise the silent cover, last in line, would be waited
-        // for until the test network gives up, 30 s later.)
+        // A larger size of it: metahub's again. (It answers: otherwise the
+        // silent cover, last in line, would be waited for until the test
+        // network gives up, 30 s later.)
         let largePoster = URL(string: "https://images.metahub.space/poster/large/tt21093976/img")!
         network[largePoster] = .data(artworkTestPicture(780, 1170))
         let larger = await pipeline.image(for: cover, need: ArtworkNeed(longestSide: 1200, pixelWidth: 800))
-        eq(network.requests.first, largePoster, "the source that had the picture is tried first for the larger size")
+        eq(network.requests.first, largePoster, "metahub's larger size first")
         eq(larger?.source, largePoster, "and gives it")
+    }
+
+    func testAYTSCoverIsAskedWhenMetahubHasNothing() async {
+        let cover = URL(string: "https://yts.pw/assets/images/movies/brand_new_2026/large-cover.jpg")!
+        ArtworkAlternates.register(imdbID: "tt99999991", poster: cover.absoluteString)
+        let network = ArtworkTestNetwork()
+        network[URL(string: "https://images.metahub.space/poster/small/tt99999991/img")!] = .failure
+        network[URL(string: "https://images.metahub.space/poster/medium/tt99999991/img")!] = .failure
+        network[cover] = .data(artworkTestPicture(500, 750))
+        let image = await pipeline(network).image(for: cover, need: ArtworkNeed(longestSide: 432, pixelWidth: 288))
+        eq(image?.source, cover, "the YTS cover, for a network that reaches it")
     }
 
     func testTheCallersOwnAlternatesAreTriedToo() async {
@@ -205,7 +213,7 @@ final class ArtworkPipelineTests: CheckedTestCase {
         let network = ArtworkTestNetwork()
         var covers: [URL] = []
         for index in 0..<5 {
-            let cover = URL(string: ImageProxy.proxied("https://yts.gg/assets/images/movies/film\(index)/large-cover.jpg")!)!
+            let cover = URL(string: "https://example.org/film\(index)/poster.jpg")!
             ArtworkAlternates.register(imdbID: "tt000000\(index)", poster: cover.absoluteString)
             network[URL(string: "https://images.metahub.space/poster/small/tt000000\(index)/img")!] = .data(artworkTestPicture(300, 450))
             covers.append(cover)
@@ -220,7 +228,7 @@ final class ArtworkPipelineTests: CheckedTestCase {
         let fourth = await pipeline.image(for: covers[3], need: need)
         check(fourth != nil, "the fourth too")
         eq(network.requests, [URL(string: "https://images.metahub.space/poster/small/tt0000003/img")!],
-           "after three failures in a row the proxied covers are no longer tried first: metahub alone was asked")
+           "after three failures in a row the failing host is no longer tried first: metahub alone was asked")
     }
 
     func testAResizeSlowerThanItsOriginalDoesNotPutTheProxyAside() async {

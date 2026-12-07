@@ -408,7 +408,8 @@ extension AppDelegate {
             backgroundImage = media.largeBackgroundImage
         }
         
-        if let image = backgroundImage, let url = URL(string: image) {
+        if let image = backgroundImage,
+           let url = ArtworkAlternates.reachable(URL(string: image), imdbID: media.id, kind: "background/large") {
             loadingViewController.backgroundImageView?.af.setImage(withURL: url)
         }
         loadingViewController.titleLabel.text = media.title

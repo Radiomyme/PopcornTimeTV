@@ -151,7 +151,7 @@ class ItemViewController: UIViewController, PTTorrentDownloadManagerListener {
                 player.currentItem?.externalMetadata = [title, summary]
                 
                 if let string = self.media.mediumCoverImage,
-                    let url = URL(string: string),
+                    let url = ArtworkAlternates.reachable(URL(string: string), imdbID: self.media.id, kind: "poster/medium"),
                     let data = try? Data(contentsOf: url) {
                     let image = AVMetadataItem.make(key:AVMetadataKey.commonKeyArtwork.rawValue as NSString, value: data as NSData)
                     player.currentItem?.externalMetadata.append(image)

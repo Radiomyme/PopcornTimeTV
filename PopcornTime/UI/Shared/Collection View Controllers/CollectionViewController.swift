@@ -908,7 +908,8 @@ class CollectionViewController: ResponsiveCollectionViewController, UICollection
                     cell.progress = download.torrentStatus.totalProgress
                     cell.downloadState = DownloadButton.State(download.downloadStatus)
                     
-                    if let image = download.mediaMetadata[MPMediaItemPropertyArtwork] as? String, let url = URL(string: image) {
+                    if let image = download.mediaMetadata[MPMediaItemPropertyArtwork] as? String,
+                       let url = ArtworkAlternates.reachable(URL(string: image), imdbID: download.mediaMetadata[MPMediaItemPropertyPersistentID] as? String ?? "", kind: "poster/medium") {
                         cell.imageView?.af.setImage(withURL: url)
                     } else {
                         cell.imageView?.image = UIImage(named: "Episode Placeholder")

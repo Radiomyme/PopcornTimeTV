@@ -66,26 +66,31 @@ final class ArtworkURLTests: CheckedTestCase {
 
     // MARK: The image proxy
 
-    func testAYTSCoverIsResizedAndReencodedByTheProxy() {
-        let cover = ImageProxy.proxied("https://yts.gg/assets/images/movies/project_hail_mary_2026/large-cover.jpg")!
-        eq(cover, "https://images.weserv.nl/?url=https%3A//yts.gg/assets/images/movies/project_hail_mary_2026/large-cover.jpg",
-           "ImageProxy still writes what it wrote")
-        eq(sized(cover, 288), cover + "&w=300&we&output=webp", "a tvOS grid cell (250 pt, 288 px focused): 300 px, WebP")
-        eq(sized(cover, 200), cover + "&w=200&we&output=webp", "a small card")
-        eq(sized(cover, 150), cover + "&w=160&we&output=webp", "the smallest step")
-        eq(sized(cover, 400), cover + "&w=400&we&output=webp", "400 px")
-        eq(sized(cover, 528), cover + "&output=webp", "the cover is 500 px wide: nothing to resize from there up, WebP all the same")
-        eq(sized(cover, 2000), cover + "&output=webp", "and no enlargement asked")
+    func testAYTSImageIsKeptAsListedAndAnOlderProxiedOneIsUnwrapped() {
+        // images.weserv.nl answers 400 "Domain or TLD blocked by policy" for
+        // every YTS host since December 2026: a YTS image is not proxied.
+        let cover = "https://yts.pw/assets/images/movies/the_odyssey_2_2026/large-cover.jpg"
+        eq(ImageProxy.proxied(cover), cover, "kept as listed")
+        eq(ImageProxy.proxied("https://img.yts.pw/assets/images/movies/x/background.jpg"),
+           "https://img.yts.pw/assets/images/movies/x/background.jpg", "a host under it too")
+        eq(ImageProxy.proxied("https://images.weserv.nl/?url=https%3A//yts.gg/assets/images/movies/project_hail_mary_2026/large-cover.jpg"),
+           "https://yts.gg/assets/images/movies/project_hail_mary_2026/large-cover.jpg", "what an older version wrapped is unwrapped")
+        eq(ImageProxy.proxied("https://wsrv.nl/?url=yts.gg/assets/images/movies/x/large-cover.jpg&w=300&output=webp"),
+           "https://yts.gg/assets/images/movies/x/large-cover.jpg", "without its scheme, sized, on the other host name")
+        let tvmaze = "https://images.weserv.nl/?url=https%3A//static.tvmaze.com/uploads/images/original_untouched/1/2.jpg"
+        eq(ImageProxy.proxied(tvmaze), tvmaze, "the proxy stays for the hosts it serves")
+        eq(ImageProxy.proxied("https://example.org/a.jpg"), "https://example.org/a.jpg", "any other address unchanged")
+        check(ImageProxy.proxied(nil) == nil, "nothing stays nothing")
+        for host in ["yts.pw", "img.yts.pw", "YTS.MX", "yts.gg"] { check(ImageProxy.isYTSHost(host), host) }
+        for host in ["yts", "myyts.com", "yts.pw.example.com", "static.tvmaze.com"] { check(!ImageProxy.isYTSHost(host), host) }
+        eq(sized(cover, 288), cover, "one size: nothing to ask")
     }
 
     func testAProxiedAddressAlreadySizedIsLeftAlone() {
-        let chosen = "https://images.weserv.nl/?url=https://yts.gg/assets/images/movies/x/large-cover.jpg&w=120"
+        let chosen = "https://images.weserv.nl/?url=https://static.tvmaze.com/uploads/images/original_untouched/1/2.jpg&w=120"
         eq(sized(chosen, 400), chosen, "somebody asked for a width")
-        let format = "https://images.weserv.nl/?url=https://yts.gg/assets/images/movies/x/large-cover.jpg&output=jpg"
+        let format = "https://images.weserv.nl/?url=https://static.tvmaze.com/uploads/images/original_untouched/1/2.jpg&output=jpg"
         eq(sized(format, 400), format, "or for a format")
-        let background = ImageProxy.proxied("https://yts.gg/assets/images/movies/x/background.jpg")!
-        eq(sized(background, 640), background + "&w=640&we&output=webp", "a YTS background is resized like a cover")
-        eq(sized(background, 5000), background + "&output=webp", "beyond the last step: no width")
     }
 
     // MARK: TVMaze
@@ -157,6 +162,8 @@ final class ArtworkURLTests: CheckedTestCase {
         eq(ArtworkURL.kind(of: url("https://episodes.metahub.space/tt1/1/2/w780.jpg")), .still, "episode still")
         eq(ArtworkURL.kind(of: url(ImageProxy.proxied("https://yts.gg/assets/images/movies/x/large-cover.jpg")!)), .poster, "YTS cover")
         eq(ArtworkURL.kind(of: url(ImageProxy.proxied("https://yts.gg/assets/images/movies/x/background.jpg")!)), .backdrop, "YTS background")
+        eq(ArtworkURL.kind(of: url("https://images.weserv.nl/?url=https%3A//yts.gg/assets/images/movies/x/large-cover.jpg&w=300")), .poster,
+           "a YTS cover an older version proxied")
         eq(ArtworkURL.kind(of: url("https://static.tvmaze.com/uploads/images/medium_portrait/1/2.jpg")), .poster, "TVMaze portrait")
         eq(ArtworkURL.kind(of: url("https://static.tvmaze.com/uploads/images/medium_landscape/1/2.jpg")), .still, "TVMaze landscape")
         eq(ArtworkURL.kind(of: url("https://static.tvmaze.com/uploads/images/original_untouched/1/2.jpg")), .unknown, "a TVMaze original says nothing")
@@ -189,28 +196,51 @@ final class ArtworkURLTests: CheckedTestCase {
         eq(ArtworkURL.sources(for: unknown, pixelWidth: 288), [[unknown]], "an unknown host has one address")
     }
 
-    func testAYTSCoverFallsBackToMetahubThenToItsMediumCover() {
+    func testAYTSImageComesAfterMetahubsPictureOfTheTitle() {
         let cover = ImageProxy.proxied("https://yts.gg/assets/images/movies/national_theatre_live_prima_facie_2022/large-cover.jpg")!
         let background = ImageProxy.proxied("https://yts.gg/assets/images/movies/national_theatre_live_prima_facie_2022/background.jpg")!
-        let medium = url(cover.replacingOccurrences(of: "large-cover", with: "medium-cover"))
-        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288), [[url(cover + "&w=300&we&output=webp"), url(cover)], [medium]],
-           "nothing registered: the medium cover of the same film is the second source")
+        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288), [[url(cover)]], "nothing registered: the cover alone")
 
         ArtworkAlternates.register(imdbID: "tt21093976", poster: cover, backdrop: background)
-        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288),
-           [[url(cover + "&w=300&we&output=webp"), url(cover)],
-            [url("https://images.metahub.space/poster/small/tt21093976/img"), url("https://images.metahub.space/poster/medium/tt21093976/img")],
-            [medium]],
-           "registered by the model: metahub's poster by IMDb id, sized too, before the 230 px medium cover")
+        let small = url("https://images.metahub.space/poster/small/tt21093976/img")
+        let medium = url("https://images.metahub.space/poster/medium/tt21093976/img")
+        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288), [[small, medium], [url(cover)]],
+           "registered by the model: metahub's poster by IMDb id first, sized; the YTS cover last, for the networks that reach it")
         eq(ArtworkURL.sources(for: url(background), pixelWidth: 1000),
-           [[url(background + "&w=1000&we&output=webp"), url(background)],
-            [url("https://images.metahub.space/background/medium/tt21093976/img")]],
-           "the backdrop has metahub's too")
+           [[url("https://images.metahub.space/background/medium/tt21093976/img")], [url(background)]],
+           "the backdrop the same way")
+        eq(ArtworkURL.firstChoice(for: url(cover)), medium, "a view with one address: metahub's, as registered")
+
+        let wrapped = url("https://images.weserv.nl/?url=https%3A//yts.gg/assets/images/movies/national_theatre_live_prima_facie_2022/large-cover.jpg")
+        eq(ArtworkURL.sources(for: wrapped, pixelWidth: 288), [[small, medium], [url(cover)]],
+           "an address an older version proxied: the same, the proxy left out")
 
         let other = url("https://example.org/again.jpg")
-        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288, alternates: [other, url(cover)]).count, 4,
-           "the caller's own alternates come after the registered ones; one already listed is not repeated")
-        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288, alternates: [other])[2], [other], "in that order")
+        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288, alternates: [other, url(cover)]),
+           [[small, medium], [other], [url(cover)]],
+           "the caller's own alternates after the registered ones, the cover not repeated, still last")
+        let otherYTS = url("https://yts.pw/assets/images/movies/national_theatre_live_prima_facie_2022/medium-cover.jpg")
+        eq(ArtworkURL.sources(for: url(cover), pixelWidth: 288, alternates: [otherYTS, other]),
+           [[small, medium], [other], [url(cover)], [otherYTS]],
+           "a YTS picture a caller gives comes after the cover, not dropped")
+    }
+
+    func testWhatIsReadBackFromDiskRegistersItsYTSPicturesOnly() {
+        let cover = "https://yts.pw/assets/images/movies/from_disk_2026/large-cover.jpg"
+        let background = "https://images.weserv.nl/?url=https%3A//yts.gg/assets/images/movies/from_disk_2026/background.jpg"
+        ArtworkAlternates.registerYTS(imdbID: "tt7000001", poster: cover, backdrop: background)
+        eq(ArtworkAlternates.alternates(for: url(cover)), [url("https://images.metahub.space/poster/medium/tt7000001/img")], "the YTS cover")
+        eq(ArtworkAlternates.alternates(for: url(background)), [url("https://images.metahub.space/background/medium/tt7000001/img")],
+           "a background an older version proxied")
+        let tvmaze = "https://static.tvmaze.com/uploads/images/original_untouched/1/2.jpg"
+        ArtworkAlternates.registerYTS(imdbID: "tt7000002", poster: tvmaze)
+        check(ArtworkAlternates.alternates(for: url(tvmaze)).isEmpty, "another host: nothing changes")
+        let lone = "https://yts.pw/assets/images/movies/lone_2026/large-cover.jpg"
+        ArtworkAlternates.registerYTS(imdbID: "tt7000003", poster: lone, backdrop: lone)
+        eq(ArtworkAlternates.alternates(for: url(lone)), [url("https://images.metahub.space/poster/medium/tt7000003/img")],
+           "a download whose still is its cover: the poster")
+        ArtworkAlternates.registerYTS(imdbID: "not an id", poster: "https://yts.pw/assets/images/movies/x/large-cover.jpg")
+        check(ArtworkAlternates.alternates(for: url("https://yts.pw/assets/images/movies/x/large-cover.jpg")).isEmpty, "no IMDb id: nothing")
     }
 
     func testAnOriginalBehindTheProxyIsASourceOfItsOwn() {
@@ -256,7 +286,7 @@ final class ArtworkURLTests: CheckedTestCase {
     func testARouteIsAHostOrTheProxyAndTheHostBehindIt() {
         eq(ArtworkURL.route(of: url("https://images.metahub.space/poster/small/tt1/img")), "images.metahub.space", "a host")
         eq(ArtworkURL.route(of: url(ImageProxy.proxied("https://yts.gg/assets/images/movies/x/large-cover.jpg")!)),
-           "images.weserv.nl>yts.gg", "YTS behind the proxy")
+           "yts.gg", "YTS, no longer behind the proxy")
         eq(ArtworkURL.route(of: ArtworkURL.sized(url("https://static.tvmaze.com/uploads/images/original_untouched/1/2.jpg"), pixelWidth: 300)),
            "images.weserv.nl>static.tvmaze.com", "TVMaze behind the proxy: another route, a sized address included")
     }
@@ -272,6 +302,7 @@ final class ArtworkURLTests: CheckedTestCase {
         guard let cover = movie?.largeCoverImage.flatMap(URL.init(string:)) else { return XCTFail("no cover") }
         eq(ArtworkAlternates.alternates(for: cover), [url("https://images.metahub.space/poster/medium/tt21093976/img")],
            "the film's poster by IMDb id")
-        eq(ArtworkURL.sources(for: cover, pixelWidth: 288).count, 3, "the cover, metahub's poster, the medium cover")
+        eq(ArtworkURL.sources(for: cover, pixelWidth: 288).count, 2, "metahub's poster, then the cover")
+        eq(ArtworkURL.sources(for: cover, pixelWidth: 288).last, [cover], "the cover last")
     }
 }

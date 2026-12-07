@@ -4,8 +4,8 @@
 // no UI: GlassDetailHostingController (tvOS) and MacGlassDetailScreen (macOS)
 // call these when the page opens and every time something changes.
 //
-// Image URLs are passed as the models expose them: PopcornKit's ImageProxy has
-// already rewritten yts.* hosts at model construction. Logos and missing
+// Image URLs are passed as the models expose them: for a YTS image the artwork
+// pipeline asks metahub's picture of the title first (PopcornKit's ImageProxy). Logos and missing
 // backdrops come from metahub (OpenMetadata), keyless.
 import Foundation
 import PopcornKit

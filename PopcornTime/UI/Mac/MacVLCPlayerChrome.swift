@@ -542,7 +542,12 @@ final class MacVLCNowPlaying {
             artist = nil
         }
         register(commands)
-        loadArtwork(media.flatMap { $0.mediumCoverImage ?? $0.mediumBackgroundImage })
+        // A YTS image is out of reach on some networks: metahub's of the same title then.
+        loadArtwork(media.flatMap { media in
+            (ArtworkAlternates.reachable(media.mediumCoverImage.flatMap(URL.init(string:)), imdbID: media.id, kind: "poster/medium")
+                ?? ArtworkAlternates.reachable(media.mediumBackgroundImage.flatMap(URL.init(string:)), imdbID: media.id, kind: "background/medium"))?
+                .absoluteString
+        })
     }
 
     private func register(_ commands: Commands) {
