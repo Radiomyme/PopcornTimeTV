@@ -13,7 +13,8 @@ struct MacPosterGrid {
     static let rowSpacing: CGFloat = 26
     /// Decode size of a poster (longest side, pixels).
     static let posterPixels: CGFloat = 600
-    /// The width a grid is drawn at before it has been measured.
+    /// The width a grid is drawn at before it has been measured (one frame:
+    /// it then takes its page's width, `macGridWidth`).
     static let defaultWidth: CGFloat = 1100
 
     let layout: HomeLayout
@@ -41,6 +42,10 @@ struct MacPosterGrid {
 
 extension View {
     /// Tells the width the view is laid out at (a grid's columns follow it).
+    /// The view must take the width it is offered (`minWidth: 0`): a frame
+    /// that grows to the grid inside it measures the grid itself, which then
+    /// never gets narrower, and its width reaches the window's split view —
+    /// macOS then folds the sidebar away to make room for it.
     func macGridWidth(_ width: Binding<CGFloat>) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.size.width } action: { new in
             if abs(new - width.wrappedValue) >= 1 { width.wrappedValue = new }
@@ -661,7 +666,7 @@ struct MacPosterSection<Item: MacCatalogItem>: View {
                 items.first { $0.id == id }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .macGridWidth($width)
         // Other titles (another search): asked from the top again.
         .onChange(of: items.map(\.id)) { _, _ in prefetch.reset() }

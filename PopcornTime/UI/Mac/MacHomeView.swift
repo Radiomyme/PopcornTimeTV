@@ -380,7 +380,7 @@ struct MacShelfGridView: View {
             // Try Again: a failure is not the end of the list.
             MacGridFooter(isLoading: more.isLoading, error: more.error) { more.retry() }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .macGridWidth($width)
         .macPageBackground()
         .navigationTitle(Text(verbatim: shelf.map(text.title(of:)) ?? ""))

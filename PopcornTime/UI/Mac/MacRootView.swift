@@ -67,6 +67,12 @@ struct MacRootView: View {
                         page(MacGlassDetailScreen(media: $0.media, request: MediaPageRequest(autoPlay: true)), depth: depth)
                     }
             }
+            // No page's width reaches the split view: a page wider than the
+            // column (a grid of posters at its columns' width) would make
+            // macOS fold the sidebar away, and keep it folded until a
+            // flexible page (a title's) was pushed. The column takes what it
+            // is given, its pages lay out in it.
+            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 0, idealHeight: 0, maxHeight: .infinity)
             // The detail column is black before any page is in it, as the
             // pages are: never the window's grey.
             .background(HomePalette.background.ignoresSafeArea())
@@ -278,7 +284,7 @@ struct MacRootView: View {
         }
         // Black from the window's first frame, under every section: no
         // grey flash before the Home's page (or its placeholders) arrives.
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .background(HomePalette.background.ignoresSafeArea())
         // The window's title is the section's: the Home and the grids set
         // none of their own (hidden, it would still be their page's), the
@@ -417,7 +423,7 @@ private struct MacKeptPageSize: ViewModifier {
             .frame(width: frozen?.width, height: frozen?.height)
             // Hidden in a smaller window, it overflows to the bottom right,
             // where nothing shows it: the window's page is not moved.
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 0, idealHeight: 0, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

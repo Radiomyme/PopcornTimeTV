@@ -93,6 +93,9 @@ final class MacVLCChrome: ObservableObject {
     func setFullScreen(_ fullScreen: Bool) {
         if fullScreen != isFullScreen {
             isFullScreen = fullScreen
+            // The bar moved to another window under a resting pointer: its
+            // « pointer left » may never come, and the bar would stay.
+            isPointerOnControls = false
             fullScreenChanged?()
         }
         noteActivity()

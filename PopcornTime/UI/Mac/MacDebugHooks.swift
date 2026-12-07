@@ -78,7 +78,12 @@ import PopcornKit
 ///   whether they are enabled; `menu:<title>:<item>` picks one; `find` is
 ///   ⌘F's action; `focus` logs the window's first responder;
 ///   `snap:<name>` writes the window into `<name>.png` beside
-///   `-PTDebugSnapshot`'s file. Each step logs the grids' state.
+///   `-PTDebugSnapshot`'s file; `size:<w>x<h>` resizes the window in place;
+///   `sidebar` logs whether AppKit folded the sidebar and the columns'
+///   widths (the snapshots draw a stand-in for the sidebar), `togglesidebar`
+///   is View › Hide / Show Sidebar. `-PTDebugHangProbe YES` logs each wait of
+///   the main thread over 150 ms (`-PTDebugHangProbeMs`) from the tour on.
+///   Each step logs the grids' state.
 ///   On the Home: `waithome[:<seconds>]` waits for its page (10 s at most);
 ///   `key:<left|right|up|down|return|space|esc>` sends that key to the
 ///   window as if typed (the page must have the keyboard), `key:<character>:cmd`
@@ -366,6 +371,73 @@ enum MacDebugHooks {
         visit(root, depth: 0)
     }
 
+    /// One probe per run, whatever the number of windows.
+    @MainActor private static var hangProbeStarted = false
+
+    /// `-PTDebugHangProbe YES` (with `-PTDebugTour`): from the tour's start
+    /// until the app quits, a thread asks the main thread for a reply every
+    /// 50 ms and logs each wait over 150 ms (`-PTDebugHangProbeMs`) — how
+    /// long a click there would have waited.
+    private static func startHangProbe() {
+        let launch = launchUptime
+        // `-PTDebugHangProbeMs <ms>`: another threshold.
+        let threshold = (defaults.object(forKey: "PTDebugHangProbeMs") as? NSNumber)?.doubleValue
+            ?? defaults.string(forKey: "PTDebugHangProbeMs").flatMap(Double.init) ?? 150
+        let thread = Thread {
+            while true {
+                let asked = ProcessInfo.processInfo.systemUptime
+                let replied = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { replied.signal() }
+                replied.wait()
+                let waited = ProcessInfo.processInfo.systemUptime - asked
+                if waited * 1000 > threshold {
+                    print("[MacDebug] HANG \(Int(waited * 1000)) ms at \(String(format: "%.1f", asked - launch)) s")
+                    fflush(stdout)
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    /// `-PTDebugTour sidebar`: the window's split view — each column
+    /// collapsed or not, its width, and the detail column's own sizes.
+    @MainActor
+    private static func splitView(in window: NSWindow) -> NSSplitView? {
+        func split(in view: NSView) -> NSSplitView? {
+            if let split = view as? NSSplitView { return split }
+            for sub in view.subviews { if let found = split(in: sub) { return found } }
+            return nil
+        }
+        return window.contentView.flatMap(split(in:))
+    }
+
+    @MainActor
+    private static func splitViewController(in window: NSWindow) -> NSSplitViewController? {
+        splitView(in: window)?.delegate as? NSSplitViewController
+    }
+
+    @MainActor
+    private static func logSplitView(of window: NSWindow) {
+        guard let splitView = splitView(in: window) else {
+            print("[MacDebug] sidebar: no split view")
+            return
+        }
+        var line = "[MacDebug] sidebar: window \(Int(window.frame.width))"
+        if let controller = splitView.delegate as? NSSplitViewController {
+            for (index, item) in controller.splitViewItems.enumerated() {
+                let view = item.viewController.view
+                line += " · item \(index) \(item.behavior == .sidebar ? "sidebar" : "content")"
+                    + " \(item.isCollapsed ? "COLLAPSED" : "shown") \(Int(view.frame.width))"
+                    + " fitting \(Int(view.fittingSize.width)) intrinsic \(Int(view.intrinsicContentSize.width))"
+            }
+        } else {
+            line += " · \(splitView.arrangedSubviews.map { "\(Int($0.frame.width))\($0.isHidden ? " hidden" : "")" })"
+        }
+        print(line)
+    }
+
     /// The Settings window, once it is on screen.
     @MainActor
     private static var settingsWindow: NSWindow? {
@@ -381,6 +453,10 @@ enum MacDebugHooks {
     @MainActor
     static func runTour(_ navigator: MacNavigator) async {
         guard let script = defaults.string(forKey: "PTDebugTour") else { return }
+        if defaults.bool(forKey: "PTDebugHangProbe"), !hangProbeStarted {
+            hangProbeStarted = true
+            startHangProbe()
+        }
         func state() -> String {
             let movies = navigator.movies, shows = navigator.shows
             return "section \(navigator.section.rawValue) · movies \(movies.items.count) (\(movies.filter.rawValue), top \(movies.scrolledID ?? "-"))"
@@ -678,6 +754,27 @@ enum MacDebugHooks {
                     print("[MacDebug] sheet key \(argument): \(sendKey(argument, command: false, to: window))")
                 } else {
                     print("[MacDebug] sheetkey: no Settings window")
+                }
+            case "size":
+                // `size:<width>x<height>`: the window's content size, kept
+                // where it is (a window shrunk or widened by hand).
+                let size = argument.lowercased().split(separator: "x").compactMap { Double($0) }
+                if size.count == 2, let window = mainWindow {
+                    let frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: size[0], height: size[1]))
+                    window.setFrame(NSRect(origin: window.frame.origin, size: frame.size), display: true)
+                    print("[MacDebug] window \(Int(window.frame.width))×\(Int(window.frame.height))")
+                }
+            case "sidebar":
+                // Whether AppKit collapsed the sidebar (the snapshots draw a
+                // stand-in for it), and what the detail column asks.
+                if let window = mainWindow { logSplitView(of: window) }
+            case "togglesidebar":
+                // Straight to the window's split view controller: the menu's
+                // action needs the window to be the key one.
+                if let window = mainWindow, let controller = splitViewController(in: window) {
+                    controller.toggleSidebar(nil)
+                } else {
+                    print("[MacDebug] togglesidebar: no split view controller")
                 }
             case "exit":
                 // The run ends here, whatever is on screen: a window under a

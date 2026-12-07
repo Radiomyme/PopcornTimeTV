@@ -57,7 +57,7 @@ struct MacPersonGridView: View {
                 ProgressView().controlSize(.small).padding(.top, 60)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .macGridWidth($width)
         .modifier(MacGridKeyboard())
         .macPageBackground()

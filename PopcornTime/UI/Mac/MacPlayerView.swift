@@ -430,6 +430,9 @@ private struct MacPlayerSession: View {
     @Environment(\.controlActiveState) private var controlActiveState
 
     @StateObject private var controller = MacPlayerController()
+    /// The pointer over the sheet: its buttons hide a few seconds after it
+    /// stops, as AVKit's controls do (its own panel's, in full screen).
+    @StateObject private var sheetPointer = MacPointerActivity()
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -458,7 +461,7 @@ private struct MacPlayerSession: View {
                     controller.pictureInPictureChanged(active)
                 }, overlay: AnyView(MacPlayerVideoOverlay(controller: controller)),
                    fullScreenChrome: { [controller, upNext] pointer in
-                       AnyView(MacPlayerChrome(controller: controller, upNext: upNext, pointer: pointer,
+                       AnyView(MacPlayerChrome(controller: controller, upNext: upNext, pointer: pointer, isFullScreen: true,
                                                close: { controller.leaveVideoFullScreen { dismiss() } }))
                    },
                    fullScreenKeys: { [controller, upNext] key in Self.fullScreenKey(key, controller: controller, upNext: upNext) },
@@ -476,7 +479,10 @@ private struct MacPlayerSession: View {
             // The player's buttons, in the sheet — unless the video is in
             // AVKit's full screen, where its panel draws them (never both).
             if !controller.isVideoFullScreen {
-                MacPlayerChrome(controller: controller, upNext: upNext, close: closePlayer)
+                // While the loading screen shows, its close button stays.
+                MacPlayerChrome(controller: controller, upNext: upNext,
+                                pointer: controller.player != nil || controller.vlcURL != nil ? sheetPointer : nil,
+                                close: closePlayer)
             }
 
             // Hidden toggle bound to "n" — same shortcut as iOS/tvOS.
@@ -498,7 +504,19 @@ private struct MacPlayerSession: View {
             controller.start(playback, sheet: ObjectIdentifier(upNext))
             onStarted(controller)
         }
+        // In AVKit's full screen the panel's own pointer watch takes over.
+        .onChange(of: controller.isVideoFullScreen) { _, elsewhere in
+            if elsewhere { sheetPointer.stop() } else if controller.player != nil || controller.vlcURL != nil { sheetPointer.start() }
+        }
+        // The video shows, or the fallback player takes over: the buttons
+        // show for a few seconds, as when the pointer moves.
+        .onChange(of: controller.vlcURL != nil ? 2 : controller.player != nil ? 1 : 0, initial: true) { _, engine in
+            guard engine != 0, !controller.isVideoFullScreen else { return }
+            sheetPointer.stop()
+            sheetPointer.start()
+        }
         .onDisappear {
+            sheetPointer.stop()
             MacPlaybackCommandCenter.shared.setKeyboard(false, session: controller)
             // Its data goes, as on the Apple TV: the next stream never reuses
             // it. (A stream joined to a download is only a guest of its file:
@@ -687,17 +705,18 @@ private struct MacPlayerSession: View {
 /// button, « Skip Intro / Recap / Credits », the next episode's card and
 /// its « Choose Version » list, and bounded storage's message — native and
 /// VLC alike. In the sheet; or, while the native video is in AVKit's full
-/// screen, in the panel laid over it there (`MacVideoChromePanel`, with
-/// `pointer`): the same look, the same buttons, never both at once.
+/// screen, in the panel laid over it there (`MacVideoChromePanel`,
+/// `isFullScreen`): the same look, the same buttons, never both at once.
+/// Over a video, the top buttons follow the pointer (`pointer`).
 private struct MacPlayerChrome: View {
     @ObservedObject var controller: MacPlayerController
     @ObservedObject var upNext: MacUpNext
-    /// Full screen: the pointer's activity, which shows and hides the top
-    /// buttons as AVKit's own controls; nil in the sheet (always shown).
+    /// The pointer's activity, which shows and hides the top buttons as
+    /// AVKit's own controls; nil: always shown.
     var pointer: MacPointerActivity? = nil
+    /// In the panel over AVKit's full screen (Escape is AVKit's there).
+    var isFullScreen = false
     let close: () -> Void
-
-    private var isFullScreen: Bool { pointer != nil }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -758,6 +777,17 @@ private struct MacPlayerChrome: View {
             if controller.vlcURL == nil, let cues = controller.cueController {
                 SubtitleMenuButton(controller: cues)
             }
+            // Full screen in one click, whether AVKit's controls show or not
+            // (they stay hidden while the pointer rests, and may be slow to
+            // come during a wait). The fallback player has its own.
+            if !isFullScreen, controller.vlcURL == nil, controller.player != nil {
+                Button { controller.videoFullScreen.enter() } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right.circle.fill").font(.title2)
+                }
+                .buttonStyle(.plain)
+                .help(Text("Enter Full Screen"))
+                .accessibilityLabel(Text("Enter Full Screen"))
+            }
             Button(action: close) {
                 Image(systemName: "xmark.circle.fill").font(.title2)
             }
@@ -791,33 +821,51 @@ private struct MacPlayerChrome: View {
     }
 }
 
-/// Full screen: `content` shows while the pointer moves, and fades out a few
-/// seconds after it stops (`PointerIdleWatch`) — fully clear then, so the
-/// panel lets the clicks through to AVKit there too.
+/// `content` shows while the pointer moves, and fades out a few seconds after
+/// it stops (`PointerIdleWatch`) — fully clear then, so the clicks go
+/// through to AVKit (in the sheet, and in the panel over its full screen).
 private struct MacPointerFollowing<Content: View>: View {
     @ObservedObject var pointer: MacPointerActivity
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         content()
+            // Shown, they stay while the pointer rests on them (a hidden one
+            // gets no hover: a move shows them first).
+            .onHover { pointer.setHovering($0) }
             .opacity(pointer.isActive ? 1 : 0)
             .allowsHitTesting(pointer.isActive)
             .animation(.easeInOut(duration: 0.2), value: pointer.isActive)
     }
 }
 
-/// Whether the pointer moved lately, over a full-screen video: sampled four
-/// times a second while the panel is up (AVKit's window gets the pointer's
-/// moves, not the panel). Off while the panel is hidden.
+/// Whether the pointer moved lately, or rests on the buttons: sampled four
+/// times a second while the player's buttons follow it — in the sheet once
+/// the video shows, or in the panel over AVKit's full screen (AVKit's
+/// window gets the pointer's moves, not the panel). Moves made while
+/// another app is in front don't count. Off otherwise.
 @MainActor
 final class MacPointerActivity: ObservableObject {
     @Published private(set) var isActive = true
     private var watch = PointerIdleWatch()
     private var timer: Timer?
+    /// The pointer is on the buttons: they stay, as AVKit's own controls do.
+    private var isHovering = false
+    /// The last position counted (kept while another app is in front).
+    private var lastLocation: CGPoint?
+
+    /// The pointer entered (true) or left the buttons.
+    func setHovering(_ hovering: Bool) {
+        guard hovering != isHovering else { return }
+        isHovering = hovering
+        if timer != nil { sample() }
+    }
 
     func start() {
         guard timer == nil else { return }
         watch = PointerIdleWatch()
+        isHovering = false
+        lastLocation = nil
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }
         }
@@ -830,10 +878,16 @@ final class MacPointerActivity: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        isHovering = false
     }
 
     private func sample() {
-        let active = watch.note(NSEvent.mouseLocation, now: ProcessInfo.processInfo.systemUptime)
+        // Another app in front: its pointer's moves don't show the buttons,
+        // the ones already up still time out.
+        let location = NSApp.isActive || lastLocation == nil ? NSEvent.mouseLocation : lastLocation!
+        lastLocation = location
+        let moved = watch.note(location, now: ProcessInfo.processInfo.systemUptime)
+        let active = moved || isHovering
         if active != isActive { isActive = active }
     }
 }

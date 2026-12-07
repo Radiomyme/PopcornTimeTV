@@ -444,7 +444,7 @@ struct MacCatalogGridView<Item: MacCatalogItem, Filter: Hashable>: View {
                 .id(list)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .macGridWidth($width)
         // ← → ↑ ↓, Return, Space, Escape on the posters, as on the Home.
         .modifier(MacGridKeyboard(isShown: isShown))
