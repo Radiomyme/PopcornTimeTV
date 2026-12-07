@@ -59,10 +59,10 @@ struct WhatsNewRelease {
 
     /// The latest release's notes: the version the app is numbered with
     /// (keep CHANGELOG.md's section of that version in step).
-    static let latest = v5_7_2
+    static let latest = v5_7_3
 
     /// Every release's notes, newest first.
-    static let all = [v5_7_2, v5_7_1, v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
+    static let all = [v5_7_3, v5_7_2, v5_7_1, v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
 
     /// The notes shown at launch and from Settings: the newest release
     /// with something for this platform. A release without items for a
@@ -74,6 +74,30 @@ struct WhatsNewRelease {
     static func newest(for platform: WhatsNewPlatform) -> WhatsNewRelease {
         all.first { !$0.items(for: platform).isEmpty } ?? latest
     }
+
+    /// What is new since 5.7.2 (CHANGELOG.md's "5.7.3"): the covers on every
+    /// platform; the sidebar and the player's buttons on the Mac only (the iPad's
+    /// sidebar and the iOS player work differently and never had these faults).
+    static let v5_7_3 = WhatsNewRelease(version: "5.7.3", items: [
+        WhatsNewItem(id: "yts-covers", symbol: "photo",
+                     titleFR: "Les affiches reviennent",
+                     bodyFR: "Les affiches des films récents s'affichent à nouveau.",
+                     titleEN: "Posters are back",
+                     bodyEN: "Recent films show their posters again.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "mac-sidebar-stays", symbol: "sidebar.left",
+                     titleFR: "La barre latérale reste",
+                     bodyFR: "Elle ne disparaît plus dans Ma liste, Recherche ou les pages d'acteur.",
+                     titleEN: "The sidebar stays",
+                     bodyEN: "It no longer disappears in Watchlist, Search or person pages.",
+                     platforms: [.macOS]),
+        WhatsNewItem(id: "mac-player-full-screen", symbol: "arrow.up.left.and.arrow.down.right",
+                     titleFR: "Plein écran en un clic",
+                     bodyFR: "Un bouton dans le lecteur, et ses boutons se cachent quand la souris s'arrête.",
+                     titleEN: "Full screen in one click",
+                     bodyEN: "A button in the player, and its buttons hide when the pointer rests.",
+                     platforms: [.macOS]),
+    ])
 
     /// What is new since 5.7.1 (CHANGELOG.md's "5.7.2"): every platform (the
     /// jump wait and the hand-over to the other player are the same on the

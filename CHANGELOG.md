@@ -5,6 +5,31 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.7.3
+
+Three fixes: their short form is shown once after the update (`WhatsNewRelease.v5_7_3`).
+Checked with the unit tests, the builds of the three platforms, a review round and the Mac
+rig (sidebar widths, section-change hang probe); not yet seen on a real device.
+
+**Artwork (Apple TV, iPhone, iPad, Mac)**
+- YTS covers show again. YTS now lists its images on yts.pw, which the image proxy refuses
+  and some networks do not reach: each YTS cover failed once before another stood in, and the
+  places with a single address (Top Shelf, Now Playing, the older screens) had none. The
+  title's metahub pictures now come first and the YTS address last, never through the proxy;
+  addresses kept on disk by older versions are unwrapped.
+
+**Mac**
+- The sidebar no longer folds away on Watchlist, Search, See All and person pages. Their poster
+  grids measured their own width, so the page asked for more than the window (~1286 pt in an
+  1100 pt window) and macOS hid the sidebar; opening a title brought it back. The pages now
+  take the window's width and the grids drop columns.
+- The native player has a full-screen button by the close button, so full screen no longer
+  depends on the player's own controls showing (F still works). The top buttons show when the
+  video appears or the pointer moves, hide 3 s later and stay while the pointer rests on them.
+  The fallback player's bar no longer stays up after a full-screen change.
+- Section changes measured at 0.1-0.18 s on real lists, 348 posters deep in each grid: the
+  multi-second freeze was the one 5.6.3 fixed; no change.
+
 ## 5.7.2
 
 Two fixes, on every platform: their short form is shown once after the update
