@@ -439,6 +439,7 @@ private struct MacPlayerSession: View {
                 MacVLCPlayerView(url: vlcURL, subtitles: SubtitleHashLookup.pick(controller.subtitles, forFile: controller.playedFile),
                                  media: playback.media,
                                  startPosition: controller.vlcStartPosition,
+                                 nativeTracks: controller.vlcTrackChoice,
                                  resumePoint: controller.resumePoint, nativeHighWater: controller.highWater,
                                  boundedStorage: BoundedStorageSession.session(for: controller.streamer),
                                  streamer: controller.streamer,
@@ -910,6 +911,9 @@ final class MacPlayerController: ObservableObject {
     @Published var vlcURL: URL?
     /// 0…1 position VLC resumes at (where AVPlayer stopped).
     @Published private(set) var vlcStartPosition: Float = 0
+    /// The audio track and subtitles the native player played when it
+    /// handed over: VLC starts on them (nil: VLC's own rules).
+    @Published private(set) var vlcTrackChoice: NativeTrackChoice?
     /// External subtitles drawn over the direct (MP4) AVPlayer path.
     @Published private(set) var cueController: SubtitleCueController?
     /// OpenSubtitles list — remux HLS renditions, VLC playback slaves.
@@ -2586,6 +2590,9 @@ final class MacPlayerController: ObservableObject {
             MacPlaybackLifecycle.shared.setKeepsSystemAwake(false, for: self)
             return
         }
+        // The audio track and subtitles playing, read before the item and
+        // the remux go: VLC starts on them, not on its own picks.
+        let trackCapture = NativeTrackChoice.Capture(item: player?.currentItem, remux: remux)
         // The native part of the session, up to now (VLC gets it as nativeHighWater).
         noteHighWater()
         let reached = resumeTime.flatMap { fraction(ofPlayerTime: $0) } ?? knownPlaybackFraction()
@@ -2637,16 +2644,21 @@ final class MacPlayerController: ObservableObject {
         // behind (black) and VLC's full screen would open a second Space.
         // At once when it is not in it.
         videoFullScreen.exit { [weak self] in
-            guard let self, !self.stopped else { return }
-            // Release the HTTP connection to the torrent's local server.
-            self.player?.replaceCurrentItem(with: nil)
-            self.player = nil
-            self.remux?.stop()
-            self.remux = nil
-            BoundedStorageSession.session(for: self.streamer)?.detachHTTPPlayer(self)
-            self.statusLine = "Playing with VLC…".localized
-            self.vlcURL = url
-            self.isLeavingNativePlayer = false
+            // Once the tracks are read (a second at most): the item stays
+            // until then.
+            trackCapture.whenDone { [weak self] choice in
+                guard let self, !self.stopped else { return }
+                // Release the HTTP connection to the torrent's local server.
+                self.player?.replaceCurrentItem(with: nil)
+                self.player = nil
+                self.remux?.stop()
+                self.remux = nil
+                BoundedStorageSession.session(for: self.streamer)?.detachHTTPPlayer(self)
+                self.statusLine = "Playing with VLC…".localized
+                self.vlcTrackChoice = choice
+                self.vlcURL = url
+                self.isLeavingNativePlayer = false
+            }
         }
     }
 

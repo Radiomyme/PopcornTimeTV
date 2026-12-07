@@ -1177,6 +1177,9 @@ final class MediaSelectionLearner {
     /// The app's last selection per characteristic (`.none`: none since the
     /// user's last pick there).
     private var own: [AVMediaCharacteristic: AVMediaSelectionOption?] = [:]
+    /// The user's last pick per characteristic (nil inside: off, or forced-only subtitles),
+    /// what a hand-over to VLC keeps (`NativeTrackChoice`).
+    private var userPicks: [AVMediaCharacteristic: AVMediaSelectionOption?] = [:]
     private var isSettled = false
     private var pendingCheck: DispatchWorkItem?
     private var selectionSubscription: AnyCancellable?
@@ -1209,6 +1212,12 @@ final class MediaSelectionLearner {
             let legible = try? await asset.loadMediaSelectionGroup(for: .legible)
             self?.groupsDidLoad(audible: audible, legible: legible)
         }
+    }
+
+    /// The user's last pick in AVKit's menu for `characteristic`: nil when none, `.some(nil)`
+    /// when they turned it off.
+    func userPick(_ characteristic: AVMediaCharacteristic) -> AVMediaSelectionOption?? {
+        return userPicks[characteristic]
     }
 
     func noteOwnSelection(_ option: AVMediaSelectionOption?, in group: AVMediaSelectionGroup) {
@@ -1261,6 +1270,7 @@ final class MediaSelectionLearner {
             case .user:
                 tracks[characteristic]?.known = current
                 own[characteristic] = nil
+                userPicks[characteristic] = .some(current)
                 let language = current.flatMap(PlaybackLanguagePreferences.languageTag(of:)) ?? current?.displayName
                 if characteristic == .audible {
                     print("[Playback] audio picked in the player's menu: \(language ?? "?")")
