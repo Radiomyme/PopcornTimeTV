@@ -56,6 +56,21 @@ enum RemuxRunPlanner {
                                    durations: durations, targetDuration: targetDuration)
     }
 
+    /// The player's segment `step` works from (`low`), given the segment that really holds
+    /// its position (`exact`) and `lowSegment`'s (`tolerant`: a position a hair before a
+    /// segment's start counted in that segment). The tolerant one, unless the position lies in
+    /// the last hundredths of `exact` and either AVPlayer asks for `exact` (a seek target
+    /// inside it) or `exact` is still ahead of the pass (`next`): a seek there loads the
+    /// segment that holds the frame, never the next one. A jump forward to `tolerant` would
+    /// skip it for good, and the new item would wait on that hole until playback gives up
+    /// (a seek to 2:11:59, a few hundredths before a segment's end: a jump to 771, a second
+    /// one to 772 over it, VLC 30 s later). Behind the pass the tolerant one stays: a position
+    /// reported a hair early after a jump never sends the pass one segment back.
+    static func playerSegment(exact: Int, tolerant: Int, next: Int, exactRequested: Bool) -> Int {
+        guard exact < tolerant else { return tolerant }
+        return exactRequested || exact >= next ? exact : tolerant
+    }
+
     static func isWritable(_ index: Int, highWater: Int, holes: IndexSet, pruned: IndexSet) -> Bool {
         index >= 0 && !pruned.contains(index) && (index >= highWater || holes.contains(index))
     }

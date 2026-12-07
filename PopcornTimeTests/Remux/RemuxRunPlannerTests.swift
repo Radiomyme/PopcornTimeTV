@@ -316,6 +316,45 @@ final class RemuxRunPlannerTests: CheckedTestCase {
            .pump(maxNewSegments: 2), "no jump back to 598")
     }
 
+    /// A far seek to a few hundredths before a segment's end (the 4K film of a 5.7.0 report:
+    /// 2:11:59, just before the start of segment 772). The pass jumped to 771, then — the
+    /// position counted in 772 by the boundary tolerance, the bytes up to it not downloaded —
+    /// again to 772, over 771. AVPlayer's item at 2:11:59 loads 771 (on the rig a seek 26 ms
+    /// before 548 asked for 547): it waited on that hole for 30 s, then playback went to VLC.
+    func testAFarSeekJustBeforeABoundaryNeverSkipsTheSegmentThatHoldsIt() {
+        let durations = [6.006] + Array(repeating: 10.01, count: 1009)
+        let start772 = durations.prefix(772).reduce(0, +)
+        let seek = start772 - 0.03
+        let exact = RemuxPlayback.segmentIndex(coveringPlayerSeconds: seek, durations: durations, targetDuration: 10.26)
+        let tolerant = Planner.lowSegment(playerSeconds: seek, durations: durations, targetDuration: 10.26)
+        eq(exact, 771, "the frame shown there is in 771")
+        eq(tolerant, 772, "the tolerance counts it in 772")
+        // Before the jump: the pass far behind, at 384.
+        let first = Planner.playerSegment(exact: exact, tolerant: tolerant, next: 384, exactRequested: false)
+        eq(first, 771, "the player's segment ahead of the pass: the one that holds the position")
+        eq(Planner.step(next: 384, highWater: 384, holes: [], pruned: [], low: first, limitLow: first + 18,
+                        anchor: first, limitAnchor: first + 18, canJump: true, explicitTarget: nil, isFar: { _ in true }),
+           .jump(toSegment: 771, reason: .farSeek), "the jump goes to 771")
+        // Just after it: the pass at 771, nothing of it written, the bytes up to 772 missing.
+        let holes = IndexSet(384..<771)
+        let after = Planner.playerSegment(exact: exact, tolerant: tolerant, next: 771, exactRequested: false)
+        eq(after, 771, "still 771: the pass is at it")
+        eq(Planner.step(next: 771, highWater: 384, holes: holes, pruned: [], low: after, limitLow: after + 18,
+                        anchor: after, limitAnchor: after + 18, canJump: true, explicitTarget: nil, isFar: { _ in true }),
+           .pump(maxNewSegments: 2), "the pass writes 771 then 772 — no second jump over 771")
+        // What 5.7.0 did with the tolerant segment: the second jump, 771 left a hole.
+        eq(Planner.step(next: 771, highWater: 384, holes: holes, pruned: [], low: tolerant, limitLow: tolerant + 18,
+                        anchor: tolerant, limitAnchor: tolerant + 18, canJump: true, explicitTarget: nil, isFar: { _ in true }),
+           .jump(toSegment: 772, reason: .farSeek), "(the defect: the tolerant segment made it jump again)")
+        // Once 771 is written the pass is past it: the tolerant segment again, no jump back.
+        eq(Planner.playerSegment(exact: exact, tolerant: tolerant, next: 772, exactRequested: false), 772,
+           "behind the pass: the tolerance stays (no jump one segment back)")
+        eq(Planner.playerSegment(exact: exact, tolerant: tolerant, next: 780, exactRequested: true), 771,
+           "behind the pass but asked for by AVPlayer: the segment it asks for, as before")
+        eq(Planner.playerSegment(exact: 500, tolerant: 500, next: 10, exactRequested: false), 500,
+           "a position inside its segment: that segment")
+    }
+
     // MARK: Far or not
 
     func testFarMeansMoreThanOneLookaheadOrDataMissing() {

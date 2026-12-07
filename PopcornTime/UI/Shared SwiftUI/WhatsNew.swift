@@ -59,10 +59,10 @@ struct WhatsNewRelease {
 
     /// The latest release's notes: the version the app is numbered with
     /// (keep CHANGELOG.md's section of that version in step).
-    static let latest = v5_7_0
+    static let latest = v5_7_1
 
     /// Every release's notes, newest first.
-    static let all = [v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
+    static let all = [v5_7_1, v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
 
     /// The notes shown at launch and from Settings: the newest release
     /// with something for this platform. A release without items for a
@@ -74,6 +74,18 @@ struct WhatsNewRelease {
     static func newest(for platform: WhatsNewPlatform) -> WhatsNewRelease {
         all.first { !$0.items(for: platform).isEmpty } ?? latest
     }
+
+    /// What is new since 5.7.0 (CHANGELOG.md's "5.7.1"): every platform (the
+    /// conversion that jumps is the same on the Apple TV, the iPhone, the iPad
+    /// and the Mac).
+    static let v5_7_1 = WhatsNewRelease(version: "5.7.1", items: [
+        WhatsNewItem(id: "far-seek-boundary", symbol: "forward",
+                     titleFR: "Des sauts plus sûrs",
+                     bodyFR: "Un saut lointain reprend l'image à l'endroit choisi, même pile à la fin d'un passage.",
+                     titleEN: "Safer far jumps",
+                     bodyEN: "A far jump picks the picture up where you chose, even right at the end of a stretch.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+    ])
 
     /// What is new since 5.6.4 (CHANGELOG.md's "5.7.0"): the Mac, the iPhone
     /// and the iPad; nothing the Apple TV would see.

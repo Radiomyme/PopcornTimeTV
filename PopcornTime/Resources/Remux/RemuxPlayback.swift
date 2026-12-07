@@ -3896,14 +3896,14 @@ final class RemuxPlayback {
         let low = position.map { seconds -> Int in
             // A position a hair before a segment's start is that segment's (a
             // player reports the start it settled on a hair early) — unless
-            // AVPlayer is asking for the segment before it: the position is
-            // then a seek target inside that one.
+            // AVPlayer is asking for the segment before it, or that segment is
+            // still ahead of the pass: the position is then a seek target
+            // inside it (`RemuxRunPlanner.playerSegment`).
             let tolerant = RemuxRunPlanner.lowSegment(playerSeconds: seconds, durations: durations, targetDuration: target)
             let exact = Self.segmentIndex(coveringPlayerSeconds: seconds, durations: durations, targetDuration: target)
-            if exact < tolerant, let at = requests[exact], Self.uptime - at <= Self.requestAnchorLifetime {
-                return Self.jumpableSegment(exact, session)
-            }
-            return Self.jumpableSegment(tolerant, session)
+            let requested = requests[exact].map { Self.uptime - $0 <= Self.requestAnchorLifetime } ?? false
+            return Self.jumpableSegment(RemuxRunPlanner.playerSegment(exact: exact, tolerant: tolerant, next: next,
+                                                                      exactRequested: requested), session)
         }
         let limitLow = low.map { Self.lookaheadLimit(anchor: $0, durations: durations, targetDuration: target) }
         // An explicit decision goes to the first segment still to write for

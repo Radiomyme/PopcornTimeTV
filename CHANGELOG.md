@@ -5,6 +5,21 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.7.1
+
+One fix, on every platform: its short form is shown once after the update
+(`WhatsNewRelease.v5_7_1`). Checked with a unit test of the sequence, the builds of the three
+platforms, the unit tests and the far-seek rig; not yet seen on a real device.
+
+**Playback (Apple TV, iPhone, iPad, Mac)**
+- A far seek to a few hundredths of a second before a segment's end no longer hands over to
+  the fallback player. The conversion counted such a position in the next segment: it jumped
+  to the right segment, then again to the next one, over it. AVPlayer loads the segment that
+  holds the frame, waited 30 s on that hole and gave up (a 4K film, a seek to 2:11:59). A
+  position ahead of the conversion now counts in the segment that holds it; behind it the
+  tolerance stays, so a position reported a hair early after a jump never sends the
+  conversion back (`RemuxRunPlanner.playerSegment`).
+
 ## 5.7.0
 
 The Mac catches up with the Apple TV, after the audit of 5.6.4
