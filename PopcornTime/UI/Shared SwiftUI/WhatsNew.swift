@@ -59,10 +59,10 @@ struct WhatsNewRelease {
 
     /// The latest release's notes: the version the app is numbered with
     /// (keep CHANGELOG.md's section of that version in step).
-    static let latest = v5_7_1
+    static let latest = v5_7_2
 
     /// Every release's notes, newest first.
-    static let all = [v5_7_1, v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
+    static let all = [v5_7_2, v5_7_1, v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
 
     /// The notes shown at launch and from Settings: the newest release
     /// with something for this platform. A release without items for a
@@ -74,6 +74,24 @@ struct WhatsNewRelease {
     static func newest(for platform: WhatsNewPlatform) -> WhatsNewRelease {
         all.first { !$0.items(for: platform).isEmpty } ?? latest
     }
+
+    /// What is new since 5.7.1 (CHANGELOG.md's "5.7.2"): every platform (the
+    /// jump wait and the hand-over to the other player are the same on the
+    /// Apple TV, the iPhone, the iPad and the Mac).
+    static let v5_7_2 = WhatsNewRelease(version: "5.7.2", items: [
+        WhatsNewItem(id: "far-jumps-native", symbol: "forward",
+                     titleFR: "Les sauts lointains marchent",
+                     bodyFR: "Loin en avant ou en arrière, la lecture reprend à l'endroit choisi.",
+                     titleEN: "Far jumps work",
+                     bodyEN: "Far forward or far back, playback picks up where you chose.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+        WhatsNewItem(id: "language-kept", symbol: "character.bubble",
+                     titleFR: "Votre langue reste",
+                     bodyFR: "L'audio et les sous-titres choisis sont gardés si la lecture change de lecteur.",
+                     titleEN: "Your language stays",
+                     bodyEN: "The audio and subtitles you chose are kept if playback switches players.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+    ])
 
     /// What is new since 5.7.0 (CHANGELOG.md's "5.7.1"): every platform (the
     /// conversion that jumps is the same on the Apple TV, the iPhone, the iPad

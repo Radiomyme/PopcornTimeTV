@@ -5,6 +5,35 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.7.2
+
+Two fixes, on every platform: their short form is shown once after the update
+(`WhatsNewRelease.v5_7_2`). 5.7.1 did not fix far jumps on a real film: its fix was right but
+the cause was elsewhere. Checked with the unit tests, the builds of the three platforms, two
+review rounds and the far-seek rig, now on a film like the real one (2 h, three audio tracks,
+two subtitle tracks, one forced); not yet seen on a real device.
+
+**Playback (Apple TV, iPhone, iPad, Mac)**
+- A far jump forward or back plays natively at the chosen spot. Before, once the media there
+  was written, the app always built a new player item there; on a 4K film with several
+  languages every such item stayed unready for 30 s on the Mac, and playback went to the
+  fallback player. Now the item that was playing goes there first: on the Mac it keeps its
+  rate during the wait, as on the Apple TV, and plays once the media is written. One that does
+  not play by itself is moved there again and gets 8 s to play — or, paused, to show the
+  picture — before a new item is tried (`StarvationPolicy.oldItemMoveVerdict`). An item whose
+  picture died (-12880, the Apple TV's dropped video variant) still gets a new item at once.
+- When the new item does not get ready, the log now says why: what the conversion's server
+  still holds and the item's own errors.
+- When playback has to go to the fallback player, it keeps the audio track and the subtitles
+  the native player had: the language picked in the menu (English among two French tracks and
+  the original, say), subtitles off when they were off, the same embedded track or OpenSubtitles
+  file when one was shown, forced subtitles when only they were on screen. Before, the fallback
+  player started again from the profile's automatic choice. The native player's choice is read
+  at the hand-over and matched to the fallback player's tracks by position, then by language
+  and name (the remuxer's codec suffix left out), then by rank among tracks of the same kind —
+  never a full track in place of a forced-only one (`NativeTrackChoice`); nothing chosen keeps
+  the automatic rules.
+
 ## 5.7.1
 
 One fix, on every platform: its short form is shown once after the update
