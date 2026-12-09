@@ -5,6 +5,20 @@ What changed in each version of this fork of PopcornTimeTV, newest first. The in
 (`PopcornTime/UI/Shared SwiftUI/WhatsNew.swift`). The technical reference (formats, Top Shelf,
 logs, tests) is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## 5.7.4
+
+A new logo, on every platform: its short form is shown once after the update
+(`WhatsNewRelease.v5_7_4`). Checked with the unit tests, the builds of the three platforms and
+stills of the opening rendered by the Mac app; not yet seen on a real device.
+
+**Logo (Apple TV, iPhone, iPad, Mac)**
+- The mascot's new picture: a red face and sparkles in its eyes, the same cup and ▶. It is in
+  the app icons of the iPhone, the iPad and the Mac, the Apple TV's layered icons and Top Shelf
+  banners, the tvOS Settings picture and the README (`docs/logo.png`).
+- The opening uses it (2048 px, cut out) and winks the left eye, as in the drawn wink: the
+  closed eye was rebuilt at full size from the wink animation's frames. The cup's traced edge
+  and the ▶ are where they were, so the rest of the opening is unchanged.
+
 ## 5.7.3
 
 Three fixes: their short form is shown once after the update (`WhatsNewRelease.v5_7_3`).

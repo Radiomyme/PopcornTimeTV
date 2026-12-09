@@ -59,10 +59,10 @@ struct WhatsNewRelease {
 
     /// The latest release's notes: the version the app is numbered with
     /// (keep CHANGELOG.md's section of that version in step).
-    static let latest = v5_7_3
+    static let latest = v5_7_4
 
     /// Every release's notes, newest first.
-    static let all = [v5_7_3, v5_7_2, v5_7_1, v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
+    static let all = [v5_7_4, v5_7_3, v5_7_2, v5_7_1, v5_7_0, v5_6_4, v5_6_3, v5_6_2, v5_6_1, v5_6_0, v5_5_1, v5_5_0, v5_4_1, v5_4_0, v5_3_0, v5_2_0, v5_1_0]
 
     /// The notes shown at launch and from Settings: the newest release
     /// with something for this platform. A release without items for a
@@ -74,6 +74,18 @@ struct WhatsNewRelease {
     static func newest(for platform: WhatsNewPlatform) -> WhatsNewRelease {
         all.first { !$0.items(for: platform).isEmpty } ?? latest
     }
+
+    /// What is new since 5.7.3 (CHANGELOG.md's "5.7.4"): every platform (the
+    /// icons and the opening are the same on the Apple TV, the iPhone, the
+    /// iPad and the Mac).
+    static let v5_7_4 = WhatsNewRelease(version: "5.7.4", items: [
+        WhatsNewItem(id: "new-logo", symbol: "sparkles",
+                     titleFR: "Un nouveau logo",
+                     bodyFR: "La mascotte a de nouveaux yeux et vous fait un clin d'œil au démarrage.",
+                     titleEN: "A new logo",
+                     bodyEN: "The mascot has new eyes and winks at you when the app opens.",
+                     platforms: [.tvOS, .iOS, .macOS]),
+    ])
 
     /// What is new since 5.7.2 (CHANGELOG.md's "5.7.3"): the covers on every
     /// platform; the sidebar and the player's buttons on the Mac only (the iPad's
