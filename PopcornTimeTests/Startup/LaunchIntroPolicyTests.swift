@@ -260,7 +260,7 @@ final class LaunchIntroArtTests: CheckedTestCase {
               "the hole grows from the ▶'s middle (\(box) / \(drawn))")
         check(box.width < drawn.width && box.width > drawn.width * 0.8, "about the ▶'s width")
         check(CGRect(x: 0, y: 0, width: 1, height: 1).contains(Art.winkSquare), "the wink inside the picture")
-        check(Art.winkSquare.midX > 0.5 && Art.winkSquare.midY < 0.5, "the eye on the right, up")
+        check(Art.winkSquare.midX < 0.5 && Art.winkSquare.midY < 0.5, "the eye on the left, up")
     }
 
     func testTheHoleStartsAsAPointAndEndsOverTheScreen() {

@@ -62,8 +62,8 @@ enum LaunchIntroArt {
     static let play = CGPoint(x: 0.507, y: 0.821)
     static let playSize: CGFloat = 0.112
     /// The wink picture is this square of the mascot's (the eye on the
-    /// right); it shows through a soft round window.
-    static let winkSquare = CGRect(x: 1105 / traced, y: 600 / traced, width: 560 / traced, height: 560 / traced)
+    /// left, as in the drawn wink); it shows through a soft round window.
+    static let winkSquare = CGRect(x: 383 / traced, y: 600 / traced, width: 560 / traced, height: 560 / traced)
     /// The mascot's head (the light and the sparks go around it).
     static let headCenter = CGPoint(x: 0.5, y: 0.37)
 

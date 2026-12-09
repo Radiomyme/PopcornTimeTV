@@ -11,7 +11,7 @@
 //   • Renders the Top Shelf banners (1920×720 + 2320×720) with the icon on
 //     the left and the "Popcorn Time" wordmark on the right.
 //
-// Re-run after design tweaks:  swift tools/generate_icons.swift
+// Re-run after design tweaks:  swift tools/generate_icons.swift [master.png]
 //
 // SwiftUI's `ImageRenderer` (macOS 13+) handles the rasterisation. The
 // master PNG itself is loaded via `NSImage` and drawn into the rendered
@@ -35,10 +35,13 @@ final class MasterImageHolder {
         // removed the baked-in red gradient so the popcorn motif blends
         // with whatever backdrop we composite under it). Fall back to the
         // older filled version if the transparent one isn't there.
-        let candidates = [
+        // A path given on the command line comes first
+        // (`swift tools/generate_icons.swift <master.png>`).
+        let given = CommandLine.arguments.dropFirst().first.map { [$0] } ?? []
+        let candidates = (given + [
             "~/Desktop/popcorn-time-logo-transp.png",
             "~/Desktop/popcorn-time-logo.png",
-        ].map { ($0 as NSString).expandingTildeInPath }
+        ]).map { ($0 as NSString).expandingTildeInPath }
         guard let path = candidates.first(where: FileManager.default.fileExists(atPath:)),
               let img = NSImage(contentsOfFile: path) else {
             fputs("FATAL: master image not found. Tried: \(candidates.joined(separator: ", "))\n", stderr)

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://i.imgur.com/agYgrmo.jpeg" alt="Popcorn Time" width="200">
+  <img src="docs/logo.png" alt="Popcorn Time" width="200">
 </p>
 
 <h1 align="center">PopcornTimeTV</h1>
